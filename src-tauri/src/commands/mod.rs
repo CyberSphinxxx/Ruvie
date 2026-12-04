@@ -7,5 +7,6 @@ pub mod playback;
 pub mod smoke;
 pub mod sources;
 pub mod storage;
+pub mod streaming;
 pub mod system;
 pub mod updater;

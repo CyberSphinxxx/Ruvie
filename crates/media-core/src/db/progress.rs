@@ -16,6 +16,7 @@ pub struct ContinueWatchingItem {
     pub episode_label: Option<String>,
     pub episode_title: Option<String>,
     pub preferred_source_id: Option<String>,
+    pub stream_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,7 +146,12 @@ impl Database {
                       s.is_managed DESC,
                       s.updated_at DESC
                     LIMIT 1
-                ) AS source_id
+                ) AS source_id,
+                (SELECT '/stream/' || w.media_item_id ||
+                    CASE WHEN ss.season_number IS NULL THEN '' ELSE
+                    '?season=' || ss.season_number || '&episode=' || ss.episode_number END
+                 FROM stream_sessions ss WHERE ss.media_item_id = w.media_item_id
+                   AND ss.episode_key = COALESCE(w.episode_id, '')) AS stream_path
             FROM watch_progress w
             JOIN media_items m ON m.id = w.media_item_id
             LEFT JOIN episodes e ON e.id = w.episode_id
@@ -173,6 +179,7 @@ impl Database {
                     episode_label: r.get(10)?,
                     episode_title: r.get(11)?,
                     preferred_source_id: r.get(12)?,
+                    stream_path: r.get(13)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

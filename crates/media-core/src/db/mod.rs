@@ -4,6 +4,7 @@ pub mod migrations;
 pub mod playlists;
 pub mod progress;
 pub mod reader_prefs;
+pub mod streaming;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -146,7 +147,7 @@ mod tests {
 
         {
             let db = Database::open(&db_path).unwrap();
-            assert_eq!(db.schema_version(), 2);
+            assert_eq!(db.schema_version(), 3);
 
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
@@ -180,7 +181,7 @@ mod tests {
 
         // Reopen database to simulate app restart
         let db2 = Database::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version(), 2);
+        assert_eq!(db2.schema_version(), 3);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
         assert_eq!(loaded.max_concurrent_downloads, 3);

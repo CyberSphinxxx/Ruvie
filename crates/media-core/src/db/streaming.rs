@@ -1,0 +1,223 @@
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+
+use crate::db::Database;
+use crate::domain::{now_utc_iso, MediaKind};
+use crate::error::{CoreError, CoreResult};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamDescriptor {
+    pub media_item_id: String,
+    pub title: String,
+    pub media_type: String,
+    pub tmdb_id: String,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub episode_id: Option<String>,
+    pub resume_position_seconds: f64,
+}
+
+impl Database {
+    /// Resolve IDs from the catalog, never from arbitrary remote URLs. Embeds are
+    /// sessions rather than downloadable sources: the local/HLS engine stays separate.
+    pub fn prepare_stream(
+        &self,
+        media_item_id: &str,
+        season: Option<i32>,
+        episode: Option<i32>,
+    ) -> CoreResult<StreamDescriptor> {
+        let details = self.get_media_details(media_item_id)?;
+        let ns = match details.item.kind {
+            MediaKind::Movie => "movie",
+            MediaKind::Series => "tv",
+            _ => {
+                return Err(CoreError::InvalidInput(
+                    "VidSrc supports movies and TV series in Ruvie".into(),
+                ))
+            }
+        };
+        let external = details
+            .external_refs
+            .iter()
+            .find(|r| {
+                r.provider == "tmdb"
+                    && r.namespace == ns
+                    && !r.external_id.is_empty()
+                    && r.external_id.len() <= 12
+                    && r.external_id.bytes().all(|b| b.is_ascii_digit())
+                    && !r.external_id.starts_with('0')
+            })
+            .ok_or_else(|| {
+                CoreError::InvalidInput("This title needs a valid TMDB reference to stream".into())
+            })?;
+
+        let (season, episode, episode_id) = if ns == "tv" {
+            let s = season.unwrap_or(1);
+            let e = episode.unwrap_or(1);
+            if !(0..=999).contains(&s) || !(1..=9999).contains(&e) {
+                return Err(CoreError::InvalidInput(
+                    "Choose a season from 0 to 999 and an episode from 1 to 9999".into(),
+                ));
+            }
+            // Deterministic IDs make concurrent prepares idempotent. Reuse any
+            // imported episode with the same numbering so watch history stays unified.
+            let ep_id = details
+                .episodes
+                .iter()
+                .find(|ep| ep.season_number == Some(s) && ep.episode_number == Some(e))
+                .map(|ep| ep.id.clone())
+                .unwrap_or_else(|| format!("stream:{media_item_id}:{s}:{e}"));
+            let now = now_utc_iso();
+            self.conn().execute(
+                "INSERT OR IGNORE INTO episodes (id, media_item_id, season_number, episode_number, display_label, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                params![ep_id, media_item_id, s, e, format!("S{s} E{e}"), s * 10000 + e, now],
+            )?;
+            (Some(s), Some(e), Some(ep_id))
+        } else {
+            if season.is_some() || episode.is_some() {
+                return Err(CoreError::InvalidInput(
+                    "Movies do not have season or episode numbers".into(),
+                ));
+            }
+            (None, None, None)
+        };
+        self.conn().execute(
+            "INSERT OR IGNORE INTO stream_sessions (media_item_id, episode_key, season_number, episode_number) VALUES (?1, ?2, ?3, ?4)",
+            params![media_item_id, episode_id.as_deref().unwrap_or(""), season, episode],
+        )?;
+        let progress = self.get_watch_progress(media_item_id, episode_id.as_deref())?;
+        Ok(StreamDescriptor {
+            media_item_id: media_item_id.to_string(),
+            title: details.item.title,
+            media_type: ns.to_string(),
+            tmdb_id: external.external_id.clone(),
+            season,
+            episode,
+            episode_id,
+            resume_position_seconds: progress
+                .filter(|p| !p.completed)
+                .map_or(0.0, |p| p.position_seconds),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::catalog::NewMediaItem;
+    use crate::domain::MediaOrigin;
+
+    fn seed(db: &Database, kind: MediaKind, namespace: &str, external_id: &str) -> String {
+        db.upsert_media_item(&NewMediaItem {
+            kind,
+            title: "Synthetic catalog title".into(),
+            original_title: None,
+            overview: None,
+            release_year: None,
+            runtime_minutes: None,
+            poster_url: None,
+            backdrop_url: None,
+            genres: vec![],
+            origin: MediaOrigin::Tmdb,
+            external_ref: Some(("tmdb".into(), namespace.into(), external_id.into())),
+        })
+        .unwrap()
+        .id
+    }
+
+    #[test]
+    fn tv_sessions_are_idempotent_and_resume_the_exact_episode_after_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("stream.db");
+        let db = Database::open(&path).unwrap();
+        let id = seed(&db, MediaKind::Series, "tv", "1399");
+        let first = db.prepare_stream(&id, Some(2), Some(3)).unwrap();
+        let again = db.prepare_stream(&id, Some(2), Some(3)).unwrap();
+        assert_eq!(first.episode_id, again.episode_id);
+        assert_eq!(db.get_media_details(&id).unwrap().episodes.len(), 1);
+        db.save_watch_progress(&id, first.episode_id.as_deref(), 150.0, 2000.0, Some(false))
+            .unwrap();
+        let other = db.prepare_stream(&id, Some(2), Some(4)).unwrap();
+        assert_eq!(other.resume_position_seconds, 0.0);
+        drop(db);
+        let db = Database::open(path).unwrap();
+        assert_eq!(
+            db.prepare_stream(&id, Some(2), Some(3))
+                .unwrap()
+                .resume_position_seconds,
+            150.0
+        );
+        let history = db.list_continue_watching(10).unwrap();
+        assert_eq!(
+            history[0].stream_path,
+            Some(format!("/stream/{id}?season=2&episode=3"))
+        );
+        assert!(history[0].preferred_source_id.is_none());
+        assert!(db.list_sources_for_media(&id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn movies_resume_without_episodes_and_reject_unsupported_kinds_or_bad_ids() {
+        let db = Database::open_in_memory().unwrap();
+        let movie = seed(&db, MediaKind::Movie, "movie", "603");
+        assert!(db.prepare_stream(&movie, Some(1), Some(1)).is_err());
+        let descriptor = db.prepare_stream(&movie, None, None).unwrap();
+        assert!(descriptor.episode_id.is_none());
+        db.save_watch_progress(&movie, None, 100.0, 200.0, Some(false))
+            .unwrap();
+        assert_eq!(
+            db.prepare_stream(&movie, None, None)
+                .unwrap()
+                .resume_position_seconds,
+            100.0
+        );
+        db.save_watch_progress(&movie, None, 200.0, 200.0, Some(true))
+            .unwrap();
+        assert_eq!(
+            db.prepare_stream(&movie, None, None)
+                .unwrap()
+                .resume_position_seconds,
+            0.0
+        );
+        let anime = seed(&db, MediaKind::Anime, "tv", "123");
+        assert!(db.prepare_stream(&anime, None, None).is_err());
+        let malformed = seed(&db, MediaKind::Movie, "movie", "../evil");
+        assert!(db.prepare_stream(&malformed, None, None).is_err());
+        let tv = seed(&db, MediaKind::Series, "tv", "999");
+        assert!(db.prepare_stream(&tv, Some(-1), Some(1)).is_err());
+        assert!(db.prepare_stream(&tv, Some(1), Some(0)).is_err());
+    }
+
+    #[test]
+    fn version_two_database_migrates_without_losing_catalog_or_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("upgrade.db");
+        let db = Database::open(&path).unwrap();
+        let id = seed(&db, MediaKind::Movie, "movie", "550");
+        db.save_watch_progress(&id, None, 40.0, 100.0, Some(false))
+            .unwrap();
+        // Reconstruct the existing v2 shape, then open using the normal migrator.
+        db.conn()
+            .execute_batch(
+                "DROP TABLE stream_sessions; DELETE FROM schema_migrations WHERE version = 3;",
+            )
+            .unwrap();
+        drop(db);
+        let db = Database::open(path).unwrap();
+        assert_eq!(db.schema_version(), 3);
+        assert_eq!(
+            db.prepare_stream(&id, None, None)
+                .unwrap()
+                .resume_position_seconds,
+            40.0
+        );
+        let violations: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+    }
+}

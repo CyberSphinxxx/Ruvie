@@ -9,6 +9,14 @@ pub fn build_media_scheme_url(token: &str, sub_path: Option<&str>) -> String {
     ruvie_core::media::build_scoped_scheme_url(token, sub_path)
 }
 
+fn is_app_navigation(url: &url::Url, dev_origin: Option<&str>) -> bool {
+    let packaged = url.port().is_none()
+        && (url.host_str() == Some("localhost") && url.scheme() == "tauri"
+            || url.host_str() == Some("tauri.localhost")
+                && matches!(url.scheme(), "http" | "https"));
+    packaged || dev_origin.is_some_and(|origin| url.origin().ascii_serialization() == origin)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -50,6 +58,29 @@ pub fn run() {
             });
 
             app.manage(app_state);
+            // The provider refuses sandboxed iframes. Keep its page cross-origin,
+            // deny popup windows in config, and prevent it replacing the app.
+            // WebView2's NavigationStarting hook covers top-level navigations;
+            // child frame loads still follow frame-src without receiving IPC rights.
+            let window_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or("Missing main window configuration")?;
+            let dev_origin = if cfg!(debug_assertions) {
+                app.config()
+                    .build
+                    .dev_url
+                    .as_ref()
+                    .map(|url| url.origin().ascii_serialization())
+            } else {
+                None
+            };
+            tauri::WebviewWindowBuilder::from_config(app, window_config)?
+                .on_navigation(move |url| is_app_navigation(url, dev_origin.as_deref()))
+                .build()?;
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("ruvie-media", |ctx, request, responder| {
@@ -70,6 +101,7 @@ pub fn run() {
             commands::catalog::catalog_details,
             commands::catalog::catalog_create_local,
             commands::sources::source_list,
+            commands::streaming::streaming_prepare,
             commands::sources::source_add_authorized,
             commands::sources::media_import_video,
             commands::sources::media_attach_subtitle,
@@ -129,4 +161,35 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ruvie application");
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::is_app_navigation;
+
+    #[test]
+    fn only_the_app_can_replace_the_main_document() {
+        for url in [
+            "http://tauri.localhost/stream",
+            "tauri://localhost/settings",
+        ] {
+            assert!(is_app_navigation(&url.parse().unwrap(), None));
+        }
+        for url in [
+            "https://vidsrc.sh/embed/movie/603",
+            "https://evil.example",
+            "http://tauri.localhost.evil.example",
+            "file:///C:/secret.txt",
+        ] {
+            assert!(!is_app_navigation(&url.parse().unwrap(), None));
+        }
+        assert!(is_app_navigation(
+            &"http://localhost:5173/stream".parse().unwrap(),
+            Some("http://localhost:5173")
+        ));
+        assert!(!is_app_navigation(
+            &"http://localhost:5174/stream".parse().unwrap(),
+            Some("http://localhost:5173")
+        ));
+    }
 }

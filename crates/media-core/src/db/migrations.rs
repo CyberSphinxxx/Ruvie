@@ -260,6 +260,19 @@ CREATE TABLE IF NOT EXISTS video_bookmarks (
 CREATE INDEX IF NOT EXISTS idx_video_bookmarks_lookup ON video_bookmarks (media_item_id, episode_id, position_seconds);
 "#,
     },
+    Migration {
+        version: 3,
+        name: "stream_sessions",
+        sql: r#"
+CREATE TABLE stream_sessions (
+    media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+    episode_key TEXT NOT NULL,
+    season_number INTEGER,
+    episode_number INTEGER,
+    PRIMARY KEY (media_item_id, episode_key)
+);
+"#,
+    },
 ];
 
 pub fn run_migrations(conn: &mut Connection) -> CoreResult<i64> {

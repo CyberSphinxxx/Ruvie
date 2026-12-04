@@ -14,6 +14,8 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
+        "onNewWindow": { "action": "deny" },
         "title": "Ruvie",
         "width": 1280,
         "height": 800,
@@ -25,7 +27,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co ruvie-media: http://ruvie-media.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost https:; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co ruvie-media: http://ruvie-media.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost https:; font-src 'self' data:; object-src 'none'; frame-src https://vidsrc.sh https://vidsrc.to; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
