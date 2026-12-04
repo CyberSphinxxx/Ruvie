@@ -8,11 +8,13 @@ export function catalogPreviewPlugin(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use("/__ruvie/catalog", async (req, res) => {
-        if (
-          req.method !== "GET" ||
-          (req.headers.origin &&
-            req.headers.origin !== `http://${req.headers.host}`)
-        ) {
+        const origin = req.headers.origin;
+        const host = req.headers.host;
+        const allowedOrigin =
+          !origin ||
+          (Boolean(host) &&
+            (origin === `http://${host}` || origin === `https://${host}`));
+        if (req.method !== "GET" || !allowedOrigin) {
           res.statusCode = 403;
           res.end();
           return;
@@ -27,6 +29,8 @@ export function catalogPreviewPlugin(): Plugin {
           res.end(data);
         } catch {
           res.statusCode = 404;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
           res.end("{}");
         }
       });

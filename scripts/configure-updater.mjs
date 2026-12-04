@@ -64,10 +64,17 @@ if (!repoSlug || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoSlug)) {
 let pubkey = args.pubkey;
 let generatedKeyPath = null;
 
+if (pubkey !== null && (!pubkey || !/^[\x21-\x7e]+$/.test(pubkey))) {
+  console.error(
+    'Invalid --pubkey value: expected a non-empty printable ASCII key without whitespace.',
+  );
+  process.exit(1);
+}
+
 if (!pubkey) {
   const defaultKeyDir = path.join(os.homedir(), '.tauri');
-  fs.mkdirSync(defaultKeyDir, { recursive: true });
-  generatedKeyPath = args.keyPath || path.join(defaultKeyDir, 'ruvie.key');
+  generatedKeyPath = args.keyPath ? path.resolve(args.keyPath) : path.join(defaultKeyDir, 'ruvie.key');
+  fs.mkdirSync(path.dirname(generatedKeyPath), { recursive: true });
 
   if (fs.existsSync(`${generatedKeyPath}.pub`)) {
     pubkey = fs.readFileSync(`${generatedKeyPath}.pub`, 'utf8').trim();

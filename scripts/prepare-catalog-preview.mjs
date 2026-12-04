@@ -1,6 +1,7 @@
 // Optional local design preview. The credential is read once from stdin and is
 // never stored. Only public catalog metadata is written to the ignored cache.
 import fs from "node:fs/promises";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readSecret } from "./read-secret.mjs";
 export async function prepareCatalog(token) {
@@ -51,14 +52,18 @@ export async function prepareCatalog(token) {
     spotlight,
     ...lists.movie.filter((x) => x.id !== spotlight.id),
   ];
-  await fs.mkdir(".toolchains", { recursive: true });
+  const toolchainsDir = new URL("../.toolchains/", import.meta.url);
+  await fs.mkdir(toolchainsDir, { recursive: true });
   await fs.writeFile(
-    ".toolchains/catalog-preview.json",
+    new URL("./catalog-preview.json", toolchainsDir),
     JSON.stringify({ generatedAt: new Date().toISOString(), lists, details }),
   );
   console.log(
     `Prepared ${Object.values(lists).flat().length} catalog cards for the local preview. No credential was written.`,
   );
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+)
   await prepareCatalog(await readSecret());

@@ -13,7 +13,8 @@ const env = { ...process.env };
 if (fs.existsSync(localCargoBin)) {
   env.CARGO_HOME = env.CARGO_HOME || localCargoHome;
   env.RUSTUP_HOME = env.RUSTUP_HOME || localRustupHome;
-  env.PATH = `${localCargoBin}${path.delimiter}${env.PATH || ''}`;
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') || 'PATH';
+  env[pathKey] = `${localCargoBin}${path.delimiter}${env[pathKey] || ''}`;
 }
 
 const [, , cmd, ...args] = process.argv;
@@ -35,6 +36,11 @@ const child = spawn(executable, commandArgs, {
   shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable),
   cwd: rootDir,
   env,
+});
+
+child.on('error', (err) => {
+  console.error(`Failed to start ${executable}: ${err.message}`);
+  process.exit(1);
 });
 
 child.on('exit', (code) => {
