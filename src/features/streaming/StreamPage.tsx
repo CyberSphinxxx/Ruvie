@@ -64,9 +64,14 @@ const StreamScreen: React.FC = () => {
   const [offline, setOffline] = useState(!navigator.onLine);
   const frame = useRef<HTMLIFrameElement>(null);
   const requestVersion = useRef(0);
+  const sessionVersion = useRef(0);
   const writeQueue = useRef(Promise.resolve());
   const lastPosition = useRef(0);
+  const lastDuration = useRef(0);
   const lastSavedAt = useRef(0);
+  const pendingFlushRef = useRef(false);
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
 
   useEffect(() => {
     if (!mediaItemId) return;
@@ -97,6 +102,32 @@ const StreamScreen: React.FC = () => {
     };
   }, [mediaItemId, platform]);
 
+  const flushPendingProgress = () => {
+    const cur = sessionRef.current;
+    if (
+      !cur?.descriptor ||
+      !pendingFlushRef.current ||
+      lastDuration.current <= 0
+    ) {
+      return;
+    }
+    pendingFlushRef.current = false;
+    const descriptor = cur.descriptor;
+    const pos = lastPosition.current;
+    const dur = lastDuration.current;
+    writeQueue.current = writeQueue.current
+      .then(() =>
+        platform.saveWatchProgress({
+          mediaItemId: descriptor.mediaItemId,
+          episodeId: descriptor.episodeId,
+          positionSeconds: pos,
+          durationSeconds: dur,
+        }),
+      )
+      .then(() => undefined)
+      .catch(() => {});
+  };
+
   useEffect(() => {
     const requests = requestVersion;
     const onOnline = () => setOffline(false);
@@ -105,19 +136,23 @@ const StreamScreen: React.FC = () => {
     window.addEventListener("offline", onOffline);
     return () => {
       requests.current++;
+      flushPendingProgress();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!session) return;
     let active = true;
+    const activeSessionVersion = sessionVersion.current;
     const timeout = window.setTimeout(
       () => setStatus((s) => (s === "loading" ? "slow" : s)),
       20000,
     );
     const onMessage = (event: MessageEvent) => {
+      if (sessionVersion.current !== activeSessionVersion) return;
       const progress = readPlaybackEvent(
         event,
         frame.current?.contentWindow ?? null,
@@ -128,22 +163,29 @@ const StreamScreen: React.FC = () => {
       setStatus(progress.status);
       lastPosition.current =
         progress.status === "completed" ? 0 : progress.position;
+      lastDuration.current = progress.duration;
       const descriptor = session.descriptor;
       if (!descriptor) return;
       const now = Date.now();
       if (progress.status === "playing" && now - lastSavedAt.current < 5000) {
+        pendingFlushRef.current = true;
         return;
       }
+      pendingFlushRef.current = false;
       lastSavedAt.current = now;
       // Serialize SQLite writes so a delayed older save cannot overwrite newer progress.
       writeQueue.current = writeQueue.current.then(async () => {
+        if (sessionVersion.current !== activeSessionVersion) return;
         try {
+          const isCompleted =
+            progress.status === "completed" ||
+            (progress.duration > 1 && progress.position / progress.duration >= 0.92);
           await platform.saveWatchProgress({
             mediaItemId: descriptor.mediaItemId,
             episodeId: descriptor.episodeId,
             positionSeconds: progress.position,
             durationSeconds: progress.duration,
-            completed: progress.status === "completed",
+            completed: isCompleted,
           });
           if (active) setSaveError(false);
         } catch {
@@ -161,6 +203,7 @@ const StreamScreen: React.FC = () => {
 
   const start = async (nextProvider = provider, retry = false) => {
     const version = ++requestVersion.current;
+    flushPendingProgress();
     setError(null);
     setBusy(true);
     try {
@@ -199,11 +242,14 @@ const StreamScreen: React.FC = () => {
         });
       }
       if (requestVersion.current !== version) return;
+      sessionVersion.current += 1;
       const resume = retry
         ? lastPosition.current
         : (descriptor?.resumePositionSeconds ?? 0);
       lastPosition.current = resume;
+      lastDuration.current = 0;
       lastSavedAt.current = 0;
+      pendingFlushRef.current = false;
       setProvider(nextProvider);
       setStatus("loading");
       setSaveError(false);
@@ -369,7 +415,11 @@ const StreamScreen: React.FC = () => {
               allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
               allowFullScreen
               referrerPolicy="strict-origin-when-cross-origin"
-              onLoad={() => setStatus((s) => (s === "loading" ? "opened" : s))}
+              onLoad={() =>
+                setStatus((s) =>
+                  s === "loading" || s === "slow" ? "opened" : s,
+                )
+              }
               onError={() => setStatus("error")}
             />
           </div>
@@ -378,7 +428,7 @@ const StreamScreen: React.FC = () => {
               className="btn btn-sm"
               type="button"
               disabled={busy || offline}
-              onClick={() => void start(session.provider, true)}
+              onClick={() => void start(provider, true)}
             >
               <RefreshCw size={14} aria-hidden="true" />
               Reload player
@@ -399,7 +449,9 @@ const StreamScreen: React.FC = () => {
               className="btn btn-ghost btn-sm"
               type="button"
               onClick={() => {
+                flushPendingProgress();
                 requestVersion.current++;
+                sessionVersion.current++;
                 setBusy(false);
                 setError(null);
                 setSaveError(false);

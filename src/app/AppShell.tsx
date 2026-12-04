@@ -111,23 +111,12 @@ export const AppShell: React.FC<AppShellProps> = ({
       setActiveDownloads(count);
     };
 
-    platform
-      .listDownloads()
-      .then((jobs) => {
-        if (!active) return;
-        const map = new Map<string, DownloadState>();
-        for (const job of jobs) {
-          map.set(job.id, job.state);
-        }
-        jobStatesRef.current = map;
-        recomputeActiveCount();
-      })
-      .catch(() => {});
-
+    const liveUpdatedIds = new Set<string>();
     let unlisten: (() => void) | null = null;
     platform
       .onDownloadProgress((evt) => {
         if (!active) return;
+        liveUpdatedIds.add(evt.jobId);
         jobStatesRef.current.set(evt.jobId, evt.state);
         recomputeActiveCount();
       })
@@ -137,6 +126,23 @@ export const AppShell: React.FC<AppShellProps> = ({
         } else {
           unlisten = fn;
         }
+      })
+      .catch(() => {});
+
+    platform
+      .listDownloads()
+      .then((jobs) => {
+        if (!active) return;
+        const map = new Map<string, DownloadState>();
+        for (const job of jobs) {
+          map.set(job.id, job.state);
+        }
+        for (const id of liveUpdatedIds) {
+          const liveState = jobStatesRef.current.get(id);
+          if (liveState) map.set(id, liveState);
+        }
+        jobStatesRef.current = map;
+        recomputeActiveCount();
       })
       .catch(() => {});
     return () => {
@@ -186,9 +192,13 @@ export const AppShell: React.FC<AppShellProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (document.fullscreenElement) return;
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
+        if (themeMenuOpen || addMenuOpen) {
+          e.preventDefault();
+        }
         if (themeMenuOpen) setThemeMenuOpen(false);
         if (addMenuOpen) setAddMenuOpen(false);
       }

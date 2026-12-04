@@ -21,13 +21,16 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleSettings = {
 function parseTimestampSeconds(raw: string): number | null {
   const cleaned = raw.trim().replace(',', '.');
   const [hms, msRaw = '0'] = cleaned.split('.');
-  const parts = hms.split(':').map((p) => Number(p.trim()));
-  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  const rawParts = hms.split(':').map((p) => p.trim());
+  if (rawParts.some((p) => !/^\d+$/.test(p))) return null;
+  const parts = rawParts.map((p) => Number(p));
 
   let base = 0;
   if (parts.length === 2) {
+    if (parts[0] >= 60 || parts[1] >= 60) return null;
     base = parts[0] * 60 + parts[1];
   } else if (parts.length === 3) {
+    if (parts[1] >= 60 || parts[2] >= 60) return null;
     base = parts[0] * 3600 + parts[1] * 60 + parts[2];
   } else {
     return null;
@@ -38,13 +41,19 @@ function parseTimestampSeconds(raw: string): number | null {
   return base + (Number.isFinite(ms) ? ms / 1000 : 0);
 }
 
-function cleanCueText(raw: string): string {
+function stripTagsAndTimestamps(raw: string): string {
   return raw
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<\d{2}:\d{2}(?::\d{2})?\.\d{3}>/g, '')
     .replace(/<\/?(?:i|b|u|s|em|strong|c|v|ruby|rt|rp|lang|font|span|div|br)\b[^>]*>/gi, (tag) =>
       tag.toLowerCase().startsWith('<br') ? '\n' : '',
     )
+    .replace(/\n[ \t]*\n+/g, '\n');
+}
+
+function unescapeEntitiesOnce(raw: string): string {
+  return raw
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
@@ -52,6 +61,10 @@ function cleanCueText(raw: string): string {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&amp;/gi, '&')
     .trim();
+}
+
+function cleanCueText(raw: string): string {
+  return unescapeEntitiesOnce(stripTagsAndTimestamps(raw));
 }
 
 export function parseVttOrSrtCues(rawText: string): SubtitleCue[] {
@@ -64,7 +77,27 @@ export function parseVttOrSrtCues(rawText: string): SubtitleCue[] {
   const cues: SubtitleCue[] = [];
 
   for (const block of blocks) {
-    const lines = block.split('\n').map((l) => l.trimEnd());
+    const lines = block
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    if (lines.length === 0) continue;
+    const headUpper = lines[0].trim().toUpperCase();
+    if (
+      headUpper === 'NOTE' ||
+      headUpper.startsWith('NOTE ') ||
+      headUpper.startsWith('NOTE\t') ||
+      headUpper === 'STYLE' ||
+      headUpper.startsWith('STYLE ') ||
+      headUpper === 'REGION' ||
+      headUpper.startsWith('REGION ') ||
+      headUpper === 'WEBVTT' ||
+      headUpper.startsWith('WEBVTT ') ||
+      headUpper.startsWith('WEBVTT\t')
+    ) {
+      continue;
+    }
+
     const tsIdx = lines.findIndex((l) => l.includes('-->'));
     if (tsIdx < 0) continue;
 
@@ -96,7 +129,7 @@ export function getActiveCues(
 ): SubtitleCue[] {
   if (cues.length === 0 || !Number.isFinite(currentTimeSeconds)) return [];
   const lookup = currentTimeSeconds - offsetMs / 1000;
-  return cues.filter((c) => lookup >= c.startSeconds && lookup <= c.endSeconds);
+  return cues.filter((c) => lookup >= c.startSeconds && lookup < c.endSeconds);
 }
 
 export function formatOffsetLabel(offsetMs: number): string {
@@ -114,6 +147,14 @@ export function formatVttTime(sec: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
+function escapeVttCueBody(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n{2,}/g, '\n');
+}
+
 export function convertClientSrtFallbackToVtt(rawText: string): string {
   const norm = rawText
     .replace(/^\uFEFF/, '')
@@ -122,8 +163,39 @@ export function convertClientSrtFallbackToVtt(rawText: string): string {
   const cues = parseVttOrSrtCues(norm);
   return (
     'WEBVTT\n\n' +
-    cues.map((c) => `${formatVttTime(c.startSeconds)} --> ${formatVttTime(c.endSeconds)}\n${c.text}`).join('\n\n')
+    cues
+      .map(
+        (c) =>
+          `${formatVttTime(c.startSeconds)} --> ${formatVttTime(c.endSeconds)}\n${escapeVttCueBody(c.text)}`,
+      )
+      .join('\n\n')
   );
+}
+
+function stripAssTagsAndDrawings(raw: string): string {
+  let out = '';
+  let inBraces = false;
+  let drawing = false;
+  let tagBuf = '';
+  for (const ch of raw) {
+    if (ch === '{' && !inBraces) {
+      inBraces = true;
+      tagBuf = '';
+    } else if (ch === '}' && inBraces) {
+      inBraces = false;
+      const matches = tagBuf.match(/\\[pP](\d+)/g);
+      if (matches && matches.length > 0) {
+        const last = matches[matches.length - 1];
+        drawing = last.slice(2) !== '0';
+      }
+      tagBuf = '';
+    } else if (inBraces) {
+      tagBuf += ch;
+    } else if (!drawing) {
+      out += ch;
+    }
+  }
+  return out;
 }
 
 export function convertClientAssFallbackToVtt(rawText: string): string {
@@ -170,13 +242,11 @@ export function convertClientAssFallbackToVtt(rawText: string): string {
       const endSeconds = parseTimestampSeconds(parts[eIdx]);
       if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds) continue;
 
-      const text = cleanCueText(
-        parts[tIdx]
-          .replace(/\{[^}]*\}/g, '')
-          .replace(/\\N/g, '\n')
-          .replace(/\\n/g, '\n')
-          .replace(/\\h/g, ' '),
-      );
+      const stripped = stripAssTagsAndDrawings(parts[tIdx])
+        .replace(/\\N/g, '\n')
+        .replace(/\\n/g, '\n')
+        .replace(/\\h/g, ' ');
+      const text = cleanCueText(stripped).replace(/\n{2,}/g, '\n').trim();
       if (!text) continue;
       cues.push({ startSeconds, endSeconds, text });
     }
@@ -184,6 +254,11 @@ export function convertClientAssFallbackToVtt(rawText: string): string {
   cues.sort((a, b) => a.startSeconds - b.startSeconds);
   return (
     'WEBVTT\n\n' +
-    cues.map((c) => `${formatVttTime(c.startSeconds)} --> ${formatVttTime(c.endSeconds)}\n${c.text}`).join('\n\n')
+    cues
+      .map(
+        (c) =>
+          `${formatVttTime(c.startSeconds)} --> ${formatVttTime(c.endSeconds)}\n${escapeVttCueBody(c.text)}`,
+      )
+      .join('\n\n')
   );
 }

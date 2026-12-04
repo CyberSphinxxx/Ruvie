@@ -56,10 +56,16 @@ export function isWebtoonMode(mode: NormalizedReaderMode): boolean {
 export function resolveEffectiveReaderConfig(
   settings: AppSettings,
   seriesPrefs: ReaderSeriesPrefs | null,
+  comicInfoRtl?: boolean | null,
 ): EffectiveReaderConfig {
+  const defaultDirection =
+    seriesPrefs?.readingDirection ??
+    (comicInfoRtl === true ? 'rtl' : comicInfoRtl === false ? 'ltr' : null) ??
+    settings.readerDirection ??
+    'ltr';
   return {
     mode: normalizeReaderMode(seriesPrefs?.readingMode ?? settings.readerMode),
-    direction: seriesPrefs?.readingDirection ?? settings.readerDirection ?? 'ltr',
+    direction: defaultDirection,
     fitMode: seriesPrefs?.fitMode ?? settings.readerFitMode ?? 'fit_width',
     sidePadding: Math.max(0, Math.min(45, seriesPrefs?.sidePadding ?? settings.readerSidePadding ?? 15)),
     cropBorders: seriesPrefs?.cropBorders ?? settings.readerCropBorders ?? false,

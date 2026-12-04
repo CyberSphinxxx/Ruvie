@@ -12,10 +12,12 @@ export interface ProcessedPageResult {
   edgeColor: string | null;
 }
 
-function loadHtmlImage(url: string): Promise<HTMLImageElement> {
+function loadHtmlImage(url: string, withCors = true): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (withCors) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Failed to load page image'));
     img.src = url;
@@ -58,7 +60,12 @@ function isBorderRowOrCol(
 }
 
 export async function inspectPageImage(url: string): Promise<PageImageMetadata> {
-  const img = await loadHtmlImage(url);
+  let img: HTMLImageElement;
+  try {
+    img = await loadHtmlImage(url, true);
+  } catch {
+    img = await loadHtmlImage(url, false);
+  }
   let edgeColor: string | null = null;
   try {
     const canvas = document.createElement('canvas');
@@ -142,11 +149,15 @@ export async function processPageImage(
         }
 
         if (right > left + sw * 0.45 && bottom > top + sh * 0.45 && (top > 2 || left > 2 || bottom < sh - 3 || right < sw - 3)) {
+          const sx = Math.max(0, Math.min(w - 1, Math.round(left / scanScale)));
+          const sy = Math.max(0, Math.min(h - 1, Math.round(top / scanScale)));
+          const cropW = Math.max(1, Math.min(w - sx, Math.round((right - left + 1) / scanScale)));
+          const cropH = Math.max(1, Math.min(h - sy, Math.round((bottom - top + 1) / scanScale)));
           cropRect = {
-            sx: Math.round(left / scanScale),
-            sy: Math.round(top / scanScale),
-            sw: Math.max(1, Math.round((right - left + 1) / scanScale)),
-            sh: Math.max(1, Math.round((bottom - top + 1) / scanScale)),
+            sx,
+            sy,
+            sw: cropW,
+            sh: cropH,
           };
           cropped = true;
         }
@@ -198,7 +209,12 @@ export async function processPageImage(
       }
     }
 
-    if (urls.length === 0) return fallback;
+    if (urls.length !== numSlices || urls.length === 0) {
+      for (const u of createdObjectUrls) {
+        URL.revokeObjectURL(u);
+      }
+      return fallback;
+    }
     return {
       urls,
       createdObjectUrls,

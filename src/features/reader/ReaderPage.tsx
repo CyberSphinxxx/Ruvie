@@ -72,11 +72,15 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const pendingInitialScrollRef = useRef<number | null>(null);
   const ignoreObserverUntilRef = useRef<number>(0);
   const lastPersistedPageRef = useRef<number>(-1);
+  const initialScrollSettledRef = useRef<boolean>(true);
+  const clickTurnTimerRef = useRef<number | null>(null);
   const prevWebtoonRef = useRef<boolean>(false);
   const requestedInitialPageRef = useRef<number | undefined>(undefined);
   requestedInitialPageRef.current = (location.state as { initialPageIndex?: number } | null)?.initialPageIndex;
 
   const [chapter, setChapter] = useState<MangaChapterView | null>(null);
+  const chapterMediaIdRef = useRef<string | null>(null);
+  chapterMediaIdRef.current = chapter?.mediaItemId ?? null;
   const [seriesPrefs, setSeriesPrefs] = useState<ReaderSeriesPrefs | null>(null);
   const [bookmarks, setBookmarks] = useState<MangaBookmark[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,7 +90,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const [pageIndex, setPageIndex] = useState(0);
   const [overrides, setOverrides] = useState<Partial<EffectiveReaderConfig>>({});
   const [zoom, setZoom] = useState<number>(100);
-  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [zoomFocus, setZoomFocus] = useState<{ xPct: number; yPct: number } | null>(null);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
@@ -101,11 +105,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const [edgeColor, setEdgeColor] = useState<string | null>(null);
   const [processedPages, setProcessedPages] = useState<Record<number, string[]>>({});
   const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
-  const [retryNonce, setRetryNonce] = useState(0);
+  const [pageRetryCounts, setPageRetryCounts] = useState<Record<number, number>>({});
 
   const baseConfig = useMemo(
-    () => resolveEffectiveReaderConfig(settings, seriesPrefs),
-    [settings, seriesPrefs],
+    () => resolveEffectiveReaderConfig(settings, seriesPrefs, chapter?.comicInfo?.isMangaRtl),
+    [settings, seriesPrefs, chapter?.comicInfo?.isMangaRtl],
   );
   const config: EffectiveReaderConfig = useMemo(
     () => ({ ...baseConfig, ...overrides }),
@@ -128,6 +132,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   useEffect(() => {
     return () => {
       revokeCreatedUrls();
+      if (clickTurnTimerRef.current !== null) {
+        window.clearTimeout(clickTurnTimerRef.current);
+      }
     };
   }, [revokeCreatedUrls]);
 
@@ -137,21 +144,26 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       if (!sourceId) return;
       setLoading(true);
       setError(null);
+      setChapter(null);
+      setSeriesPrefs(null);
+      setBookmarks([]);
       setStatusNotice(null);
       setOverrides({});
       setAutoScroll(false);
       setPageDims({});
       setEdgeColor(null);
       setZoom(100);
-      setZoomOrigin(null);
+      setZoomFocus(null);
       setJumpOpen(false);
       setFailedPages({});
+      setPageRetryCounts({});
       setProcessedPages({});
       inspectedPagesRef.current.clear();
       processedCacheRef.current.clear();
       lastProcessSignatureRef.current = '';
       lastPersistedPageRef.current = -1;
       pendingInitialScrollRef.current = null;
+      initialScrollSettledRef.current = true;
       revokeCreatedUrls();
       try {
         const view = await platform.openMangaChapter(sourceId);
@@ -172,6 +184,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         setPageIndex(initialPage);
         if (initialPage > 0) {
           pendingInitialScrollRef.current = initialPage;
+          initialScrollSettledRef.current = false;
         }
       } catch (err) {
         if (!cancelled) setError(humanizeError(err).message);
@@ -218,7 +231,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           }
         })
         .catch(() => {
-          inspectedPagesRef.current.delete(idx);
+          if (!cancelled) {
+            inspectedPagesRef.current.delete(idx);
+          }
         });
     }
     return () => {
@@ -352,6 +367,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     (nextIdx: number) => {
       if (!chapter || chapter.pages.length === 0) return;
       const clamped = Math.max(0, Math.min(chapter.pages.length - 1, nextIdx));
+      initialScrollSettledRef.current = true;
+      pendingInitialScrollRef.current = null;
       setPageIndex(clamped);
       persistPage(clamped);
       if (isWebtoonMode(config.mode) && verticalStackRef.current) {
@@ -359,6 +376,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           `[data-page-index="${clamped}"]`,
         );
         if (el && typeof el.scrollIntoView === 'function') {
+          ignoreObserverUntilRef.current = Date.now() + 650;
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }
@@ -428,28 +446,55 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const nextChapterSourceId = resolveAdjacentChapter('next');
   const prevChapterSourceId = resolveAdjacentChapter('prev');
 
-  // Restore resumed scroll position cleanly in webtoon mode without snapping back on subsequent scroll events
+  // Restore resumed scroll position cleanly in webtoon mode as preceding images decode, until user interacts
   useEffect(() => {
     const enteringWebtoon = isWebtoonActive && !prevWebtoonRef.current;
     prevWebtoonRef.current = isWebtoonActive;
     if (!isWebtoonActive || !chapter || !verticalStackRef.current) return;
     if (pendingInitialScrollRef.current === null && enteringWebtoon && pageIndex > 0) {
       pendingInitialScrollRef.current = pageIndex;
+      initialScrollSettledRef.current = false;
     }
     const targetIdx = pendingInitialScrollRef.current;
-    if (targetIdx === null || targetIdx <= 0) return;
-    pendingInitialScrollRef.current = null;
-    const el = verticalStackRef.current.querySelector<HTMLElement>(
-      `[data-page-index="${targetIdx}"]`,
-    );
-    if (el && typeof el.scrollIntoView === 'function') {
-      ignoreObserverUntilRef.current = Date.now() + 450;
-      el.scrollIntoView({ behavior: 'auto', block: 'start' });
+    if (targetIdx === null || targetIdx <= 0) {
+      initialScrollSettledRef.current = true;
+      return;
     }
+    const scrollToTarget = () => {
+      const stack = verticalStackRef.current;
+      if (!stack || pendingInitialScrollRef.current !== targetIdx) return;
+      const el = stack.querySelector<HTMLElement>(`[data-page-index="${targetIdx}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        ignoreObserverUntilRef.current = Date.now() + 450;
+        el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+    };
+    const settle = () => {
+      pendingInitialScrollRef.current = null;
+      initialScrollSettledRef.current = true;
+    };
+    scrollToTarget();
+    const stack = verticalStackRef.current;
+    const onImgLoad = () => {
+      if (!initialScrollSettledRef.current && pendingInitialScrollRef.current === targetIdx) {
+        scrollToTarget();
+      }
+    };
+    const imgs = Array.from(stack.querySelectorAll<HTMLImageElement>('img[data-page-index]'));
+    imgs.forEach((img) => img.addEventListener('load', onImgLoad));
+    const settleTimer = window.setTimeout(settle, 900);
+    window.addEventListener('wheel', settle, { once: true, passive: true });
+    window.addEventListener('touchstart', settle, { once: true, passive: true });
+    return () => {
+      window.clearTimeout(settleTimer);
+      window.removeEventListener('wheel', settle);
+      window.removeEventListener('touchstart', settle);
+      imgs.forEach((img) => img.removeEventListener('load', onImgLoad));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isWebtoonActive, chapter]);
 
-  // Vertical webtoon intersection observer for progress tracking
+  // Vertical webtoon intersection observer for progress tracking (uses center band so tall pages trigger reliably)
   useEffect(() => {
     if (!isWebtoonMode(config.mode) || !chapter || typeof IntersectionObserver === 'undefined') {
       return;
@@ -461,11 +506,17 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (Date.now() < ignoreObserverUntilRef.current) return;
+        if (Date.now() < ignoreObserverUntilRef.current) {
+          return;
+        }
+        if (!initialScrollSettledRef.current) {
+          pendingInitialScrollRef.current = null;
+          initialScrollSettledRef.current = true;
+        }
         let bestIdx: number | null = null;
-        let bestRatio = 0;
+        let bestRatio = -1;
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+          if (entry.isIntersecting && entry.intersectionRatio >= bestRatio) {
             const raw = entry.target.getAttribute('data-page-index');
             const parsed = raw ? Number(raw) : NaN;
             if (Number.isInteger(parsed)) {
@@ -479,7 +530,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           persistPage(bestIdx);
         }
       },
-      { threshold: [0.35, 0.65] },
+      { threshold: 0, rootMargin: '-40% 0px -40% 0px' },
     );
 
     imgs.forEach((img) => observer.observe(img));
@@ -497,7 +548,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         return rootRef.current;
       }
       const main = rootRef.current?.closest('.ruvie-content, .ruvie-main-column');
-      if (main instanceof HTMLElement && main.scrollHeight > main.clientHeight + 2) {
+      if (
+        main instanceof HTMLElement &&
+        /(auto|scroll)/.test(window.getComputedStyle(main).overflowY) &&
+        main.scrollHeight > main.clientHeight + 2
+      ) {
         return main;
       }
       return null;
@@ -546,17 +601,22 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
 
   const handleToggleBookmark = useCallback(async () => {
     if (!chapter || !platform.supportsNativeFeatures) return;
+    const activeMediaId = chapter.mediaItemId;
     try {
       const res = await platform.toggleMangaBookmark({
-        mediaItemId: chapter.mediaItemId,
+        mediaItemId: activeMediaId,
         chapterId: chapter.chapterId,
         pageIndex,
       });
-      const updated = await platform.listMangaBookmarks(chapter.mediaItemId);
+      if (chapterMediaIdRef.current !== activeMediaId) return;
+      const updated = await platform.listMangaBookmarks(activeMediaId);
+      if (chapterMediaIdRef.current !== activeMediaId) return;
       setBookmarks(updated);
       setStatusNotice(res ? `Bookmarked page ${pageIndex + 1}` : `Removed page ${pageIndex + 1} bookmark`);
     } catch (err) {
-      setStatusNotice(humanizeError(err).message);
+      if (chapterMediaIdRef.current === activeMediaId) {
+        setStatusNotice(humanizeError(err).message);
+      }
     }
   }, [chapter, pageIndex, platform]);
 
@@ -725,11 +785,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       } else if (e.key === '+' || e.key === '=') {
         setZoom((z) => Math.min(250, z + 15));
       } else if (e.key === '-') {
-        setZoom((z) => {
-          const next = Math.max(50, z - 15);
-          if (next <= 100) setZoomOrigin(null);
-          return next;
-        });
+        const next = Math.max(50, zoom - 15);
+        setZoom(next);
+        if (next <= 100) setZoomFocus(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -748,7 +806,22 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     prevChapterSourceId,
     nextChapterSourceId,
     navigate,
+    zoom,
   ]);
+
+  // Scroll canvas to focal point after double-click zoom-in
+  useEffect(() => {
+    if (!zoomFocus || zoom <= 100) return;
+    const container = canvasRef.current ?? verticalStackRef.current;
+    if (!container) return;
+    const raf = window.requestAnimationFrame(() => {
+      const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+      if (maxScrollLeft > 0) {
+        container.scrollLeft = Math.round(maxScrollLeft * (zoomFocus.xPct / 100));
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [zoom, zoomFocus]);
 
   if (loading) {
     return (
@@ -798,11 +871,14 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const pageImageStyle = (overrideScale?: boolean): React.CSSProperties => {
     const base: React.CSSProperties = {
       filter: filterCss,
-      transformOrigin: zoomOrigin ? `${zoomOrigin.x}% ${zoomOrigin.y}%` : 'center top',
     };
     if (overrideScale && zoom !== 100) {
-      base.width = `${zoom}%`;
-      base.maxWidth = isDoublePair ? `${Math.min(49, zoom / 2)}%` : `${zoom * 9}px`;
+      base.width = isDoublePair ? `${zoom / 2}%` : `${zoom}%`;
+      base.maxWidth = isDoublePair
+        ? zoom > 100
+          ? `${zoom / 2}%`
+          : `${Math.min(49, zoom / 2)}%`
+        : `${zoom * 9}px`;
       return base;
     }
     switch (config.fitMode) {
@@ -836,6 +912,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const renderPageImg = (pIdx: number, originalUrl: string, alt: string, isWebtoonItem: boolean) => {
     const urls = processedPages[pIdx] ?? [originalUrl];
     const hasFailed = failedPages[pIdx];
+    const pageRetry = pageRetryCounts[pIdx] ?? 0;
+    const isSliced = Boolean(processedPages[pIdx] && processedPages[pIdx].length > 1);
 
     if (hasFailed) {
       return (
@@ -846,7 +924,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
             className="btn btn-sm"
             onClick={() => {
               setFailedPages((prev) => ({ ...prev, [pIdx]: false }));
-              setRetryNonce((n) => n + 1);
+              setPageRetryCounts((prev) => ({ ...prev, [pIdx]: (prev[pIdx] ?? 0) + 1 }));
             }}
           >
             <RotateCcw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
@@ -858,7 +936,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
 
     return urls.map((u, subIdx) => (
       <img
-        key={`${pIdx}-${subIdx}-${retryNonce}`}
+        key={`${pIdx}-${subIdx}-${pageRetry}`}
         data-page-index={pIdx}
         src={u}
         alt={alt}
@@ -871,7 +949,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         onError={() => setFailedPages((prev) => ({ ...prev, [pIdx]: true }))}
         onLoad={(e) => {
           const img = e.currentTarget;
-          if (img.naturalWidth > 0 && !pageDims[pIdx]) {
+          if (!isSliced && img.naturalWidth > 0 && !pageDims[pIdx]) {
             setPageDims((prev) => ({
               ...prev,
               [pIdx]: { width: img.naturalWidth, height: img.naturalHeight },
@@ -880,21 +958,31 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
+          if (clickTurnTimerRef.current !== null) {
+            window.clearTimeout(clickTurnTimerRef.current);
+            clickTurnTimerRef.current = null;
+          }
           if (zoom > 100) {
             setZoom(100);
-            setZoomOrigin(null);
+            setZoomFocus(null);
           } else {
             const rect = e.currentTarget.getBoundingClientRect();
-            const x = Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * 100);
-            const y = Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * 100);
-            setZoomOrigin({ x, y });
+            const xPct = Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)));
+            const yPct = Math.max(0, Math.min(100, Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * 100)));
+            setZoomFocus({ xPct, yPct });
             setZoom(175);
           }
         }}
         onClick={(e) => {
           if (isWebtoonItem && e.detail === 1) {
-            if (autoScroll) setAutoScroll(false);
-            else setToolbarVisible((v) => !v);
+            if (clickTurnTimerRef.current !== null) {
+              window.clearTimeout(clickTurnTimerRef.current);
+            }
+            clickTurnTimerRef.current = window.setTimeout(() => {
+              clickTurnTimerRef.current = null;
+              if (autoScroll) setAutoScroll(false);
+              else setToolbarVisible((v) => !v);
+            }, 180);
           }
         }}
       />
@@ -989,13 +1077,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
                 type="button"
                 className="btn btn-ghost btn-icon"
                 aria-label="Zoom out"
-                onClick={() =>
-                  setZoom((z) => {
-                    const next = Math.max(50, z - 15);
-                    if (next <= 100) setZoomOrigin(null);
-                    return next;
-                  })
-                }
+                onClick={() => {
+                  const next = Math.max(50, zoom - 15);
+                  setZoom(next);
+                  if (next <= 100) setZoomFocus(null);
+                }}
               >
                 <ZoomOut size={15} strokeWidth={ICON_STROKE} />
               </button>
@@ -1148,19 +1234,25 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
             position: 'relative',
           }}
           onClick={(e) => {
-            if (zoom > 100) return;
+            if (zoom > 100 || e.detail > 1) return;
             if ((e.target as HTMLElement).closest('button, input, a')) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-            if (relX < 0.28) {
-              if (config.direction === 'rtl') stepForward();
-              else stepBack();
-            } else if (relX > 0.72) {
-              if (config.direction === 'rtl') stepBack();
-              else stepForward();
-            } else if (zoom === 100) {
-              setToolbarVisible((v) => !v);
+            if (clickTurnTimerRef.current !== null) {
+              window.clearTimeout(clickTurnTimerRef.current);
             }
+            clickTurnTimerRef.current = window.setTimeout(() => {
+              clickTurnTimerRef.current = null;
+              if (relX < 0.28) {
+                if (config.direction === 'rtl') stepForward();
+                else stepBack();
+              } else if (relX > 0.72) {
+                if (config.direction === 'rtl') stepBack();
+                else stepForward();
+              } else if (zoom === 100) {
+                setToolbarVisible((v) => !v);
+              }
+            }, 180);
           }}
         >
           {displayedPagedPages.length === 2 ? (
@@ -1391,8 +1483,12 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         }
         onSelectPage={(idx) => goToPage(idx)}
         onDeleteBookmark={async (id) => {
-          await platform.deleteMangaBookmark(id).catch(() => {});
-          setBookmarks((prev) => prev.filter((b) => b.id !== id));
+          const ok = await platform.deleteMangaBookmark(id).catch(() => false);
+          if (ok) {
+            setBookmarks((prev) => prev.filter((b) => b.id !== id));
+          } else {
+            setStatusNotice('Could not delete bookmark');
+          }
         }}
       />
     </section>

@@ -8,6 +8,10 @@ import {
   type PlatformAdapter,
   PlatformError,
 } from '../contracts';
+import {
+  convertClientAssFallbackToVtt,
+  convertClientSrtFallbackToVtt,
+} from '../../features/player/subtitleEngine';
 import { getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
   previewGetEntry, previewRemoveEntry, previewPrepareStream, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
 
@@ -51,6 +55,30 @@ const STATIC_MOODS: MoodDefinition[] = [
     genres: ['Drama', 'Sci-Fi', 'Documentary', 'Sci-Fi & Fantasy'],
     tmdbMovieGenreIds: [18, 878, 99],
     tmdbTvGenreIds: [18, 10765, 99],
+  },
+  {
+    id: 'romantic',
+    label: 'Romantic',
+    description: 'Filtered by Romance & Drama genres',
+    genres: ['Romance', 'Drama'],
+    tmdbMovieGenreIds: [10749, 18],
+    tmdbTvGenreIds: [18],
+  },
+  {
+    id: 'spooky',
+    label: 'Late Night Chills',
+    description: 'Filtered by Horror, Mystery & Supernatural genres',
+    genres: ['Horror', 'Mystery', 'Supernatural'],
+    tmdbMovieGenreIds: [27, 9648],
+    tmdbTvGenreIds: [9648],
+  },
+  {
+    id: 'fantasy',
+    label: 'Escapist Fantasy',
+    description: 'Filtered by Fantasy & Adventure genres',
+    genres: ['Fantasy', 'Sci-Fi & Fantasy', 'Adventure'],
+    tmdbMovieGenreIds: [14, 12],
+    tmdbTvGenreIds: [10765, 10759],
   },
 ];
 
@@ -187,8 +215,11 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async getPlaybackSkipSegments() {
     return [];
   },
-  async convertSubtitleText(_formatHint: string, rawText: string) {
-    return rawText;
+  async convertSubtitleText(formatHint: string, rawText: string) {
+    const ext = formatHint.trim().replace(/^\./, '').toLowerCase();
+    if (ext === 'vtt') return rawText;
+    if (ext === 'ass' || ext === 'ssa') return convertClientAssFallbackToVtt(rawText);
+    return convertClientSrtFallbackToVtt(rawText);
   },
   async savePngExport() {
     unsupported('File saving');

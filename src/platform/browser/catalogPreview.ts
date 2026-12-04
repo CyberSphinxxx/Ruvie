@@ -144,8 +144,10 @@ export async function previewCatalog(
     items.sort((a, b) => a.title.localeCompare(b.title));
   if (query.sort === "year")
     items.sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
-  const size = query.pageSize ?? 20;
-  const page = query.page ?? 1;
+  const rawSize = query.pageSize ?? 20;
+  const size = Number.isFinite(rawSize) ? Math.max(1, Math.min(100, Math.floor(rawSize))) : 20;
+  const rawPage = query.page ?? 1;
+  const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
   return {
     items: items.slice((page - 1) * size, page * size),
     page,
@@ -191,11 +193,15 @@ export async function previewSaveEntry(request: {
   notes?: string | null;
 }) {
   await previewDetails(request.mediaItemId);
+  const existing = entries.get(request.mediaItemId);
   const entry: LibraryEntry = {
     ...request,
-    userRating: request.userRating ?? null,
-    notes: request.notes ?? null,
-    addedAt: entries.get(request.mediaItemId)?.addedAt ?? timestamp(),
+    userRating:
+      request.userRating !== undefined
+        ? request.userRating
+        : (existing?.userRating ?? null),
+    notes: request.notes !== undefined ? request.notes : (existing?.notes ?? null),
+    addedAt: existing?.addedAt ?? timestamp(),
     updatedAt: timestamp(),
   };
   entries.set(request.mediaItemId, entry);
@@ -226,9 +232,17 @@ export async function previewPrepareStream(
   const { item, externalRefs } = await previewDetails(id);
   const tv = item.kind === "series";
   if (item.kind !== "movie" && !tv)
-    throw new Error("Choose a movie or TV series to stream.");
+    throw new PlatformError({
+      code: "INVALID_INPUT",
+      message: "Choose a movie or TV series to stream.",
+      retryable: false,
+    });
   if (!tv && (season !== undefined || episode !== undefined)) {
-    throw new Error("Movies do not have season or episode numbers.");
+    throw new PlatformError({
+      code: "INVALID_INPUT",
+      message: "Movies do not have season or episode numbers.",
+      retryable: false,
+    });
   }
   const s = tv ? (season ?? 1) : null;
   const e = tv ? (episode ?? 1) : null;
@@ -241,9 +255,11 @@ export async function previewPrepareStream(
       e! < 1 ||
       e! > 9999)
   ) {
-    throw new Error(
-      "Choose a season from 0 to 999 and an episode from 1 to 9999.",
-    );
+    throw new PlatformError({
+      code: "INVALID_INPUT",
+      message: "Choose a season from 0 to 999 and an episode from 1 to 9999.",
+      retryable: false,
+    });
   }
   const episodeId = tv ? `${id}:s${s}:e${e}` : null;
   if (episodeId)
@@ -285,7 +301,11 @@ export async function previewSaveProgress(params: {
     !Number.isFinite(params.durationSeconds) ||
     params.durationSeconds < 0
   ) {
-    throw new Error("Playback position and duration must be valid non-negative numbers.");
+    throw new PlatformError({
+      code: "INVALID_INPUT",
+      message: "Playback position and duration must be valid non-negative numbers.",
+      retryable: false,
+    });
   }
   const durationSeconds = params.durationSeconds;
   const positionSeconds =

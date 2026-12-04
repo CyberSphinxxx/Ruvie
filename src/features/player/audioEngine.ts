@@ -56,15 +56,16 @@ function getOrCreateGraph(video: HTMLMediaElement): AudioGraph | null {
       : undefined;
   if (!AudioCtx) return null;
 
+  let ctx: AudioContext | null = null;
   try {
-    const ctx = new AudioCtx();
+    ctx = new AudioCtx();
     const source = ctx.createMediaElementSource(video);
     const compressor = ctx.createDynamicsCompressor();
     const delay = ctx.createDelay(1.0);
     const gain = ctx.createGain();
 
     const filters = EQ_FREQUENCIES.map((freq, idx) => {
-      const f = ctx.createBiquadFilter();
+      const f = ctx!.createBiquadFilter();
       f.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
       f.frequency.value = freq;
       f.Q.value = 1.1;
@@ -87,7 +88,22 @@ function getOrCreateGraph(video: HTMLMediaElement): AudioGraph | null {
     elementGraphs.set(video, graph);
     return graph;
   } catch {
+    if (ctx && ctx.state !== 'closed') {
+      void ctx.close().catch(() => {});
+    }
     return null;
+  }
+}
+
+function safeFinite(val: number, fallback: number): number {
+  return Number.isFinite(val) ? val : fallback;
+}
+
+export function resumeAudioProcessing(video: HTMLMediaElement | null): void {
+  if (!video) return;
+  const graph = elementGraphs.get(video);
+  if (graph && graph.ctx.state === 'suspended') {
+    void graph.ctx.resume().catch(() => {});
   }
 }
 
@@ -109,8 +125,10 @@ export function applyAudioProcessing(
   }
 
   const now = graph.ctx.currentTime;
-  graph.gain.gain.setTargetAtTime(Math.max(0, Math.min(2, state.gainPct / 100)), now, 0.02);
-  graph.delay.delayTime.setTargetAtTime(Math.max(0, Math.min(0.5, state.delayMs / 1000)), now, 0.02);
+  const gainFactor = Math.max(0, Math.min(2, safeFinite(state.gainPct, 100) / 100));
+  const delaySec = Math.max(0, Math.min(0.5, safeFinite(state.delayMs, 0) / 1000));
+  graph.gain.gain.setTargetAtTime(gainFactor, now, 0.02);
+  graph.delay.delayTime.setTargetAtTime(delaySec, now, 0.02);
 
   if (state.normalize) {
     graph.compressor.threshold.setTargetAtTime(-26, now, 0.02);
@@ -124,7 +142,7 @@ export function applyAudioProcessing(
   }
 
   graph.filters.forEach((f, idx) => {
-    const val = state.eqGains[idx] ?? 0;
+    const val = safeFinite(state.eqGains[idx] ?? 0, 0);
     f.gain.setTargetAtTime(Math.max(-12, Math.min(12, val)), now, 0.02);
   });
 }

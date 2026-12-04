@@ -139,6 +139,9 @@ async function testHlsPlayback(
     const cleanup = () => {
       clearTimeout(timer);
       hls.destroy();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
       video.remove();
     };
     const timer = window.setTimeout(() => {
@@ -158,8 +161,17 @@ async function testHlsPlayback(
       async () => {
         try {
           const duration = Number.isFinite(video.duration) ? video.duration : 0;
-          await new Promise<void>((resSeek) => {
-            video.addEventListener('seeked', () => resSeek(), { once: true });
+          await new Promise<void>((resSeek, rejSeek) => {
+            const onSeeked = () => {
+              video.removeEventListener('error', onSeekErr);
+              resSeek();
+            };
+            const onSeekErr = () => {
+              video.removeEventListener('seeked', onSeeked);
+              rejSeek(new Error('HLS seek failed'));
+            };
+            video.addEventListener('seeked', onSeeked, { once: true });
+            video.addEventListener('error', onSeekErr, { once: true });
             video.currentTime = Math.min(3.0, Math.max(0.5, duration / 2));
           });
           const seekedTime = video.currentTime;
@@ -274,13 +286,14 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
   // Full native app journey: Phase 1 ("seed") writes real media/manga/progress/playlist;
   // Phase 2 ("verify_restart") confirms persistence after full process restart!
   if (cfg.phase === 'seed' && cfg.fixturesDir) {
+    const fixturesBase = cfg.fixturesDir.replace(/\\/g, '/').replace(/\/+$/, '');
     try {
       const vid = await platform.importLocalVideo({
-        filePath: `${cfg.fixturesDir}\\video\\sample-bars.mp4`,
+        filePath: `${fixturesBase}/video/sample-bars.mp4`,
         title: 'Smoke Test Movie',
         kind: 'movie',
         genres: ['Sci-Fi', 'Drama'],
-        subtitlePath: `${cfg.fixturesDir}\\video\\sample-bars.vtt`,
+        subtitlePath: `${fixturesBase}/video/sample-bars.vtt`,
       });
       const desc = await platform.getPlaybackDescriptor(vid.source.id);
       await platform.saveWatchProgress({
@@ -290,7 +303,7 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
       });
 
       const manga = await platform.importLocalManga({
-        path: `${cfg.fixturesDir}\\manga\\sample-chapter.cbz`,
+        path: `${fixturesBase}/manga/sample-chapter.cbz`,
         title: 'Smoke Test Manga',
         chapterLabel: 'Ch. 1',
       });

@@ -41,6 +41,7 @@ import {
   type PlayerAudioProcessingState,
   applyAudioProcessing,
   disposeAudioProcessing,
+  resumeAudioProcessing,
 } from './audioEngine';
 import {
   DEFAULT_SUBTITLE_STYLE,
@@ -88,6 +89,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const idleTimerRef = useRef<number | null>(null);
   const osdTimerRef = useRef<number | null>(null);
   const lastSavedAtRef = useRef<number>(0);
+  const currentTimeRef = useRef<number>(0);
+  const durationRef = useRef<number>(0);
+  const hasResumedMetadataRef = useRef<boolean>(false);
+  const fetchedTrackIdsRef = useRef<Set<string>>(new Set());
+  const lastNonZeroVolumeRef = useRef<number>(0.5);
+  const userSelectedTrackRef = useRef<boolean>(false);
+  const preferredSubLangRef = useRef<string>(settings.playerPreferredSubtitleLang ?? 'en');
+  preferredSubLangRef.current = settings.playerPreferredSubtitleLang ?? 'en';
 
   const [descriptor, setDescriptor] = useState<PlaybackDescriptor | null>(null);
   const [details, setDetails] = useState<MediaDetails | null>(null);
@@ -213,15 +222,15 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
     }
-    if (isPlaying && !drawerOpen) {
+    if (isPlaying && !drawerOpen && !boost2x) {
       idleTimerRef.current = window.setTimeout(() => {
         setIsIdle(true);
       }, 2800);
     }
-  }, [isPlaying, drawerOpen]);
+  }, [isPlaying, drawerOpen, boost2x]);
 
   useEffect(() => {
-    if (!isPlaying || drawerOpen) {
+    if (!isPlaying || drawerOpen || boost2x) {
       setIsIdle(false);
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -234,18 +243,24 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         window.clearTimeout(idleTimerRef.current);
       }
     };
-  }, [isPlaying, drawerOpen, wakeControls]);
+  }, [isPlaying, drawerOpen, boost2x, wakeControls]);
 
   const flushProgress = useCallback(
     async (force = false) => {
       const desc = descriptorRef.current;
-      const vid = videoRef.current;
-      if (!desc || !vid || !platform.supportsNativeFeatures) return;
+      if (!desc || !platform.supportsNativeFeatures || !hasResumedMetadataRef.current) return;
       const now = Date.now();
       if (!force && now - lastSavedAtRef.current < 5000) return;
       lastSavedAtRef.current = now;
-      const pos = Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
-      const dur = Number.isFinite(vid.duration) ? vid.duration : desc.durationSeconds;
+      const vid = videoRef.current;
+      const rawPos =
+        vid && Number.isFinite(vid.currentTime) ? vid.currentTime : currentTimeRef.current;
+      const rawDur =
+        vid && Number.isFinite(vid.duration) && vid.duration > 0
+          ? vid.duration
+          : durationRef.current || desc.durationSeconds;
+      const pos = Number.isFinite(rawPos) ? rawPos : 0;
+      const dur = Number.isFinite(rawDur) ? rawDur : 0;
       try {
         await platform.saveWatchProgress({
           mediaItemId: desc.mediaItemId,
@@ -265,10 +280,25 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     let cancelled = false;
     const load = async () => {
       if (!sourceId) return;
+      disposeAudioProcessing(activeAudioVideoRef.current);
+      activeAudioVideoRef.current = null;
+      hasResumedMetadataRef.current = false;
+      currentTimeRef.current = 0;
+      durationRef.current = 0;
+      fetchedTrackIdsRef.current.clear();
+      userSelectedTrackRef.current = false;
+
       setLoading(true);
       setError(null);
+      setDescriptor(null);
+      setDetails(null);
+      setTracks([]);
+      setPrimaryTrackId('');
+      setSecondaryTrackId('');
+      setBookmarks([]);
       setIsPlaying(false);
       setCurrentTime(0);
+      setDuration(0);
       setAbLoop({ a: null, b: null });
       setSkipSegments([]);
       setUpNextCountdown(null);
@@ -279,22 +309,23 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       try {
         const desc = await platform.getPlaybackDescriptor(sourceId);
         if (cancelled) return;
-        setDescriptor(desc);
-        setDuration(desc.durationSeconds);
-
-        const preferredLang = (settings.playerPreferredSubtitleLang ?? 'en').toLowerCase();
-        const loadedTracks: LoadedSubtitleTrack[] = desc.subtitles.map((t) => ({ ...t }));
-        setTracks(loadedTracks);
-        const preferred =
-          loadedTracks.find((t) => t.language.toLowerCase() === preferredLang) ?? loadedTracks[0];
-        setPrimaryTrackId(preferred?.id ?? '');
-        setSecondaryTrackId('');
-
         const [det, bms] = await Promise.all([
           platform.getMediaDetails(desc.mediaItemId),
           platform.listVideoBookmarks(desc.mediaItemId, desc.episodeId).catch(() => []),
         ]);
         if (cancelled) return;
+
+        const preferredLang = preferredSubLangRef.current.toLowerCase();
+        const loadedTracks: LoadedSubtitleTrack[] = desc.subtitles.map((t) => ({ ...t }));
+        const preferred =
+          loadedTracks.find((t) => t.language.toLowerCase() === preferredLang) ?? loadedTracks[0];
+
+        durationRef.current = desc.durationSeconds;
+        setDescriptor(desc);
+        setDuration(desc.durationSeconds);
+        setTracks(loadedTracks);
+        setPrimaryTrackId(preferred?.id ?? '');
+        setSecondaryTrackId('');
         setDetails(det);
         setBookmarks(bms);
 
@@ -312,28 +343,44 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       cancelled = true;
       void flushProgress(true);
     };
-  }, [sourceId, platform, flushProgress, settings.playerPreferredSubtitleLang]);
+  }, [sourceId, platform, flushProgress]);
+
+  // Apply preferred subtitle language if settings load asynchronously after playback starts
+  useEffect(() => {
+    if (userSelectedTrackRef.current || tracks.length === 0) return;
+    const preferredLang = (settings.playerPreferredSubtitleLang ?? 'en').toLowerCase();
+    const match = tracks.find((t) => t.language.toLowerCase() === preferredLang);
+    if (match && match.id !== primaryTrackId) {
+      setPrimaryTrackId(match.id);
+    }
+  }, [settings.playerPreferredSubtitleLang, tracks, primaryTrackId]);
 
   // Fetch cues cleanly for primary & secondary tracks
   useEffect(() => {
     let cancelled = false;
     const activeIds = [primaryTrackId, secondaryTrackId].filter(Boolean);
     for (const id of activeIds) {
-      if (cuesByTrack[id]) continue;
+      if (fetchedTrackIdsRef.current.has(id)) continue;
       const track = tracks.find((t) => t.id === id);
       if (!track || track.isDropped) continue;
+      fetchedTrackIdsRef.current.add(id);
       fetch(track.mediaUrl)
         .then((res) => (res.ok ? res.text() : ''))
         .then((text) => {
-          if (cancelled || !text) return;
+          if (cancelled || !text) {
+            fetchedTrackIdsRef.current.delete(id);
+            return;
+          }
           setCuesByTrack((prev) => ({ ...prev, [id]: parseVttOrSrtCues(text) }));
         })
-        .catch(() => {});
+        .catch(() => {
+          fetchedTrackIdsRef.current.delete(id);
+        });
     }
     return () => {
       cancelled = true;
     };
-  }, [primaryTrackId, secondaryTrackId, tracks, cuesByTrack]);
+  }, [primaryTrackId, secondaryTrackId, tracks]);
 
   // Fetch skip segments (chapter heuristics + opt-in AniSkip) once duration is known
   useEffect(() => {
@@ -356,6 +403,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const attachedIsHls = descriptor?.isHls;
 
   useEffect(() => {
+    if (loading) return;
     const vid = videoRef.current;
     if (!vid || !attachedSourceId || !attachedStreamUrl) return;
     activeAudioVideoRef.current = vid;
@@ -369,15 +417,19 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       if (resumeAt > 1 && Number.isFinite(vid.duration)) {
         const target = Math.min(resumeAt, Math.max(0, vid.duration - 2));
         vid.currentTime = target;
+        currentTimeRef.current = target;
         setCurrentTime(target);
       }
+      hasResumedMetadataRef.current = true;
       for (let i = 0; i < vid.textTracks.length; i += 1) {
         vid.textTracks[i].mode = 'disabled';
       }
     };
 
     const onLoadedMeta = () => {
-      setDuration(Number.isFinite(vid.duration) ? vid.duration : 0);
+      const nextDur = Number.isFinite(vid.duration) ? vid.duration : 0;
+      durationRef.current = nextDur;
+      setDuration(nextDur);
       applyResume();
     };
     vid.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
@@ -389,12 +441,24 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
           if (Hls.isSupported()) {
             const hls = new Hls({ enableWorker: false });
             hlsInstance = hls;
+            let networkRetries = 0;
+            let mediaRetries = 0;
             hls.on(Hls.Events.ERROR, (_evt, data) => {
-              if (data.fatal) {
-                setError(
-                  'This video stream could not be played. Check that all video files are present and unencrypted.',
-                );
+              if (!data.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+                networkRetries += 1;
+                hls.startLoad();
+                return;
               }
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+                mediaRetries += 1;
+                hls.recoverMediaError();
+                return;
+              }
+              hls.destroy();
+              setError(
+                'This video stream could not be played. Check that all video files are present and unencrypted.',
+              );
             });
             hls.loadSource(attachedStreamUrl);
             hls.attachMedia(vid);
@@ -415,36 +479,43 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     return () => {
       cancelled = true;
       vid.removeEventListener('loadedmetadata', onLoadedMeta);
+      disposeAudioProcessing(vid);
+      if (activeAudioVideoRef.current === vid) {
+        activeAudioVideoRef.current = null;
+      }
       if (hlsInstance) hlsInstance.destroy();
       vid.pause();
       vid.removeAttribute('src');
+      vid.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachedSourceId, attachedStreamUrl, attachedIsHls]);
+  }, [loading, attachedSourceId, attachedStreamUrl, attachedIsHls]);
 
   // Ensure browser native <track> text stays disabled so our custom styled dual overlay never duplicates cues
   useEffect(() => {
+    if (loading) return;
     const vid = videoRef.current;
     if (!vid) return;
     for (let i = 0; i < vid.textTracks.length; i += 1) {
       vid.textTracks[i].mode = 'disabled';
     }
-  }, [tracks, captionsEnabled]);
+  }, [loading, tracks, captionsEnabled]);
 
   // Keep effective playbackRate synchronized with temporary 2x hold boost
   useEffect(() => {
+    if (loading) return;
     const vid = videoRef.current;
     if (vid) vid.playbackRate = boost2x ? 2.0 : playbackRate;
-  }, [playbackRate, boost2x]);
+  }, [loading, playbackRate, boost2x]);
 
   // Apply Web Audio API gain boost / EQ / normalization / delay lazily on offline/CORS-safe media only
   useEffect(() => {
-    if (!descriptor?.isOffline) return;
+    if (loading || !descriptor?.isOffline) return;
     if (videoRef.current) {
       activeAudioVideoRef.current = videoRef.current;
       applyAudioProcessing(videoRef.current, audioState);
     }
-  }, [audioState, descriptor?.isOffline]);
+  }, [loading, audioState, descriptor?.isOffline]);
 
   // Sleep countdown timer (15 / 30 / 60 minutes)
   useEffect(() => {
@@ -461,8 +532,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   }, [sleepMode, showOsd]);
 
   // Setup lazy hidden preview <video> for local seekbar hover thumbnails
+  const previewStreamUrl = descriptor?.streamUrl;
+  const previewIsHls = descriptor?.isHls;
+  const previewIsOffline = descriptor?.isOffline;
   useEffect(() => {
-    if (!descriptor || descriptor.isHls || !descriptor.isOffline) {
+    if (!previewStreamUrl || previewIsHls || !previewIsOffline) {
       previewVideoRef.current = null;
       return;
     }
@@ -470,14 +544,15 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     pv.muted = true;
     pv.preload = 'metadata';
     pv.crossOrigin = 'anonymous';
-    pv.src = descriptor.streamUrl;
+    pv.src = previewStreamUrl;
     previewVideoRef.current = pv;
     return () => {
+      pv.onseeked = null;
       pv.removeAttribute('src');
       pv.load();
       previewVideoRef.current = null;
     };
-  }, [descriptor]);
+  }, [previewStreamUrl, previewIsHls, previewIsOffline]);
 
   const requestThumbnailAt = useCallback((targetSec: number) => {
     const pv = previewVideoRef.current;
@@ -529,14 +604,20 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   // Netflix-style Up Next 5s auto-play countdown tick
   useEffect(() => {
     if (upNextCountdown === null || upNextCountdown <= 0) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       if (upNextCountdown <= 1 && nextEpisodeSourceId) {
-        void flushProgress(true).then(() => navigate(`/player/${nextEpisodeSourceId}`));
+        void flushProgress(true).then(() => {
+          if (!cancelled) navigate(`/player/${nextEpisodeSourceId}`);
+        });
       } else {
         setUpNextCountdown((c) => (c !== null ? c - 1 : null));
       }
     }, 1000);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [upNextCountdown, nextEpisodeSourceId, flushProgress, navigate]);
 
   const activeSkipSegment = useMemo(() => {
@@ -551,6 +632,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
+      resumeAudioProcessing(vid);
       void vid
         .play()
         .catch(() => setError('Video could not start playing. Check your audio output or file format.'));
@@ -564,8 +646,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     if (!vid) return;
     setUpNextCountdown(null);
     const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : duration;
-    const clamped = Math.max(0, Math.min(maxDur || 0, target));
+    if (!Number.isFinite(maxDur) || maxDur <= 0) return;
+    const clamped = Math.max(0, Math.min(maxDur, target));
     vid.currentTime = clamped;
+    currentTimeRef.current = clamped;
     setCurrentTime(clamped);
   }, [duration]);
 
@@ -695,17 +779,26 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
       const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
       if (!blob) return;
-      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const baseName = sanitizeFilename(details?.item.title ?? 'ruvie-frame', 'ruvie-frame');
+      const suggestedName = `${baseName}-${Math.floor(vid.currentTime)}s.png`;
       if (platform.supportsNativeFeatures) {
-        const baseName = sanitizeFilename(details?.item.title ?? 'ruvie-frame', 'ruvie-frame');
+        const bytes = new Uint8Array(await blob.arrayBuffer());
         const savePath = await platform.pickSaveFile({
           title: 'Save frame screenshot',
-          defaultPath: `${baseName}-${Math.floor(vid.currentTime)}s.png`,
+          defaultPath: suggestedName,
           filters: [{ name: 'PNG Image', extensions: ['png'] }],
         });
         if (!savePath) return;
         await platform.savePngExport(savePath, bytes);
         showOsd('Screenshot saved');
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = suggestedName;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showOsd('Screenshot downloaded');
       }
     } catch (err) {
       showOsd(humanizeError(err).message);
@@ -723,22 +816,21 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   ]);
 
   const handleLoadLocalSubtitleFile = useCallback(async () => {
-    if (!descriptor) return;
+    const activeSourceId = descriptor?.sourceId;
+    if (!activeSourceId) return;
     try {
       const picked = await platform.pickLocalFile({
         title: 'Choose a subtitle file',
         filters: [{ name: 'Subtitles', extensions: ['vtt', 'srt', 'ass', 'ssa'] }],
       });
-      if (!picked) return;
-      await platform.attachSubtitle(descriptor.sourceId, picked);
-      const updated = await platform.getPlaybackDescriptor(descriptor.sourceId);
+      if (!picked || descriptorRef.current?.sourceId !== activeSourceId) return;
+      await platform.attachSubtitle(activeSourceId, picked);
+      const updated = await platform.getPlaybackDescriptor(activeSourceId);
+      if (descriptorRef.current?.sourceId !== activeSourceId) return;
       setDescriptor((prev) => (prev ? { ...prev, subtitles: updated.subtitles } : updated));
-      const nextTracks: LoadedSubtitleTrack[] = [
-        ...updated.subtitles,
-        ...tracks.filter((t) => t.isDropped),
-      ];
-      setTracks(nextTracks);
+      setTracks((prev) => [...updated.subtitles, ...prev.filter((t) => t.isDropped)]);
       if (updated.subtitles.length > 0) {
+        userSelectedTrackRef.current = true;
         setPrimaryTrackId(updated.subtitles[0].id);
         setCaptionsEnabled(true);
       }
@@ -746,7 +838,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     } catch (err) {
       showOsd(humanizeError(err).message);
     }
-  }, [descriptor, platform, tracks, showOsd]);
+  }, [descriptor?.sourceId, platform, showOsd]);
 
   const handleDroppedSubtitleFile = useCallback(
     async (file: File) => {
@@ -780,16 +872,38 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   );
 
   // Keyboard shortcuts
+  const toggleMute = useCallback(() => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    if (!nextMuted && volume === 0) {
+      const restored = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 0.5;
+      setVolume(restored);
+      if (videoRef.current) {
+        videoRef.current.volume = restored;
+      }
+    }
+    if (videoRef.current) {
+      videoRef.current.muted = nextMuted;
+    }
+    showOsd(nextMuted ? 'Muted' : 'Unmuted');
+  }, [muted, volume, showOsd]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const target = e.target;
+      const isNonRangeInput =
+        target instanceof HTMLInputElement &&
+        target.type !== 'range' &&
+        target.type !== 'button' &&
+        target.type !== 'checkbox';
       if (
-        target instanceof HTMLInputElement ||
+        isNonRangeInput ||
         target instanceof HTMLSelectElement ||
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement &&
-          (target.getAttribute('role') === 'combobox' ||
+          (target.isContentEditable ||
+            target.getAttribute('role') === 'combobox' ||
             target.getAttribute('role') === 'listbox' ||
             target.getAttribute('role') === 'option'))
       ) {
@@ -838,18 +952,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         stepFrame(-1);
       } else if (e.key.toLowerCase() === 'g') {
         e.preventDefault();
-        setSubtitleOffsetMs((o) => {
-          const next = o - 100;
-          showOsd(`Subtitles ${formatOffsetLabel(next)}`);
-          return next;
-        });
+        const next = subtitleOffsetMs - 100;
+        setSubtitleOffsetMs(next);
+        showOsd(`Subtitles ${formatOffsetLabel(next)}`);
       } else if (e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        setSubtitleOffsetMs((o) => {
-          const next = o + 100;
-          showOsd(`Subtitles ${formatOffsetLabel(next)}`);
-          return next;
-        });
+        const next = subtitleOffsetMs + 100;
+        setSubtitleOffsetMs(next);
+        showOsd(`Subtitles ${formatOffsetLabel(next)}`);
       } else if (e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (activeSkipSegment) {
@@ -860,17 +970,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         }
       } else if (e.key.toLowerCase() === 'm') {
         e.preventDefault();
-        setMuted((m) => {
-          if (videoRef.current) videoRef.current.muted = !m;
-          showOsd(!m ? 'Muted' : 'Unmuted');
-          return !m;
-        });
+        toggleMute();
       } else if (e.key.toLowerCase() === 'c') {
         e.preventDefault();
-        setCaptionsEnabled((c) => {
-          showOsd(!c ? 'Subtitles on' : 'Subtitles off');
-          return !c;
-        });
+        const nextCaptions = !captionsEnabled;
+        setCaptionsEnabled(nextCaptions);
+        showOsd(nextCaptions ? 'Subtitles on' : 'Subtitles off');
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         void toggleFullscreen();
@@ -892,6 +997,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     togglePlay,
+    toggleMute,
     seekBy,
     seekTo,
     stepFrame,
@@ -901,6 +1007,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     wakeControls,
     quickSkipSeconds,
     activeSkipSegment,
+    subtitleOffsetMs,
+    captionsEnabled,
     handleCaptureScreenshot,
     showOsd,
   ]);
@@ -1117,6 +1225,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
           )}
 
           <video
+            key={descriptor?.sourceId ?? 'none'}
             ref={videoRef}
             className="player-video"
             crossOrigin={descriptor?.isOffline ? 'anonymous' : undefined}
@@ -1134,7 +1243,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 togglePlay();
               }
             }}
-            onPlay={() => {
+            onPlay={(e) => {
+              resumeAudioProcessing(e.currentTarget);
               setIsPlaying(true);
               setUpNextCountdown(null);
             }}
@@ -1144,9 +1254,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             }}
             onTimeUpdate={(e) => {
               const t = e.currentTarget.currentTime;
+              currentTimeRef.current = t;
               setCurrentTime(t);
               if (abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && t >= abLoop.b) {
                 e.currentTarget.currentTime = abLoop.a;
+                currentTimeRef.current = abLoop.a;
                 setCurrentTime(abLoop.a);
               }
               void flushProgress(false);
@@ -1389,11 +1501,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   type="button"
                   className="btn btn-ghost btn-icon"
                   aria-label={muted ? 'Unmute' : 'Mute'}
-                  onClick={() => {
-                    const next = !muted;
-                    setMuted(next);
-                    if (videoRef.current) videoRef.current.muted = next;
-                  }}
+                  onClick={toggleMute}
                 >
                   {muted || volume === 0 ? (
                     <VolumeX size={16} strokeWidth={ICON_STROKE} />
@@ -1411,6 +1519,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   style={{ width: 76, accentColor: 'var(--accent)' }}
                   onChange={(e) => {
                     const v = Number(e.target.value);
+                    if (v > 0) lastNonZeroVolumeRef.current = v;
                     setVolume(v);
                     setMuted(v === 0);
                     if (videoRef.current) {
@@ -1435,6 +1544,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   }}
                   onPointerUp={() => setBoost2x(false)}
                   onPointerCancel={() => setBoost2x(false)}
+                  onLostPointerCapture={() => setBoost2x(false)}
                 >
                   2×
                 </button>
@@ -1561,6 +1671,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             audioProcessingSupported={Boolean(descriptor?.isOffline)}
             onClose={() => setDrawerOpen(false)}
             onSelectPrimaryTrack={(id) => {
+              userSelectedTrackRef.current = true;
               setPrimaryTrackId(id);
               setCaptionsEnabled(Boolean(id) || Boolean(secondaryTrackId));
             }}
@@ -1581,11 +1692,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
               showOsd(`Loop A set (${formatDuration(currentTime)})`);
             }}
             onSetLoopB={() => {
-              setAbLoop((prev) => ({
-                a: prev.a ?? 0,
-                b: Math.max((prev.a ?? 0) + 1, currentTime),
-              }));
-              showOsd(`Loop B set (${formatDuration(currentTime)})`);
+              const baseA = abLoop.a ?? 0;
+              const rawB = Math.max(baseA + 1, currentTime);
+              const cappedB = duration > 0 ? Math.min(duration, rawB) : rawB;
+              setAbLoop({
+                a: cappedB <= baseA ? Math.max(0, cappedB - 1) : baseA,
+                b: cappedB,
+              });
+              showOsd(`Loop B set (${formatDuration(cappedB)})`);
             }}
             onClearLoop={() => {
               setAbLoop({ a: null, b: null });
@@ -1614,8 +1728,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             }}
             onJumpToTime={(sec) => seekTo(sec)}
             onDeleteBookmark={async (id) => {
-              await platform.deleteVideoBookmark(id).catch(() => {});
-              setBookmarks((prev) => prev.filter((b) => b.id !== id));
+              const ok = await platform.deleteVideoBookmark(id).catch(() => false);
+              if (ok) {
+                setBookmarks((prev) => prev.filter((b) => b.id !== id));
+              } else {
+                showOsd('Could not delete bookmark');
+              }
             }}
           />
         </div>

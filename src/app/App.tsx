@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { type AppSettings, DEFAULT_APP_SETTINGS, getPlatform } from '../platform';
@@ -16,19 +16,38 @@ import { useAutoUpdater } from '../features/updates/useAutoUpdater';
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_APP_SETTINGS);
+  settingsRef.current = settings;
+  const settingsLoadedRef = useRef(false);
+  const pendingThemeRef = useRef<ThemeId | null>(null);
   const updater = useAutoUpdater(settings);
 
   useEffect(() => {
+    let active = true;
     getPlatform()
       .getSettings()
-      .then((loaded) =>
-        setSettings({
+      .then((loaded) => {
+        if (!active) return;
+        settingsLoadedRef.current = true;
+        const pendingTheme = pendingThemeRef.current;
+        const resolvedLoaded: AppSettings = {
           ...DEFAULT_APP_SETTINGS,
           ...loaded,
-          theme: resolveThemeId(loaded.theme),
-        }),
-      )
+          theme: pendingTheme ?? resolveThemeId(loaded.theme),
+        };
+        settingsRef.current = resolvedLoaded;
+        setSettings(resolvedLoaded);
+        if (pendingTheme) {
+          pendingThemeRef.current = null;
+          void getPlatform()
+            .updateSettings(resolvedLoaded)
+            .catch(() => {});
+        }
+      })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -37,13 +56,17 @@ export const App: React.FC = () => {
   }, [settings]);
 
   const handleThemeChange = useCallback((nextTheme: ThemeId) => {
-    setSettings((prev) => {
-      const next: AppSettings = { ...prev, theme: nextTheme };
-      void getPlatform()
-        .updateSettings(next)
-        .catch(() => {});
-      return next;
-    });
+    if (!settingsLoadedRef.current) {
+      pendingThemeRef.current = nextTheme;
+      setSettings((prev) => ({ ...prev, theme: nextTheme }));
+      return;
+    }
+    const next: AppSettings = { ...settingsRef.current, theme: nextTheme };
+    settingsRef.current = next;
+    setSettings(next);
+    void getPlatform()
+      .updateSettings(next)
+      .catch(() => {});
   }, []);
 
   return (
