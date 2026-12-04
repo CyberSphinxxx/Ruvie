@@ -72,6 +72,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const pendingInitialScrollRef = useRef<number | null>(null);
   const ignoreObserverUntilRef = useRef<number>(0);
   const lastPersistedPageRef = useRef<number>(-1);
+  const prevWebtoonRef = useRef<boolean>(false);
   const requestedInitialPageRef = useRef<number | undefined>(undefined);
   requestedInitialPageRef.current = (location.state as { initialPageIndex?: number } | null)?.initialPageIndex;
 
@@ -427,10 +428,15 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const nextChapterSourceId = resolveAdjacentChapter('next');
   const prevChapterSourceId = resolveAdjacentChapter('prev');
 
-  // Restore resumed scroll position cleanly in webtoon mode before IntersectionObserver writes Page 0
+  // Restore resumed scroll position cleanly in webtoon mode without snapping back on subsequent scroll events
   useEffect(() => {
+    const enteringWebtoon = isWebtoonActive && !prevWebtoonRef.current;
+    prevWebtoonRef.current = isWebtoonActive;
     if (!isWebtoonActive || !chapter || !verticalStackRef.current) return;
-    const targetIdx = pendingInitialScrollRef.current ?? (pageIndex > 0 ? pageIndex : null);
+    if (pendingInitialScrollRef.current === null && enteringWebtoon && pageIndex > 0) {
+      pendingInitialScrollRef.current = pageIndex;
+    }
+    const targetIdx = pendingInitialScrollRef.current;
     if (targetIdx === null || targetIdx <= 0) return;
     pendingInitialScrollRef.current = null;
     const el = verticalStackRef.current.querySelector<HTMLElement>(
@@ -440,7 +446,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       ignoreObserverUntilRef.current = Date.now() + 450;
       el.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
-  }, [isWebtoonActive, chapter, pageIndex]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isWebtoonActive, chapter]);
 
   // Vertical webtoon intersection observer for progress tracking
   useEffect(() => {
@@ -489,7 +496,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       if (document.fullscreenElement === rootRef.current && rootRef.current) {
         return rootRef.current;
       }
-      const main = rootRef.current?.closest('.ruvie-main');
+      const main = rootRef.current?.closest('.ruvie-content, .ruvie-main-column');
       if (main instanceof HTMLElement && main.scrollHeight > main.clientHeight + 2) {
         return main;
       }

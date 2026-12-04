@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { BookOpen, Film, Play, Plus, Tv } from "lucide-react";
 import { AnimeCelIcon } from "../../components/Icons";
@@ -14,6 +14,7 @@ import {
   getPlatform,
 } from "../../platform";
 import { ImportMangaModal, ImportVideoModal } from "../discover/ImportModals";
+import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 const CATEGORIES = [
   {
@@ -41,11 +42,15 @@ function PosterShelf({
   kicker,
   items,
   to,
+  savedIds,
+  onSavedChange,
 }: {
   title: string;
   kicker?: string;
   items: MediaItem[];
   to: string;
+  savedIds: Set<string>;
+  onSavedChange: (mediaItemId: string, saved: boolean) => void;
 }) {
   if (!items.length) return null;
   return (
@@ -61,15 +66,26 @@ function PosterShelf({
       </div>
       <MediaRail label={title}>
         {items.map((item) => (
-          <MediaCard key={item.id} item={item} />
+          <MediaCard
+            key={item.id}
+            item={item}
+            savedOverride={savedIds.has(item.id)}
+            onSavedChange={onSavedChange}
+          />
         ))}
       </MediaRail>
     </section>
   );
 }
 
+function pickHeroItems(list: MediaItem[]): MediaItem[] {
+  const withBackdrop = list.filter((item) => item.backdropUrl);
+  return (withBackdrop.length ? withBackdrop : list).slice(0, 4);
+}
+
 export const HomePage: React.FC = () => {
   const platform = getPlatform();
+  const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
   const [watching, setWatching] = useState<ContinueWatchingItem[]>([]);
   const [reading, setReading] = useState<ContinueReadingItem[]>([]);
   const [recent, setRecent] = useState<MediaItem[]>([]);
@@ -81,7 +97,10 @@ export const HomePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [onlineError, setOnlineError] = useState(false);
   const [showImport, setShowImport] = useState<"video" | "manga" | null>(null);
+  const loadVersion = useRef(0);
+
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     const [cw, cr, favs, local, credentials] = await Promise.all([
       platform.listContinueWatching(10).catch(() => []),
       platform.listContinueReading(10).catch(() => []),
@@ -91,23 +110,28 @@ export const HomePage: React.FC = () => {
         .catch(() => null),
       platform.listCredentials().catch(() => []),
     ]);
+    if (loadVersion.current !== version) return;
     setWatching(cw);
     setReading(cr);
     setFavorites(favs.map((x) => x.item));
     setRecent(local?.items ?? []);
-    if (cw[0]) {
+    const activeResume = cw.find((item) => !item.progress.completed) ?? null;
+    if (activeResume) {
       const known = local?.items.find(
-        (item) => item.id === cw[0].progress.mediaItemId,
+        (item) => item.id === activeResume.progress.mediaItemId,
       );
-      setResumeItem(
+      const resolvedResume =
         known ??
-          (
-            await platform
-              .getMediaDetails(cw[0].progress.mediaItemId)
-              .catch(() => null)
-          )?.item ??
-          null,
-      );
+        (
+          await platform
+            .getMediaDetails(activeResume.progress.mediaItemId)
+            .catch(() => null)
+        )?.item ??
+        null;
+      if (loadVersion.current !== version) return;
+      setResumeItem(resolvedResume);
+    } else {
+      setResumeItem(null);
     }
     if (credentials.some((c) => c.provider === "tmdb" && c.configured)) {
       const results = await Promise.allSettled(
@@ -118,6 +142,7 @@ export const HomePage: React.FC = () => {
           ),
         ),
       );
+      if (loadVersion.current !== version) return;
       const lists = results.map((result) =>
         result.status === "fulfilled" ? result.value.items : [],
       );
@@ -126,16 +151,25 @@ export const HomePage: React.FC = () => {
       setAnime(lists[2]);
       setOnlineError(results.some((r) => r.status === "rejected"));
     }
-    setLoading(false);
+    if (loadVersion.current === version) setLoading(false);
   }, [platform]);
   useEffect(() => {
+    const requests = loadVersion;
     void load();
+    return () => {
+      requests.current++;
+    };
   }, [load]);
+  const activeResume = watching.find((item) => !item.progress.completed) ?? null;
   const featured = resumeItem
     ? [resumeItem]
     : movies.length
-      ? movies.filter((item) => item.backdropUrl).slice(0, 4)
-      : recent.slice(0, 4);
+      ? pickHeroItems(movies)
+      : series.length
+        ? pickHeroItems(series)
+        : anime.length
+          ? pickHeroItems(anime)
+          : recent.slice(0, 4);
   const connected = movies.length + series.length + anime.length > 0;
 
   return (
@@ -168,7 +202,7 @@ export const HomePage: React.FC = () => {
         <FeaturedHero
           key={featured.map((item) => item.id).join(",")}
           items={featured}
-          resume={watching[0]}
+          resume={activeResume}
           label={connected ? "Tonight’s spotlight" : "From your library"}
         />
       ) : (
@@ -282,18 +316,24 @@ export const HomePage: React.FC = () => {
         kicker="FIND YOUR NEXT FAVORITE"
         items={movies}
         to="/movies?catalog=tmdb"
+        savedIds={savedIds}
+        onSavedChange={onSavedChange}
       />
       <PosterShelf
         title="Your next binge"
         kicker="SETTLE IN FOR A WHILE"
         items={series}
         to="/series?catalog=tmdb"
+        savedIds={savedIds}
+        onSavedChange={onSavedChange}
       />
       <PosterShelf
         title="Anime & animation"
         kicker="BEYOND THE EVERYDAY"
         items={anime}
         to="/anime?catalog=tmdb"
+        savedIds={savedIds}
+        onSavedChange={onSavedChange}
       />
       {onlineError && (
         <div className="notice-bar tone-warning" role="status">
@@ -307,8 +347,20 @@ export const HomePage: React.FC = () => {
           </button>
         </div>
       )}
-      <PosterShelf title="Your favorites" items={favorites} to="/library" />
-      <PosterShelf title="Recently added" items={recent} to="/library" />
+      <PosterShelf
+        title="Your favorites"
+        items={favorites}
+        to="/library"
+        savedIds={savedIds}
+        onSavedChange={onSavedChange}
+      />
+      <PosterShelf
+        title="Recently added"
+        items={recent}
+        to="/library"
+        savedIds={savedIds}
+        onSavedChange={onSavedChange}
+      />
       {reading.length > 0 && (
         <section className="discovery-shelf">
           <div className="shelf-heading">
@@ -398,6 +450,7 @@ export const HomePage: React.FC = () => {
           onImported={() => {
             setShowImport(null);
             void load();
+            void refreshSavedIds();
           }}
         />
       )}
@@ -407,6 +460,7 @@ export const HomePage: React.FC = () => {
           onImported={() => {
             setShowImport(null);
             void load();
+            void refreshSavedIds();
           }}
         />
       )}

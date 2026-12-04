@@ -107,7 +107,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   updater: externalUpdater,
 }) => {
   const platform = getPlatform();
-  const fallbackUpdater = useAutoUpdater(settings);
+  const fallbackUpdater = useAutoUpdater(settings, { enabled: !externalUpdater });
   const updater = externalUpdater ?? fallbackUpdater;
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [storage, setStorage] = useState<StorageSummary | null>(null);

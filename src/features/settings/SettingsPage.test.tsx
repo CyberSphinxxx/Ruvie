@@ -66,4 +66,58 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     expect(input.value).toBe('');
     expect(await screen.findByText(/Connected \(••••9999\)/i)).toBeInTheDocument();
   });
+
+  it('skips duplicate updater subscriptions when an external updater controller is provided', async () => {
+    const getUpdaterStatus = vi.fn().mockResolvedValue({
+      configured: false,
+      currentVersion: '0.1.0',
+      endpoint: null,
+      repoSlug: null,
+      reason: null,
+    });
+    const onUpdateProgress = vi.fn().mockResolvedValue(() => {});
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      listCredentials: vi.fn().mockResolvedValue([]),
+      getUpdaterStatus,
+      onUpdateProgress,
+    });
+
+    render(
+      <SettingsPage
+        settings={DEFAULT_APP_SETTINGS}
+        onSettingsChanged={vi.fn()}
+        updater={{
+          state: {
+            configStatus: {
+              configured: false,
+              currentVersion: '0.1.0',
+              endpoint: null,
+              repoSlug: null,
+              reason: null,
+            },
+            checkResult: null,
+            phase: 'not_configured',
+            availableVersion: null,
+            releaseNotes: null,
+            downloadedBytes: 0,
+            totalBytes: null,
+            errorMessage: null,
+            dismissedVersion: null,
+          },
+          checkNow: vi.fn(),
+          installNow: vi.fn(),
+          restartNow: vi.fn(),
+          dismissBanner: vi.fn(),
+        }}
+      />,
+    );
+
+    await screen.findByText('Settings');
+    expect(getUpdaterStatus).not.toHaveBeenCalled();
+    expect(onUpdateProgress).not.toHaveBeenCalled();
+  });
 });

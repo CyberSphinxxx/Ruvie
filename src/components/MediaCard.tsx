@@ -2,27 +2,36 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bookmark, Check, Play } from "lucide-react";
 import { Artwork } from "./Artwork";
-import { formatMediaKind } from "../lib/humanize";
+import { formatMediaKind, humanizeError } from "../lib/humanize";
 import { getPlatform, type MediaItem } from "../platform";
 
-export const MediaCard: React.FC<{ item: MediaItem }> = ({ item }) => {
+export const MediaCard: React.FC<{
+  item: MediaItem;
+  savedOverride?: boolean;
+  onSavedChange?: (mediaItemId: string, saved: boolean) => void;
+}> = ({ item, savedOverride, onSavedChange }) => {
   const platform = getPlatform();
-  const [saved, setSaved] = useState(false);
+  const [localSaved, setLocalSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const saved = savedOverride !== undefined ? savedOverride : localSaved;
+
   useEffect(() => {
+    if (savedOverride !== undefined) return;
     let active = true;
     void platform
       .getLibraryEntry(item.id)
       .then((entry) => {
-        if (active) setSaved(Boolean(entry));
+        if (active) setLocalSaved(Boolean(entry));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [item.id, platform]);
+  }, [item.id, platform, savedOverride]);
+
   const toggleSave = async () => {
+    const nextSaved = !saved;
     setBusy(true);
     setNotice("");
     try {
@@ -33,10 +42,11 @@ export const MediaCard: React.FC<{ item: MediaItem }> = ({ item }) => {
           status: "planned",
           isFavorite: false,
         });
-      setSaved(!saved);
-      setNotice(saved ? "Removed from your list" : "Saved to your list");
-    } catch {
-      setNotice("Open the desktop app to save this title.");
+      setLocalSaved(nextSaved);
+      onSavedChange?.(item.id, nextSaved);
+      setNotice(nextSaved ? "Saved to your list" : "Removed from your list");
+    } catch (err) {
+      setNotice(humanizeError(err).message);
     } finally {
       setBusy(false);
     }

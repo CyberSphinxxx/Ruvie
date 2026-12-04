@@ -212,7 +212,7 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
             </>
           )}
 
-          {(mediaItemId || kind === 'series' || kind === 'anime') && (
+          {(kind === 'series' || kind === 'anime') && (
             <label className="form-field">
               <span>Episode number (optional)</span>
               <input
@@ -277,7 +277,11 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
       const res = await platform.addAuthorizedSource({
         mediaItemId,
         title: title.trim() || undefined,
-        kind: mediaItemId ? undefined : defaultKind,
+        kind: mediaItemId
+          ? undefined
+          : sourceKind === 'authorized_https_chapter'
+            ? 'manga'
+            : defaultKind,
         url: url.trim(),
         sourceKind,
         allowPlay: true,

@@ -50,7 +50,12 @@ export function catalogStreamTarget(details: MediaDetails): StreamTarget | null 
   const { kind } = details.item;
   if (kind !== 'movie' && kind !== 'series') return null;
   const mediaType = kind === 'movie' ? 'movie' : 'tv';
-  const ref = details.externalRefs.find((r) => r.provider === 'tmdb' && r.namespace === mediaType);
+  const ref = details.externalRefs.find(
+    (r) =>
+      r.provider === 'tmdb' &&
+      r.namespace === mediaType &&
+      /^[1-9]\d{0,11}$/.test(r.externalId.trim()),
+  );
   if (!ref) return null;
   try {
     return validateTarget({ mediaType, id: ref.externalId, ...(mediaType === 'tv' ? { season: 1, episode: 1 } : {}) });
@@ -80,7 +85,23 @@ export function readPlaybackEvent(
   if (!info || info.mediaType !== target.mediaType) return null;
   const expected = target.id.startsWith('tt') ? info.imdb : info.tmdb;
   if (String(expected) !== target.id) return null;
-  if (target.mediaType === 'tv' && (Number(info.season) !== target.season || Number(info.episode) !== target.episode)) return null;
+  if (target.mediaType === 'tv') {
+    const rawSeason = info.season;
+    const rawEpisode = info.episode;
+    if (
+      rawSeason === null ||
+      rawSeason === undefined ||
+      String(rawSeason).trim() === '' ||
+      rawEpisode === null ||
+      rawEpisode === undefined ||
+      String(rawEpisode).trim() === ''
+    ) {
+      return null;
+    }
+    if (Number(rawSeason) !== target.season || Number(rawEpisode) !== target.episode) {
+      return null;
+    }
+  }
   const { player_status: status, player_progress: position, player_duration: duration } = data;
   if (!['playing', 'paused', 'completed', 'seeked'].includes(status) ||
       typeof position !== 'number' || !Number.isFinite(position) || position < 0 ||

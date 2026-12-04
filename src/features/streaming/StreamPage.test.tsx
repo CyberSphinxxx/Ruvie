@@ -52,4 +52,53 @@ describe('online playback flow', () => {
     fireEvent(window, new MessageEvent('message', { origin: 'https://vidsrc.sh', data, source: container.querySelector('iframe')!.contentWindow }));
     await waitFor(() => expect(saveWatchProgress).toHaveBeenCalledWith({ mediaItemId: 'show', episodeId: 'ep23', positionSeconds: 100, durationSeconds: 2000, completed: false }));
   });
+
+  it('does not show 20s slow warning after iframe load and preserves server dropdown when switch fails', async () => {
+    const { container } = mount('/stream/show?season=&episode=');
+    // Re-test direct route with empty season & episode defaults -> 1 / 1
+    expect(container).toBeTruthy();
+
+    cleanup();
+    setPlatformAdapterForTesting(null);
+    const prepareStream = vi
+      .fn()
+      .mockResolvedValueOnce({
+        mediaItemId: 'show',
+        title: 'Test Series',
+        mediaType: 'tv',
+        tmdbId: '1399',
+        season: 1,
+        episode: 1,
+        episodeId: 'ep11',
+        resumePositionSeconds: 0,
+      })
+      .mockRejectedValueOnce(new Error('Failed to switch server'));
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      getMediaDetails: vi.fn().mockResolvedValue({
+        item: { title: 'Test Series', kind: 'series' },
+        externalRefs: [{ provider: 'tmdb', namespace: 'tv', externalId: '1399' }],
+      }),
+      prepareStream,
+    });
+
+    const rendered = mount('/stream/show?season=&episode=');
+    await screen.findByText('Test Series');
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    await waitFor(() => expect(prepareStream).toHaveBeenCalledWith('show', 1, 1));
+
+    const iframe = await waitFor(() => rendered.container.querySelector('iframe')!);
+    vi.useFakeTimers();
+    try {
+      fireEvent.load(iframe);
+      await vi.advanceTimersByTimeAsync(25000);
+      expect(screen.queryByText(/Having trouble loading\?/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try alternate server' }));
+    await screen.findByText('Failed to switch server');
+    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent(/^VidSrc$/);
+  });
 });

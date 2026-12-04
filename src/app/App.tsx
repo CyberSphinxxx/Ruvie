@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { type AppSettings, DEFAULT_APP_SETTINGS, getPlatform } from '../platform';
 import { applyTheme, type ThemeId, resolveThemeId } from '../styles/themes';
@@ -131,6 +131,7 @@ export const App: React.FC = () => {
               />
             }
           />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

@@ -30,6 +30,7 @@ const TABS: Array<{ id: LibraryTab; label: string }> = [
   { id: 'planned', label: 'Plan to watch' },
   { id: 'completed', label: 'Completed' },
   { id: 'on_hold', label: 'On hold' },
+  { id: 'dropped', label: 'Dropped' },
   { id: 'favorites', label: 'Favorites' },
   { id: 'playlists', label: 'Playlists' },
 ];
@@ -390,7 +391,15 @@ export const LibraryPage: React.FC = () => {
         <div className="media-grid">
           {filteredEntries.map(({ entry, item }) => (
             <div key={item.id} className="library-card-wrap">
-              <MediaCard item={item} />
+              <MediaCard
+                item={item}
+                savedOverride={true}
+                onSavedChange={(_id, nextSaved) => {
+                  if (!nextSaved) {
+                    setEntries((prev) => prev.filter((e) => e.item.id !== item.id));
+                  }
+                }}
+              />
               <div className="library-card-sub">
                 <span>{formatLibraryStatus(entry.status)}</span>
                 {entry.isFavorite && (

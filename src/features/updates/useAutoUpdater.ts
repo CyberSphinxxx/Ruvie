@@ -43,9 +43,10 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 export function useAutoUpdater(
   settings: AppSettings,
-  options?: { startupDelayMs?: number },
+  options?: { startupDelayMs?: number; enabled?: boolean },
 ): AutoUpdaterController {
   const platform = getPlatform();
+  const enabled = options?.enabled ?? true;
   const startupDelayMs = options?.startupDelayMs ?? 3500;
   const mountedRef = useRef(true);
   const autoInstallRef = useRef(settings.autoInstallUpdates);
@@ -66,6 +67,11 @@ export function useAutoUpdater(
 
   useEffect(() => {
     mountedRef.current = true;
+    if (!enabled) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
     let active = true;
     let unlisten: (() => void) | null = null;
 
@@ -142,7 +148,7 @@ export function useAutoUpdater(
       mountedRef.current = false;
       if (unlisten) unlisten();
     };
-  }, [platform]);
+  }, [platform, enabled]);
 
   const restartNow = useCallback(async () => {
     try {
@@ -264,7 +270,7 @@ export function useAutoUpdater(
 
   // Automatic background startup check + periodic 6-hour check when enabled on desktop
   useEffect(() => {
-    if (!platform.supportsNativeFeatures || !settings.autoCheckUpdates) return;
+    if (!enabled || !platform.supportsNativeFeatures || !settings.autoCheckUpdates) return;
     if (!state.configStatus?.configured) return;
 
     const timer = window.setTimeout(() => {
@@ -280,6 +286,7 @@ export function useAutoUpdater(
       window.clearInterval(interval);
     };
   }, [
+    enabled,
     platform.supportsNativeFeatures,
     settings.autoCheckUpdates,
     state.configStatus?.configured,

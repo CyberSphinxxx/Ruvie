@@ -140,4 +140,79 @@ describe('DetailsPage resilience and playlist dropdown stability (Deep Audit)', 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Simulated save failure'));
     expect(screen.getByText('Driftwood Chronicles')).toBeInTheDocument();
   });
+
+  it('preserves userRating and notes when toggling Favorite and formats sub-hour runtimes without 0h', async () => {
+    const upsertLibraryEntry = vi.fn().mockResolvedValue({
+      mediaItemId: 'short-film',
+      status: 'watching',
+      isFavorite: true,
+      userRating: 9,
+      notes: 'Keep these notes',
+      addedAt: '2026-12-03T00:00:00Z',
+      updatedAt: '2026-12-04T00:00:00Z',
+    });
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      getMediaDetails: vi.fn().mockResolvedValue({
+        item: {
+          id: 'short-film',
+          kind: 'movie',
+          title: 'Short Feature',
+          originalTitle: null,
+          overview: null,
+          releaseYear: 2025,
+          runtimeMinutes: 45,
+          posterUrl: null,
+          backdropUrl: null,
+          genres: [],
+          origin: 'local',
+          hasPlayableSource: false,
+          hasOfflineCopy: false,
+          createdAt: '2026-12-03T00:00:00Z',
+          updatedAt: '2026-12-03T00:00:00Z',
+        },
+        externalRefs: [],
+        episodes: [],
+        chapters: [],
+        sources: [],
+      }),
+      getLibraryEntry: vi.fn().mockResolvedValue({
+        mediaItemId: 'short-film',
+        status: 'watching',
+        isFavorite: false,
+        userRating: 9,
+        notes: 'Keep these notes',
+        addedAt: '2026-12-03T00:00:00Z',
+        updatedAt: '2026-12-03T00:00:00Z',
+      }),
+      listPlaylists: vi.fn().mockResolvedValue([]),
+      upsertLibraryEntry,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/details/short-film']}>
+        <Routes>
+          <Route path="/details/:id" element={<DetailsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Short Feature')).toBeInTheDocument();
+    expect(screen.getByText('45m')).toBeInTheDocument();
+    expect(screen.queryByText(/0h/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Favorite/i }));
+    await waitFor(() =>
+      expect(upsertLibraryEntry).toHaveBeenCalledWith({
+        mediaItemId: 'short-film',
+        status: 'watching',
+        isFavorite: true,
+        userRating: 9,
+        notes: 'Keep these notes',
+      }),
+    );
+  });
 });

@@ -32,6 +32,7 @@ import {
   ImportMangaModal,
   ImportVideoModal,
 } from "./ImportModals";
+import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 interface DiscoverPageProps {
   kind?: MediaKind;
@@ -80,8 +81,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       ? "tmdb"
       : "local",
   );
+  const [providerResolved, setProviderResolved] = useState(
+    kind === "manga" || Boolean(searchParams.get("catalog")),
+  );
   const providerChosen = useRef(false);
   const loadVersion = useRef(0);
+  const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
   const [moods, setMoods] = useState<MoodDefinition[]>([]);
   const [selectedMood, setSelectedMood] = useState<string>(urlMood);
   const [selectedGenre, setSelectedGenre] = useState<string>("");
@@ -145,10 +150,16 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             credentials.some(
               (item) => item.provider === "tmdb" && item.configured,
             )
-          )
+          ) {
             setProvider("tmdb");
+          }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) setProviderResolved(true);
+        });
+    } else {
+      setProviderResolved(true);
     }
     return () => {
       active = false;
@@ -168,21 +179,45 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res =
-        isSearchPage && urlQuery.trim()
-          ? await platform.searchCatalog(urlQuery.trim(), kind, provider, page)
-          : await platform.browseCatalog(
-              {
-                kind,
-                query: urlQuery.trim() || undefined,
-                mood: selectedMood || undefined,
-                genre: selectedGenre || undefined,
-                availability,
-                sort,
-                page,
-              },
-              provider,
-            );
+      const trimmedQuery = urlQuery.trim();
+      let res: CatalogPage;
+      if (isSearchPage && trimmedQuery && provider !== "local") {
+        res = await platform.searchCatalog(trimmedQuery, kind, provider, page);
+        if (selectedGenre || selectedMood) {
+          const moodDef = moods.find((m) => m.id === selectedMood);
+          const moodGenres = moodDef
+            ? moodDef.genres.map((g) => g.toLowerCase())
+            : null;
+          const genreLower = selectedGenre.toLowerCase();
+          const filtered = res.items.filter((item) => {
+            const matchesGenre =
+              !selectedGenre ||
+              item.genres.some((g) => g.toLowerCase() === genreLower);
+            const matchesMood =
+              !moodGenres ||
+              item.genres.some((g) => moodGenres.includes(g.toLowerCase()));
+            return matchesGenre && matchesMood;
+          });
+          res = {
+            ...res,
+            items: filtered,
+            totalResults: filtered.length,
+          };
+        }
+      } else {
+        res = await platform.browseCatalog(
+          {
+            kind,
+            query: trimmedQuery || undefined,
+            mood: selectedMood || undefined,
+            genre: selectedGenre || undefined,
+            availability,
+            sort,
+            page,
+          },
+          provider,
+        );
+      }
       if (version === loadVersion.current) setCatalog(res);
     } catch (err) {
       if (version === loadVersion.current) {
@@ -200,18 +235,20 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     provider,
     selectedMood,
     selectedGenre,
+    moods,
     availability,
     sort,
     page,
   ]);
 
   useEffect(() => {
+    if (!providerResolved) return;
     const requests = loadVersion;
     void loadCatalog();
     return () => {
       requests.current++;
     };
-  }, [loadCatalog]);
+  }, [providerResolved, loadCatalog]);
 
   const activeMoodObj = moods.find((m) => m.id === selectedMood);
 
@@ -446,7 +483,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         <>
           <div className="media-grid">
             {catalog.items.map((item) => (
-              <MediaCard key={item.id} item={item} />
+              <MediaCard
+                key={item.id}
+                item={item}
+                savedOverride={savedIds.has(item.id)}
+                onSavedChange={onSavedChange}
+              />
             ))}
           </div>
 
@@ -533,7 +575,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               <button
                 type="button"
                 className="btn"
-                onClick={() => setProvider("local")}
+                onClick={() => {
+                  providerChosen.current = true;
+                  setProvider("local");
+                  setPage(1);
+                }}
               >
                 Back to My Library
               </button>
@@ -548,8 +594,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           onClose={() => setShowImportModal(false)}
           onImported={() => {
             setShowImportModal(false);
-            setProvider("local");
-            void loadCatalog();
+            providerChosen.current = true;
+            setPage(1);
+            void refreshSavedIds();
+            if (provider === "local") {
+              void loadCatalog();
+            } else {
+              setProvider("local");
+            }
           }}
         />
       )}
@@ -559,8 +611,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           onClose={() => setShowMangaModal(false)}
           onImported={() => {
             setShowMangaModal(false);
-            setProvider("local");
-            void loadCatalog();
+            providerChosen.current = true;
+            setPage(1);
+            void refreshSavedIds();
+            if (provider === "local") {
+              void loadCatalog();
+            } else {
+              setProvider("local");
+            }
           }}
         />
       )}
@@ -571,8 +629,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           onClose={() => setShowAuthUrlModal(false)}
           onAdded={() => {
             setShowAuthUrlModal(false);
-            setProvider("local");
-            void loadCatalog();
+            providerChosen.current = true;
+            setPage(1);
+            void refreshSavedIds();
+            if (provider === "local") {
+              void loadCatalog();
+            } else {
+              setProvider("local");
+            }
           }}
         />
       )}

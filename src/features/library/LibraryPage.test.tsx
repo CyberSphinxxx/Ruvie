@@ -96,4 +96,63 @@ describe('LibraryPage custom playlists and keyboard reordering (T06.1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move Second Film up' }));
     await waitFor(() => expect(reorderPlaylist).toHaveBeenCalledWith('pl-1', ['pi-2', 'pi-1']));
   });
+
+  it('includes a Dropped tab and removes unsaved titles immediately without per-card lookup', async () => {
+    const removeLibraryEntry = vi.fn().mockResolvedValue(true);
+    const getLibraryEntry = vi.fn();
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      listPlaylists: vi.fn().mockResolvedValue([]),
+      listLibraryEntries: vi.fn().mockResolvedValue([
+        {
+          entry: {
+            mediaItemId: 'm-drop',
+            status: 'dropped',
+            isFavorite: false,
+            userRating: null,
+            notes: null,
+            addedAt: '2026-12-03T00:00:00Z',
+            updatedAt: '2026-12-03T00:00:00Z',
+          },
+          item: {
+            id: 'm-drop',
+            kind: 'movie',
+            title: 'Dropped Flick',
+            originalTitle: null,
+            overview: null,
+            releaseYear: 2023,
+            runtimeMinutes: null,
+            posterUrl: null,
+            backdropUrl: null,
+            genres: ['Drama'],
+            origin: 'local',
+            hasPlayableSource: false,
+            hasOfflineCopy: false,
+            createdAt: '2026-12-03T00:00:00Z',
+            updatedAt: '2026-12-03T00:00:00Z',
+          },
+        },
+      ]),
+      removeLibraryEntry,
+      getLibraryEntry,
+    });
+
+    render(
+      <MemoryRouter>
+        <LibraryPage />
+      </MemoryRouter>,
+    );
+
+    const droppedTab = await screen.findByRole('tab', { name: 'Dropped' });
+    fireEvent.click(droppedTab);
+    expect(await screen.findByText('Dropped Flick')).toBeInTheDocument();
+    expect(getLibraryEntry).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Dropped Flick from your list' }));
+    await waitFor(() => expect(removeLibraryEntry).toHaveBeenCalledWith('m-drop'));
+    await waitFor(() => expect(screen.queryByText('Dropped Flick')).not.toBeInTheDocument());
+  });
 });

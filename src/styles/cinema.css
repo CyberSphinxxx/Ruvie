@@ -170,7 +170,7 @@ input:focus-visible {
   top: 14px;
   bottom: auto;
   width: 3px;
-  left: -18px;
+  left: 0;
 }
 .ruvie-sidebar-footer {
   padding-top: 18px;
@@ -972,7 +972,7 @@ input:focus-visible {
 .filter-inline > span {
   color: var(--text-muted);
 }
-.select-trigger {
+.ruvie-select-trigger {
   background: var(--bg-surface);
   border-color: var(--border-control);
   border-radius: var(--r-sm);
@@ -1072,7 +1072,7 @@ input:focus-visible {
   margin-top: 24px;
 }
 .details-toolbar .btn:not(.btn-primary),
-.details-toolbar .select-trigger {
+.details-toolbar .ruvie-select-trigger {
   background: rgb(255 255 255 / 10%);
   color: white;
   border-color: rgb(255 255 255 / 20%);
@@ -1190,8 +1190,7 @@ input:focus-visible {
   min-height: 42px;
   font-size: 0.875rem;
 }
-.modal-content,
-.modal {
+.modal-card {
   border-radius: var(--r-lg);
   background: var(--bg-popover);
 }

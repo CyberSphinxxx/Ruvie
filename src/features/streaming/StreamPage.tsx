@@ -42,8 +42,8 @@ const StreamScreen: React.FC = () => {
   const [backdrop, setBackdrop] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
   const [externalId, setExternalId] = useState("");
-  const [season, setSeason] = useState(params.get("season") ?? "1");
-  const [episode, setEpisode] = useState(params.get("episode") ?? "1");
+  const [season, setSeason] = useState(params.get("season")?.trim() || "1");
+  const [episode, setEpisode] = useState(params.get("episode")?.trim() || "1");
   const [provider, setProvider] = useState<StreamProviderId>("vidsrc");
   const [catalogReady, setCatalogReady] = useState(!mediaItemId);
   const [busy, setBusy] = useState(false);
@@ -66,6 +66,7 @@ const StreamScreen: React.FC = () => {
   const requestVersion = useRef(0);
   const writeQueue = useRef(Promise.resolve());
   const lastPosition = useRef(0);
+  const lastSavedAt = useRef(0);
 
   useEffect(() => {
     if (!mediaItemId) return;
@@ -111,8 +112,9 @@ const StreamScreen: React.FC = () => {
 
   useEffect(() => {
     if (!session) return;
+    let active = true;
     const timeout = window.setTimeout(
-      () => setStatus((s) => (s === "loading" || s === "opened" ? "slow" : s)),
+      () => setStatus((s) => (s === "loading" ? "slow" : s)),
       20000,
     );
     const onMessage = (event: MessageEvent) => {
@@ -128,6 +130,11 @@ const StreamScreen: React.FC = () => {
         progress.status === "completed" ? 0 : progress.position;
       const descriptor = session.descriptor;
       if (!descriptor) return;
+      const now = Date.now();
+      if (progress.status === "playing" && now - lastSavedAt.current < 5000) {
+        return;
+      }
+      lastSavedAt.current = now;
       // Serialize SQLite writes so a delayed older save cannot overwrite newer progress.
       writeQueue.current = writeQueue.current.then(async () => {
         try {
@@ -138,14 +145,15 @@ const StreamScreen: React.FC = () => {
             durationSeconds: progress.duration,
             completed: progress.status === "completed",
           });
-          setSaveError(false);
+          if (active) setSaveError(false);
         } catch {
-          setSaveError(true);
+          if (active) setSaveError(true);
         }
       });
     };
     window.addEventListener("message", onMessage);
     return () => {
+      active = false;
       window.clearTimeout(timeout);
       window.removeEventListener("message", onMessage);
     };
@@ -195,6 +203,8 @@ const StreamScreen: React.FC = () => {
         ? lastPosition.current
         : (descriptor?.resumePositionSeconds ?? 0);
       lastPosition.current = resume;
+      lastSavedAt.current = 0;
+      setProvider(nextProvider);
       setStatus("loading");
       setSaveError(false);
       setSession({
@@ -380,7 +390,6 @@ const StreamScreen: React.FC = () => {
               onClick={() => {
                 const next =
                   session.provider === "vidsrc" ? "vidsrc-to" : "vidsrc";
-                setProvider(next);
                 void start(next, true);
               }}
             >
@@ -392,6 +401,9 @@ const StreamScreen: React.FC = () => {
               onClick={() => {
                 requestVersion.current++;
                 setBusy(false);
+                setError(null);
+                setSaveError(false);
+                setStatus("loading");
                 setSession(null);
               }}
             >

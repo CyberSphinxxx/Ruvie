@@ -20,7 +20,29 @@ export function humanizeError(err: unknown): {
   const raw = pe.message || '';
 
   if (pe.code === 'AUTH_REQUIRED') {
-    if (raw.toLowerCase().includes('anilist')) {
+    const lower = raw.toLowerCase();
+    if (lower.includes('vault') || lower.includes('keyring') || lower.includes('credential store')) {
+      return {
+        title: 'Secure storage unavailable',
+        message: 'Could not access your system credential vault. Check OS keyring permissions and try again.',
+        needsSettings: false,
+      };
+    }
+    if (lower.includes('download') || lower.includes('media server')) {
+      return {
+        title: 'Access denied',
+        message: 'The media server denied access to this file or link.',
+        needsSettings: false,
+      };
+    }
+    if (lower.includes('anilist')) {
+      if (lower.includes('rejected') || lower.includes('token')) {
+        return {
+          title: 'AniList key rejected',
+          message: 'Update or remove your personal AniList key in Settings, then try again.',
+          needsSettings: true,
+        };
+      }
       return {
         title: 'AniList is turned off',
         message: 'Turn on AniList catalog search in Settings to browse online anime and manga.',
@@ -60,6 +82,21 @@ export function humanizeError(err: unknown): {
   }
 
   if (pe.code === 'DOWNLOAD_NOT_ALLOWED') {
+    const lower = raw.toLowerCase();
+    if (lower.includes('drm') || lower.includes('encrypted')) {
+      return {
+        title: 'Encrypted streams not supported',
+        message: 'This stream uses encryption or DRM and cannot be played or saved here.',
+        needsSettings: false,
+      };
+    }
+    if (lower.includes('confirm') || lower.includes('permission')) {
+      return {
+        title: 'Permission confirmation required',
+        message: 'Confirm that you have permission to access this link before adding it.',
+        needsSettings: false,
+      };
+    }
     return {
       title: 'Offline saving not allowed',
       message: 'This source is marked for streaming only and does not permit saving an offline copy.',
@@ -76,11 +113,26 @@ export function humanizeError(err: unknown): {
   }
 
   if (pe.code === 'SOURCE_UNAVAILABLE') {
-    if (raw.toLowerCase().includes('desktop')) {
+    const lower = raw.toLowerCase();
+    if (lower.includes('desktop')) {
       return {
         title: 'Available in the desktop app',
         message:
           'Open the Ruvie desktop app to play local files, save downloads, and store catalog keys.',
+        needsSettings: false,
+      };
+    }
+    if (
+      lower.includes('http') ||
+      lower.includes('remote') ||
+      lower.includes('manifest') ||
+      lower.includes('redirect') ||
+      lower.includes('server') ||
+      lower.includes('not found') && lower.includes('title')
+    ) {
+      return {
+        title: 'Link unavailable',
+        message: raw || 'The remote source could not be reached right now.',
         needsSettings: false,
       };
     }

@@ -64,13 +64,14 @@ export function getPreviewCatalog(): Promise<PreviewCatalog | null> {
 }
 function normalize(raw: TmdbTitle, kind: MediaKind): MediaItem {
   const date = raw.release_date ?? raw.first_air_date;
+  const parsedYear = date ? Number(date.slice(0, 4)) : NaN;
   return {
     id: `tmdb:${kind}:${raw.id}`,
     kind,
     title: raw.title ?? raw.name ?? "Untitled",
     originalTitle: raw.original_title ?? raw.original_name ?? null,
     overview: raw.overview ?? null,
-    releaseYear: date ? Number(date.slice(0, 4)) : null,
+    releaseYear: Number.isInteger(parsedYear) && parsedYear > 1800 ? parsedYear : null,
     runtimeMinutes: raw.runtime ?? null,
     posterUrl: raw.poster_path
       ? `https://image.tmdb.org/t/p/w500${raw.poster_path}`
@@ -126,9 +127,12 @@ export async function previewCatalog(
     items = items.filter((item) => item.genres.includes(query.genre!));
   const moods: Record<string, string[]> = {
     exciting: ["Action", "Adventure", "Action & Adventure"],
-    cozy: ["Comedy", "Family", "Animation"],
+    cozy: ["Comedy", "Family", "Animation", "Slice of Life"],
     dark: ["Thriller", "Crime", "Mystery"],
     thoughtful: ["Drama", "Sci-Fi", "Documentary", "Sci-Fi & Fantasy"],
+    romantic: ["Romance", "Drama"],
+    spooky: ["Horror", "Mystery", "Supernatural"],
+    fantasy: ["Fantasy", "Sci-Fi & Fantasy", "Adventure"],
   };
   if (query.mood && moods[query.mood])
     items = items.filter((item) =>
@@ -200,12 +204,14 @@ export async function previewSaveEntry(request: {
 export async function previewLibrary(options?: {
   status?: LibraryEntry["status"];
   favoritesOnly?: boolean;
+  kind?: MediaKind;
 }) {
   return (await allItems()).flatMap((item) => {
     const entry = entries.get(item.id);
     return entry &&
       (!options?.status || entry.status === options.status) &&
-      (!options?.favoritesOnly || entry.isFavorite)
+      (!options?.favoritesOnly || entry.isFavorite) &&
+      (!options?.kind || item.kind === options.kind)
       ? [{ item, entry }]
       : [];
   });
@@ -221,17 +227,35 @@ export async function previewPrepareStream(
   const tv = item.kind === "series";
   if (item.kind !== "movie" && !tv)
     throw new Error("Choose a movie or TV series to stream.");
-  const episodeId = tv ? `${id}:s${season ?? 1}:e${episode ?? 1}` : null;
+  if (!tv && (season !== undefined || episode !== undefined)) {
+    throw new Error("Movies do not have season or episode numbers.");
+  }
+  const s = tv ? (season ?? 1) : null;
+  const e = tv ? (episode ?? 1) : null;
+  if (
+    tv &&
+    (!Number.isInteger(s) ||
+      s! < 0 ||
+      s! > 999 ||
+      !Number.isInteger(e) ||
+      e! < 1 ||
+      e! > 9999)
+  ) {
+    throw new Error(
+      "Choose a season from 0 to 999 and an episode from 1 to 9999.",
+    );
+  }
+  const episodeId = tv ? `${id}:s${s}:e${e}` : null;
   if (episodeId)
     episodes.set(episodeId, {
       id: episodeId,
       mediaItemId: id,
-      seasonNumber: season ?? 1,
-      episodeNumber: episode ?? 1,
-      displayLabel: `S${season ?? 1} E${episode ?? 1}`,
+      seasonNumber: s,
+      episodeNumber: e,
+      displayLabel: `S${s} E${e}`,
       title: null,
       durationSeconds: null,
-      sortOrder: 0,
+      sortOrder: s! * 10000 + e!,
       createdAt: timestamp(),
       updatedAt: timestamp(),
     });
@@ -241,8 +265,8 @@ export async function previewPrepareStream(
     title: item.title,
     mediaType: tv ? ("tv" as const) : ("movie" as const),
     tmdbId: externalRefs[0].externalId,
-    season: tv ? (season ?? 1) : null,
-    episode: tv ? (episode ?? 1) : null,
+    season: s,
+    episode: e,
     episodeId,
     resumePositionSeconds:
       saved && !saved.completed ? saved.positionSeconds : 0,
@@ -255,12 +279,30 @@ export async function previewSaveProgress(params: {
   durationSeconds: number;
   completed?: boolean;
 }) {
+  if (
+    !Number.isFinite(params.positionSeconds) ||
+    params.positionSeconds < 0 ||
+    !Number.isFinite(params.durationSeconds) ||
+    params.durationSeconds < 0
+  ) {
+    throw new Error("Playback position and duration must be valid non-negative numbers.");
+  }
+  const durationSeconds = params.durationSeconds;
+  const positionSeconds =
+    durationSeconds > 0
+      ? Math.min(params.positionSeconds, durationSeconds)
+      : params.positionSeconds;
+  const completed =
+    params.completed ??
+    (durationSeconds > 0 && positionSeconds / durationSeconds >= 0.92);
   const id = key(params.mediaItemId, params.episodeId);
   const saved: WatchProgress = {
-    ...params,
-    id,
+    mediaItemId: params.mediaItemId,
     episodeId: params.episodeId ?? null,
-    completed: params.completed ?? false,
+    positionSeconds,
+    durationSeconds,
+    completed,
+    id,
     updatedAt: timestamp(),
   };
   progress.set(id, saved);

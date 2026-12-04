@@ -26,7 +26,7 @@ import {
   ImportVideoModal,
 } from "../features/discover/ImportModals";
 import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
-import { getPlatform } from "../platform";
+import { type DownloadState, getPlatform } from "../platform";
 import { THEMES, type ThemeId, getThemeDefinition } from "../styles/themes";
 
 interface AppShellProps {
@@ -83,6 +83,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const themePopRef = useRef<HTMLDivElement>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const addPopRef = useRef<HTMLDivElement>(null);
+  const jobStatesRef = useRef<Map<string, DownloadState>>(new Map());
   const platform = getPlatform();
   const activeTheme = getThemeDefinition(currentTheme);
   const viewing =
@@ -100,25 +101,36 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   useEffect(() => {
     let active = true;
-    const refreshActive = () => {
-      platform
-        .listDownloads()
-        .then((jobs) => {
-          if (!active) return;
-          const count = jobs.filter(
-            (j) =>
-              j.state === "queued" ||
-              j.state === "downloading" ||
-              j.state === "verifying",
-          ).length;
-          setActiveDownloads(count);
-        })
-        .catch(() => {});
+    const isActiveState = (s: DownloadState) =>
+      s === "queued" || s === "downloading" || s === "verifying";
+    const recomputeActiveCount = () => {
+      let count = 0;
+      for (const st of jobStatesRef.current.values()) {
+        if (isActiveState(st)) count++;
+      }
+      setActiveDownloads(count);
     };
-    refreshActive();
+
+    platform
+      .listDownloads()
+      .then((jobs) => {
+        if (!active) return;
+        const map = new Map<string, DownloadState>();
+        for (const job of jobs) {
+          map.set(job.id, job.state);
+        }
+        jobStatesRef.current = map;
+        recomputeActiveCount();
+      })
+      .catch(() => {});
+
     let unlisten: (() => void) | null = null;
     platform
-      .onDownloadProgress(() => refreshActive())
+      .onDownloadProgress((evt) => {
+        if (!active) return;
+        jobStatesRef.current.set(evt.jobId, evt.state);
+        recomputeActiveCount();
+      })
       .then((fn) => {
         if (!active) {
           fn();

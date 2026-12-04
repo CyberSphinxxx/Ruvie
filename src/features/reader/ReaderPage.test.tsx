@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ReaderPage } from './ReaderPage';
 import {
@@ -245,5 +245,82 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
     fireEvent.click(screen.getByText('Chapter 2 peak'));
     expect(await screen.findByText('Arrived Chapter 2')).toBeInTheDocument();
     expect(observedState).toEqual({ initialPageIndex: 3 });
+  });
+
+  it('scrolls to resumed page once in webtoon mode without snapping back on subsequent page updates', async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    let observerCallback: ((entries: IntersectionObserverEntry[]) => void) | null = null;
+    class MockIntersectionObserver {
+      constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+        observerCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+    try {
+      setPlatformAdapterForTesting({
+        ...browserPlatformAdapter,
+        runtime: 'tauri',
+        supportsNativeFeatures: true,
+        openMangaChapter: vi.fn().mockResolvedValue({
+          sourceId: 'src-webtoon',
+          mediaItemId: 'manga-wt',
+          chapterId: 'ch-wt',
+          mediaTitle: 'Scroll Tale',
+          chapterLabel: 'Ch. 1',
+          pages: [
+            { index: 0, name: '01.png', imageUrl: 'http://ruvie-media.localhost/item/w/01.png' },
+            { index: 1, name: '02.png', imageUrl: 'http://ruvie-media.localhost/item/w/02.png' },
+            { index: 2, name: '03.png', imageUrl: 'http://ruvie-media.localhost/item/w/03.png' },
+          ],
+          resumePageIndex: 1,
+          isOffline: true,
+          prevSourceId: null,
+          nextSourceId: null,
+          chapters: [],
+        }),
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/reader/src-webtoon']}>
+          <Routes>
+            <Route
+              path="/reader/:sourceId"
+              element={<ReaderPage settings={{ ...DEFAULT_APP_SETTINGS, readerMode: 'webtoon' }} />}
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText('Scroll Tale')).toBeInTheDocument();
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+
+      // Simulate scrolling down to page 2 via IntersectionObserver after initial settle window
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+      const targetEl = document.querySelector('[data-page-index="2"]') as HTMLElement;
+      const fireObserver = observerCallback as ((entries: IntersectionObserverEntry[]) => void) | null;
+      act(() => {
+        fireObserver?.([
+          {
+            isIntersecting: true,
+            intersectionRatio: 0.8,
+            target: targetEl,
+          } as unknown as IntersectionObserverEntry,
+        ]);
+      });
+
+      await waitFor(() => expect(screen.getByText('3 / 3')).toBeInTheDocument());
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

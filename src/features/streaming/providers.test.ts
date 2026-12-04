@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildEmbedUrl, readPlaybackEvent, validateTarget } from './providers';
+import { buildEmbedUrl, catalogStreamTarget, readPlaybackEvent, validateTarget } from './providers';
+import type { MediaDetails } from '../../platform';
 
 describe('stream provider boundary', () => {
   it('builds documented movie and episode URLs and scopes resume parameters to the main provider', () => {
@@ -35,5 +36,72 @@ describe('stream provider boundary', () => {
     expect(readPlaybackEvent(event(), source, target, 'vidsrc-to')).toBeNull();
     expect(readPlaybackEvent(event({ data: { ...data, data: { ...data.data, player_progress: Infinity } } }), source, target, 'vidsrc')).toBeNull();
     expect(readPlaybackEvent(event({ data: '{' }), source, target, 'vidsrc')).toBeNull();
+
+    // Season 0 specials must reject missing / null / empty season fields rather than coercing to 0
+    const specialTarget = { mediaType: 'tv' as const, id: '1399', season: 0, episode: 1 };
+    for (const badSeason of [undefined, null, '']) {
+      expect(
+        readPlaybackEvent(
+          event({
+            data: {
+              ...data,
+              data: {
+                ...data.data,
+                player_info: { tmdb: '1399', mediaType: 'tv', season: badSeason, episode: 1 },
+              },
+            },
+          }),
+          source,
+          specialTarget,
+          'vidsrc',
+        ),
+      ).toBeNull();
+    }
+    expect(
+      readPlaybackEvent(
+        event({
+          data: {
+            ...data,
+            data: {
+              ...data.data,
+              player_info: { tmdb: '1399', mediaType: 'tv', season: 0, episode: 1 },
+            },
+          },
+        }),
+        source,
+        specialTarget,
+        'vidsrc',
+      ),
+    ).not.toBeNull();
+  });
+
+  it('ignores malformed TMDB external refs when choosing catalog stream target', () => {
+    const details = {
+      item: {
+        id: 's1',
+        kind: 'movie',
+        title: 'Bad + Good Ref Movie',
+        originalTitle: null,
+        overview: null,
+        releaseYear: 2024,
+        runtimeMinutes: null,
+        posterUrl: null,
+        backdropUrl: null,
+        genres: [],
+        origin: 'tmdb',
+        hasPlayableSource: false,
+        hasOfflineCopy: false,
+        createdAt: '',
+        updatedAt: '',
+      },
+      externalRefs: [
+        { id: 'r1', mediaItemId: 's1', provider: 'tmdb', namespace: 'movie', externalId: 'bad-id' },
+        { id: 'r2', mediaItemId: 's1', provider: 'tmdb', namespace: 'movie', externalId: '603' },
+      ],
+      episodes: [],
+      chapters: [],
+      sources: [],
+    } as unknown as MediaDetails;
+    expect(catalogStreamTarget(details)).toEqual({ mediaType: 'movie', id: '603' });
   });
 });

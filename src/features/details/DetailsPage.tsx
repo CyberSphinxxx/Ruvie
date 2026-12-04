@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -42,6 +42,7 @@ import {
   ImportMangaModal,
   ImportVideoModal,
 } from "../discover/ImportModals";
+import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 const STATUS_OPTIONS = [
   { value: "", label: "Add to list…" },
@@ -67,9 +68,14 @@ export const DetailsPage: React.FC = () => {
   const [showImport, setShowImport] = useState(false);
   const [showImportManga, setShowImportManga] = useState(false);
   const [showAuthUrl, setShowAuthUrl] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const sourcesInitIdRef = useRef<string | null>(null);
+  const loadVersion = useRef(0);
+  const { savedIds, onSavedChange } = useSavedMediaIds();
 
   const loadDetails = useCallback(async () => {
     if (!id) return;
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
     try {
@@ -78,25 +84,39 @@ export const DetailsPage: React.FC = () => {
         platform.getLibraryEntry(id).catch(() => null),
         platform.listPlaylists().catch(() => []),
       ]);
+      if (loadVersion.current !== version) return;
       setDetails(res);
       setLibraryEntry(entry);
       setPlaylists(pls);
       setSelectedPlaylistId((prev) =>
         prev && pls.some((p) => p.id === prev) ? prev : (pls[0]?.id ?? ""),
       );
+      if (sourcesInitIdRef.current !== res.item.id) {
+        sourcesInitIdRef.current = res.item.id;
+        setSourcesOpen(res.sources.length > 0 || !catalogStreamTarget(res));
+      }
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (loadVersion.current === version) {
+        setError(humanizeError(err).message);
+      }
     } finally {
-      setLoading(false);
+      if (loadVersion.current === version) {
+        setLoading(false);
+      }
     }
   }, [id, platform]);
 
   useEffect(() => {
+    const requests = loadVersion;
     void loadDetails();
+    return () => {
+      requests.current++;
+    };
   }, [loadDetails]);
 
   useEffect(() => {
     let active = true;
+    setRelated([]);
     if (details?.item.origin === "tmdb") {
       void platform
         .browseCatalog(
@@ -289,9 +309,11 @@ export const DetailsPage: React.FC = () => {
             </div>
 
             <h1 className="page-title detail-title">{item.title}</h1>
-            {item.runtimeMinutes && (
+            {item.runtimeMinutes != null && item.runtimeMinutes > 0 && (
               <p className="detail-runtime">
-                {Math.floor(item.runtimeMinutes / 60)}h{" "}
+                {Math.floor(item.runtimeMinutes / 60) > 0
+                  ? `${Math.floor(item.runtimeMinutes / 60)}h `
+                  : ""}
                 {item.runtimeMinutes % 60}m
               </p>
             )}
@@ -367,8 +389,11 @@ export const DetailsPage: React.FC = () => {
                         libraryEntry?.status ??
                         (isManga ? "reading" : "watching"),
                       isFavorite: !(libraryEntry?.isFavorite ?? false),
+                      userRating: libraryEntry?.userRating ?? null,
+                      notes: libraryEntry?.notes ?? null,
                     });
                     setLibraryEntry(saved);
+                    onSavedChange(item.id, true);
                     setNotice(
                       saved.isFavorite
                         ? "Added to favorites"
@@ -398,6 +423,7 @@ export const DetailsPage: React.FC = () => {
                     if (!status) {
                       await platform.removeLibraryEntry(item.id);
                       setLibraryEntry(null);
+                      onSavedChange(item.id, false);
                       setNotice(
                         "Removed from your list (files kept on your device)",
                       );
@@ -406,8 +432,11 @@ export const DetailsPage: React.FC = () => {
                         mediaItemId: item.id,
                         status,
                         isFavorite: libraryEntry?.isFavorite ?? false,
+                        userRating: libraryEntry?.userRating ?? null,
+                        notes: libraryEntry?.notes ?? null,
                       });
                       setLibraryEntry(saved);
+                      onSavedChange(item.id, true);
                       setNotice(
                         `Marked as ${formatLibraryStatus(status).toLowerCase()}`,
                       );
@@ -468,8 +497,10 @@ export const DetailsPage: React.FC = () => {
 
       {/* Sources Section */}
       <details
+        key={item.id}
         className="details-source-section"
-        open={sources.length > 0 || !streamTarget}
+        open={sourcesOpen}
+        onToggle={(e) => setSourcesOpen(e.currentTarget.open)}
         style={{ marginBottom: 32 }}
       >
         <summary>
@@ -673,7 +704,16 @@ export const DetailsPage: React.FC = () => {
           <div className="section-header">
             <h2 className="section-title">Episodes</h2>
             <span className="section-meta tabular">
-              {episodes.length} in library
+              {(() => {
+                const attachedCount = episodes.filter((ep) =>
+                  sources.some(
+                    (s) => s.episodeId === ep.id && s.allowPlay && !s.fileMissing,
+                  ),
+                ).length;
+                return attachedCount > 0
+                  ? `${attachedCount} in library`
+                  : `${episodes.length} ${episodes.length === 1 ? "episode" : "episodes"}`;
+              })()}
             </span>
           </div>
           <ul className="hairline-list">
@@ -780,7 +820,12 @@ export const DetailsPage: React.FC = () => {
           </div>
           <MediaRail label="More to discover">
             {related.map((entry) => (
-              <MediaCard key={entry.id} item={entry} />
+              <MediaCard
+                key={entry.id}
+                item={entry}
+                savedOverride={savedIds.has(entry.id)}
+                onSavedChange={onSavedChange}
+              />
             ))}
           </MediaRail>
         </section>

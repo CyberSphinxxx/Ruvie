@@ -17,7 +17,9 @@ export const FeaturedHero: React.FC<{
   if (!item) return null;
   const isResume = resume?.progress.mediaItemId === item.id;
   const streamable =
-    item.origin === "tmdb" && (item.kind === "movie" || item.kind === "series");
+    item.origin === "tmdb" &&
+    (item.kind === "movie" || item.kind === "series") &&
+    !item.hasPlayableSource;
   const destination = isResume
     ? resume.preferredSourceId
       ? `/player/${resume.preferredSourceId}`
@@ -25,6 +27,9 @@ export const FeaturedHero: React.FC<{
     : streamable
       ? `/stream/${item.id}`
       : `/details/${item.id}`;
+  const resumeMinutes = isResume
+    ? Math.round(resume.progress.positionSeconds / 60)
+    : 0;
   return (
     <section
       className={`feature-hero${compact ? " feature-hero-compact" : ""}`}
@@ -76,7 +81,11 @@ export const FeaturedHero: React.FC<{
         {isResume && (
           <p className="feature-resume">
             {resume.episodeLabel ?? "Continue watching"} ·{" "}
-            {Math.round(resume.progress.positionSeconds / 60)} minutes watched
+            {resumeMinutes <= 0
+              ? "Just started"
+              : resumeMinutes === 1
+                ? "1 minute watched"
+                : `${resumeMinutes} minutes watched`}
           </p>
         )}
       </div>
