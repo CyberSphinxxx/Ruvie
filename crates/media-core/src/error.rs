@@ -99,10 +99,23 @@ impl From<rusqlite::Error> for CoreError {
 impl From<std::io::Error> for CoreError {
     fn from(err: std::io::Error) -> Self {
         let msg = err.to_string();
+        let is_disk_full_errno = {
+            #[cfg(windows)]
+            {
+                matches!(err.raw_os_error(), Some(112) | Some(39))
+            }
+            #[cfg(unix)]
+            {
+                err.raw_os_error() == Some(28)
+            }
+            #[cfg(not(any(windows, unix)))]
+            {
+                false
+            }
+        };
         if msg.to_lowercase().contains("no space")
             || msg.to_lowercase().contains("not enough space")
-            || err.raw_os_error() == Some(112)
-            || err.raw_os_error() == Some(28)
+            || is_disk_full_errno
         {
             return Self::DiskFull("Insufficient disk space to complete operation".to_string());
         }
@@ -121,7 +134,11 @@ pub fn redact_sensitive_text(input: &str) -> String {
         let Some(rel) = lower[search_from..].find("bearer ") else {
             break;
         };
-        let start = search_from + rel + 7;
+        let after_bearer = search_from + rel + 7;
+        let ws_skip = out[after_bearer..]
+            .find(|c: char| !c.is_whitespace())
+            .unwrap_or(out.len() - after_bearer);
+        let start = after_bearer + ws_skip;
         let end = out[start..]
             .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',')
             .map(|o| start + o)
@@ -182,5 +199,13 @@ mod tests {
         assert!(!redacted.contains("second_secret_456"));
         assert!(!redacted.contains("tok_789"));
         assert_eq!(redacted.matches("[REDACTED]").count(), 3);
+    }
+
+    #[test]
+    fn redacts_bearer_with_multiple_spaces_or_tabs() {
+        let raw = "Authorization: Bearer   \t  super_secret_token_xyz next=ok";
+        let redacted = redact_sensitive_text(raw);
+        assert!(!redacted.contains("super_secret_token_xyz"));
+        assert!(redacted.contains("[REDACTED] next=ok"));
     }
 }

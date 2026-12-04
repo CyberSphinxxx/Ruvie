@@ -97,6 +97,7 @@ pub async fn fetch_aniskip_segments(
         };
         if !interval.start_time.is_finite()
             || !interval.end_time.is_finite()
+            || interval.start_time < 0.0
             || interval.end_time <= interval.start_time + 2.0
         {
             continue;

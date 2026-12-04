@@ -32,6 +32,12 @@ impl SecretString {
                 "Credential value exceeds maximum allowed length".to_string(),
             ));
         }
+        if !trimmed.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
+            return Err(CoreError::InvalidInput(
+                "Credential contains unsupported whitespace, control, or non-ASCII characters"
+                    .to_string(),
+            ));
+        }
         Ok(Self(trimmed))
     }
 
@@ -474,6 +480,17 @@ pub fn build_credential_safe_http_client() -> reqwest::Client {
         .expect("reqwest client builder failed")
 }
 
+/// Builds a reqwest client configured for streaming large media transfers without a short total timeout.
+pub fn build_streaming_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(format!("Ruvie/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("reqwest streaming client builder failed")
+}
+
 /// Test-only in-memory vault and locked-vault simulator (never compiled into release app state).
 #[cfg(test)]
 #[derive(Default)]
@@ -644,6 +661,17 @@ mod tests {
         assert_eq!(rl.code(), ErrorCode::RateLimit);
 
         server.await.unwrap();
+    }
+
+    #[test]
+    fn secret_string_rejects_whitespace_control_and_non_ascii() {
+        for bad in [
+            "", "  ", "abc def", "abc\ndef", "tok\t123", "ключ", "tok\x7f",
+        ] {
+            let err = SecretString::new(bad.to_string()).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::InvalidInput);
+        }
+        assert!(SecretString::new("tmdb_v4-key.123!".to_string()).is_ok());
     }
 
     #[tokio::test]

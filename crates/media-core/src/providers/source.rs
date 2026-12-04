@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -102,9 +103,7 @@ impl SourceService {
             "webm" => (SourceKind::LocalVideo, "video/webm".to_string()),
             "m3u8" => {
                 // Verify clear local HLS manifest (no encryption/DRM)
-                let manifest = std::fs::read_to_string(&canonical).map_err(|_| {
-                    CoreError::UnsupportedFormat("Unable to read local .m3u8 manifest".to_string())
-                })?;
+                let manifest = read_bounded_local_manifest(&canonical)?;
                 validate_clear_hls_manifest(&manifest)?;
                 (
                     SourceKind::LocalHls,
@@ -191,9 +190,11 @@ impl SourceService {
                 Some(ep.id.clone())
             } else {
                 let ep_number = parsed_ep.unwrap_or((existing_eps.len() + 1) as i32);
-                let sort_order = match parsed_season {
-                    Some(s) => s * 10000 + ep_number,
-                    None => (existing_eps.len() + 1) as i32,
+                let sort_order = if parsed_ep.is_some() {
+                    let eff_season = parsed_season.unwrap_or(1);
+                    eff_season.saturating_mul(10000).saturating_add(ep_number)
+                } else {
+                    (existing_eps.len() + 1) as i32
                 };
                 let ep = self.db.add_episode(
                     &media_item.id,
@@ -333,9 +334,7 @@ impl SourceService {
                         "Local HLS source must relink to a .m3u8 playlist file".to_string(),
                     ));
                 }
-                let manifest = std::fs::read_to_string(&canonical).map_err(|_| {
-                    CoreError::UnsupportedFormat("Unable to read local .m3u8 manifest".to_string())
-                })?;
+                let manifest = read_bounded_local_manifest(&canonical)?;
                 validate_clear_hls_manifest(&manifest)?;
                 Some("application/vnd.apple.mpegurl".to_string())
             }
@@ -431,10 +430,11 @@ impl SourceService {
         )
         .await?;
 
-        if !resp.status().is_success() && resp.status().as_u16() != 206 {
+        let status_u16 = resp.status().as_u16();
+        if !resp.status().is_success() && status_u16 != 206 {
             return Err(CoreError::SourceUnavailable(format!(
                 "Authorized source returned HTTP {}",
-                resp.status().as_u16()
+                status_u16
             )));
         }
 
@@ -443,6 +443,15 @@ impl SourceService {
                 return Err(CoreError::InvalidInput(
                     "Remote media exceeds maximum supported size limit".to_string(),
                 ));
+            }
+        }
+        if status_u16 == 206 {
+            if let Some(total_bytes) = parse_content_range_total(&resp) {
+                if total_bytes > MAX_DIRECT_MEDIA_BYTES {
+                    return Err(CoreError::InvalidInput(
+                        "Remote media exceeds maximum supported size limit".to_string(),
+                    ));
+                }
             }
         }
 
@@ -496,6 +505,30 @@ impl SourceService {
             }
             _ => unreachable!(),
         };
+
+        if (req.episode_id.is_some() || req.chapter_id.is_some()) && req.media_item_id.is_none() {
+            return Err(CoreError::InvalidInput(
+                "Target mediaItemId is required when linking to an episode or chapter".to_string(),
+            ));
+        }
+
+        if let Some(ref existing_id) = req.media_item_id {
+            let details = self.db.get_media_details(existing_id)?;
+            if let Some(ref ep_id) = req.episode_id {
+                if !details.episodes.iter().any(|ep| ep.id == *ep_id) {
+                    return Err(CoreError::InvalidInput(
+                        "Target episode does not belong to this media item".to_string(),
+                    ));
+                }
+            }
+            if let Some(ref ch_id) = req.chapter_id {
+                if !details.chapters.iter().any(|ch| ch.id == *ch_id) {
+                    return Err(CoreError::InvalidInput(
+                        "Target chapter does not belong to this media item".to_string(),
+                    ));
+                }
+            }
+        }
 
         let media_item = if let Some(ref existing_id) = req.media_item_id {
             self.db.get_media_item(existing_id)?.ok_or_else(|| {
@@ -570,6 +603,49 @@ impl SourceService {
     }
 }
 
+/// Reads a local `.m3u8` manifest enforcing `MAX_MANIFEST_BYTES` before buffering.
+fn read_bounded_local_manifest(path: &Path) -> CoreResult<String> {
+    let meta = std::fs::metadata(path).map_err(|_| {
+        CoreError::UnsupportedFormat("Unable to inspect local .m3u8 manifest".to_string())
+    })?;
+    if meta.len() > MAX_MANIFEST_BYTES as u64 {
+        return Err(CoreError::InvalidInput(
+            "Local .m3u8 manifest exceeds maximum allowed size".to_string(),
+        ));
+    }
+    let file = std::fs::File::open(path).map_err(|_| {
+        CoreError::UnsupportedFormat("Unable to read local .m3u8 manifest".to_string())
+    })?;
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(MAX_MANIFEST_BYTES));
+    file.take((MAX_MANIFEST_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|_| {
+            CoreError::UnsupportedFormat("Unable to read local .m3u8 manifest".to_string())
+        })?;
+    if buf.len() > MAX_MANIFEST_BYTES {
+        return Err(CoreError::InvalidInput(
+            "Local .m3u8 manifest exceeds maximum allowed size".to_string(),
+        ));
+    }
+    String::from_utf8(buf).map_err(|_| {
+        CoreError::UnsupportedFormat("Local .m3u8 manifest is not valid UTF-8".to_string())
+    })
+}
+
+fn parse_content_range_total(resp: &reqwest::Response) -> Option<u64> {
+    let raw = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?;
+    let slash_idx = raw.rfind('/')?;
+    let total_str = raw[slash_idx + 1..].trim();
+    if total_str == "*" {
+        return None;
+    }
+    total_str.parse::<u64>().ok()
+}
+
 /// Extracts `(season, episode)` numbers from labels like `S01E12`, `S00E01`,
 /// `Season 2 Episode 5`, `E12`, `EP 12`, or `Episode 12`, without mis-parsing titles like `The 100`.
 pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>) {
@@ -578,13 +654,19 @@ pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>
     let mut episode: Option<i32> = None;
 
     for i in 0..bytes.len() {
+        if !label.is_char_boundary(i) {
+            continue;
+        }
         let ch = bytes[i].to_ascii_lowercase();
         let word_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
 
         if ch == b's' && word_boundary && season.is_none() {
             let mut rest = &label[i + 1..];
-            if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("eason") {
-                let after = &rest[5..];
+            if rest
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("eason"))
+            {
+                let after = rest.get(5..).unwrap_or("");
                 if after.starts_with(|c: char| c.is_whitespace() || c == ':' || c == '-') {
                     rest = after
                         .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '-');
@@ -608,22 +690,32 @@ pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>
             let trimmed_after = raw_after.trim_start();
 
             if word_boundary
-                && trimmed_after.len() >= 6
-                && trimmed_after[..6].eq_ignore_ascii_case("pisode")
-                && trimmed_after[6..]
-                    .starts_with(|c: char| c.is_whitespace() || c == ':' || c == '#')
+                && trimmed_after
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("pisode"))
+                && trimmed_after.get(6..).is_some_and(|after| {
+                    after.starts_with(|c: char| c.is_whitespace() || c == ':' || c == '#')
+                })
             {
                 rest_slice = Some(
-                    trimmed_after[6..]
+                    trimmed_after
+                        .get(6..)
+                        .unwrap_or("")
                         .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '#'),
                 );
             } else if word_boundary
-                && (trimmed_after.starts_with('p') || trimmed_after.starts_with('P'))
-                && trimmed_after[1..]
-                    .starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit() || c == '.')
+                && trimmed_after
+                    .get(..1)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("p"))
+                && trimmed_after.get(1..).is_some_and(|after| {
+                    after.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit() || c == '.')
+                })
             {
                 rest_slice = Some(
-                    trimmed_after[1..].trim_start_matches(|c: char| c.is_whitespace() || c == '.'),
+                    trimmed_after
+                        .get(1..)
+                        .unwrap_or("")
+                        .trim_start_matches(|c: char| c.is_whitespace() || c == '.'),
                 );
             } else if (i == 0 || !bytes[i - 1].is_ascii_alphabetic())
                 && raw_after.starts_with(|c: char| c.is_ascii_digit())
@@ -634,7 +726,7 @@ pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>
             if let Some(rest) = rest_slice {
                 let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
                 if let Ok(n) = digits.parse::<i32>() {
-                    if n > 0 {
+                    if (1..=9999).contains(&n) {
                         episode = Some(n);
                     }
                 }
@@ -665,20 +757,67 @@ pub fn validate_subtitle_file(path: &Path) -> CoreResult<String> {
     Ok(canonical.to_string_lossy().to_string())
 }
 
+fn split_hls_attributes(attr_list: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in attr_list.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => {
+                let part = attr_list[start..idx].trim();
+                if let Some((k, v)) = part.split_once('=') {
+                    pairs.push((
+                        k.trim().to_ascii_uppercase(),
+                        v.trim().trim_matches('"').to_string(),
+                    ));
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = attr_list[start..].trim();
+    if let Some((k, v)) = tail.split_once('=') {
+        pairs.push((
+            k.trim().to_ascii_uppercase(),
+            v.trim().trim_matches('"').to_string(),
+        ));
+    }
+    pairs
+}
+
 /// Validates that an HLS manifest is clear (no DRM/encryption) and syntactically `#EXTM3U`.
 pub fn validate_clear_hls_manifest(text: &str) -> CoreResult<()> {
     let trimmed = text.trim_start_matches('\u{feff}').trim();
-    if !trimmed.starts_with("#EXTM3U") {
+    let first_line = trimmed.lines().map(str::trim).find(|l| !l.is_empty());
+    if first_line != Some("#EXTM3U") {
         return Err(CoreError::UnsupportedFormat(
             "Invalid HLS manifest: missing #EXTM3U header".to_string(),
         ));
     }
     for line in trimmed.lines() {
-        let upper = line.trim().to_ascii_uppercase();
-        if upper.starts_with("#EXT-X-KEY:") && !upper.contains("METHOD=NONE") {
-            return Err(CoreError::DownloadNotAllowed(
-                "Encrypted or DRM-protected HLS streams are not supported by Ruvie".to_string(),
-            ));
+        let trimmed_line = line.trim();
+        let upper = trimmed_line.to_ascii_uppercase();
+        if upper.starts_with("#EXT-X-KEY:") {
+            let raw_attrs = &trimmed_line["#EXT-X-KEY:".len()..];
+            let attrs = split_hls_attributes(raw_attrs);
+            let method = attrs
+                .iter()
+                .find(|(k, _)| k == "METHOD")
+                .map(|(_, v)| v.to_ascii_uppercase());
+            let has_uri = attrs.iter().any(|(k, _)| k == "URI");
+            if method.as_deref() != Some("NONE") || has_uri {
+                return Err(CoreError::DownloadNotAllowed(
+                    "Encrypted or DRM-protected HLS streams are not supported by Ruvie".to_string(),
+                ));
+            }
         }
         if upper.starts_with("#EXT-X-SESSION-KEY:") {
             return Err(CoreError::DownloadNotAllowed(
@@ -940,5 +1079,40 @@ mod tests {
         let details = db.get_media_details(&series.id).unwrap();
         assert_eq!(details.episodes.len(), 1);
         assert_eq!(details.episodes[0].title.as_deref(), Some("Local Upgrade"));
+    }
+
+    #[test]
+    fn season_episode_parser_and_hls_key_parser_handle_unicode_and_quoted_attributes() {
+        assert_eq!(
+            parse_season_episode_from_label("S02E14 — 日本語タイトル"),
+            (Some(2), Some(14))
+        );
+        assert_eq!(
+            parse_season_episode_from_label("Ep 99999 特番"),
+            (None, None)
+        );
+        assert_eq!(
+            parse_season_episode_from_label("日本語 Ep 03"),
+            (None, Some(3))
+        );
+
+        let clear_with_comma = "#EXTM3U\n#EXT-X-KEY:KEYFORMAT=\"a,b\",METHOD=NONE\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+        assert!(validate_clear_hls_manifest(clear_with_comma).is_ok());
+
+        let key_with_uri = "#EXTM3U\n#EXT-X-KEY:METHOD=NONE,URI=\"https://example.com/a,b\"\n#EXTINF:4.0,\nseg0.ts\n";
+        assert_eq!(
+            validate_clear_hls_manifest(key_with_uri)
+                .unwrap_err()
+                .code(),
+            ErrorCode::DownloadNotAllowed
+        );
+
+        let aes_manifest = "#EXTM3U\n#EXT-X-KEY:URI=\"https://example.com/a,b\",METHOD=AES-128\n#EXTINF:4.0,\nseg0.ts\n";
+        assert_eq!(
+            validate_clear_hls_manifest(aes_manifest)
+                .unwrap_err()
+                .code(),
+            ErrorCode::DownloadNotAllowed
+        );
     }
 }

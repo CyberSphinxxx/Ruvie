@@ -19,6 +19,7 @@ pub const ANILIST_ATTRIBUTION: &str =
 #[derive(Debug, Deserialize)]
 struct GqlResp {
     data: Option<GqlData>,
+    errors: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,6 +99,11 @@ impl AniListMetadataProvider {
         genre: Option<&str>,
         mood: Option<&str>,
     ) -> CoreResult<CatalogPage> {
+        if !matches!(kind, MediaKind::Anime | MediaKind::Manga) {
+            return Err(CoreError::InvalidInput(
+                "AniList only supports anime and manga metadata".to_string(),
+            ));
+        }
         let settings = self.db.get_settings()?;
         if !settings.anilist_enabled {
             return Err(CoreError::AuthRequired(
@@ -179,6 +185,30 @@ impl AniListMetadataProvider {
         let parsed: GqlResp = serde_json::from_slice(&bytes)
             .map_err(|_| CoreError::Internal("Failed to parse AniList response".to_string()))?;
         let page_obj = parsed.data.and_then(|d| d.page);
+        if page_obj.is_none() {
+            if let Some(errs) = parsed.errors.as_ref().filter(|e| !e.is_empty()) {
+                let joined = errs
+                    .iter()
+                    .filter_map(|e| e.get("message").and_then(|m| m.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let lower = joined.to_ascii_lowercase();
+                if lower.contains("token")
+                    || lower.contains("unauthorized")
+                    || lower.contains("auth")
+                {
+                    return Err(CoreError::AuthRequired(
+                        "AniList rejected your personal access token. Update or remove it in Settings."
+                            .to_string(),
+                    ));
+                }
+                return Err(CoreError::SourceUnavailable(if joined.is_empty() {
+                    "AniList GraphQL returned an error".to_string()
+                } else {
+                    format!("AniList GraphQL error: {}", joined)
+                }));
+            }
+        }
         let mut items = Vec::new();
         let (cur_page, total_pages, total_results) = if let Some(p) = page_obj {
             let cp = p
@@ -205,7 +235,14 @@ impl AniListMetadataProvider {
                 let title = m
                     .title
                     .as_ref()
-                    .and_then(|t| t.english.clone().or_else(|| t.romaji.clone()))
+                    .and_then(|t| {
+                        t.english
+                            .as_ref()
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| t.romaji.as_ref().filter(|s| !s.trim().is_empty()))
+                            .or_else(|| t.native.as_ref().filter(|s| !s.trim().is_empty()))
+                            .cloned()
+                    })
                     .unwrap_or_else(|| format!("AniList #{}", m.id));
                 let orig = m.title.and_then(|t| t.native);
                 let item = self.db.upsert_media_item(&NewMediaItem {

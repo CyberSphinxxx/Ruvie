@@ -49,6 +49,8 @@ fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
         || (o[0] == 198 && (o[1] & 0xfe) == 18)
         // CGNAT 100.64.0.0/10
         || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
+        // 6to4 relay anycast 192.88.99.0/24
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99)
         // Reserved 0.0.0.0/8 & 240.0.0.0/4
         || o[0] == 0
         || o[0] >= 240
@@ -83,6 +85,20 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
             return true;
         }
     }
+    // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001 {
+        return true;
+    }
+    // IPv4-translated / SIIT ::ffff:0:0:0/96 (RFC 2765)
+    if segs[0] == 0
+        && segs[1] == 0
+        && segs[2] == 0
+        && segs[3] == 0
+        && segs[4] == 0xffff
+        && segs[5] == 0
+    {
+        return true;
+    }
     // 6to4 prefix 2002::/16 embedding an IPv4 address
     if segs[0] == 0x2002 {
         let embedded = Ipv4Addr::new(
@@ -104,6 +120,10 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         || (segs[0] & 0xffc0) == 0xfe80
         // Deprecated site-local fec0::/10
         || (segs[0] & 0xffc0) == 0xfec0
+        // Teredo 2001:0000::/32
+        || (segs[0] == 0x2001 && segs[1] == 0)
+        // Benchmarking 2001:0002::/48
+        || (segs[0] == 0x2001 && segs[1] == 0x0002 && segs[2] == 0)
         // Documentation 2001:db8::/32
         || (segs[0] == 0x2001 && segs[1] == 0x0db8)
         // Discard prefix 100::/64
@@ -208,14 +228,30 @@ pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url
         .map(|(url, _)| url)
 }
 
-fn build_pinned_hop_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
-    reqwest::Client::builder()
+#[derive(Debug, Clone, Copy)]
+pub enum TimeoutMode {
+    Metadata,
+    Streaming,
+}
+
+fn build_pinned_hop_client(
+    host: &str,
+    addrs: &[SocketAddr],
+    mode: TimeoutMode,
+) -> CoreResult<reqwest::Client> {
+    let builder = reqwest::Client::builder()
         .user_agent(format!("Ruvie/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, addrs)
+        .resolve_to_addrs(host, addrs);
+    let builder = match mode {
+        TimeoutMode::Metadata => builder.timeout(std::time::Duration::from_secs(20)),
+        TimeoutMode::Streaming => builder
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(30)),
+    };
+    builder
         .build()
-        .ok()
+        .map_err(|_| CoreError::Internal("Failed to construct DNS-pinned HTTP client".to_string()))
 }
 
 /// Performs an HTTP GET with manual redirect following so every redirect hop
@@ -226,33 +262,76 @@ pub async fn safe_get_with_redirects(
     policy: UrlPolicy,
     extra_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
 ) -> CoreResult<(Url, reqwest::Response)> {
+    safe_get_with_redirects_mode(
+        client,
+        initial_url,
+        policy,
+        extra_headers,
+        TimeoutMode::Metadata,
+    )
+    .await
+}
+
+/// Performs an HTTP GET configured for long-running streaming transfers (connect + idle read timeout, no 20s total deadline).
+pub async fn safe_get_streaming_with_redirects(
+    client: &reqwest::Client,
+    initial_url: &str,
+    policy: UrlPolicy,
+    extra_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+) -> CoreResult<(Url, reqwest::Response)> {
+    safe_get_with_redirects_mode(
+        client,
+        initial_url,
+        policy,
+        extra_headers,
+        TimeoutMode::Streaming,
+    )
+    .await
+}
+
+async fn safe_get_with_redirects_mode(
+    client: &reqwest::Client,
+    initial_url: &str,
+    policy: UrlPolicy,
+    extra_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+    mode: TimeoutMode,
+) -> CoreResult<(Url, reqwest::Response)> {
     let (mut current, mut resolved_addrs) =
         validate_and_resolve_remote_url(initial_url, policy).await?;
     let initial_origin = current.origin();
+    let mut left_initial_origin = false;
 
     for hop in 0..=MAX_REDIRECT_HOPS {
-        let pinned_client = if !policy.allow_loopback_http && !resolved_addrs.is_empty() {
-            current
+        let pinned_client = if !policy.allow_loopback_http {
+            let clean_host = current
                 .host_str()
-                .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
-                .and_then(|clean_host| {
-                    if clean_host.parse::<IpAddr>().is_err() {
-                        build_pinned_hop_client(clean_host, &resolved_addrs)
-                    } else {
-                        None
-                    }
-                })
+                .ok_or_else(|| CoreError::InvalidInput("URL is missing a valid host".to_string()))?
+                .trim_start_matches('[')
+                .trim_end_matches(']');
+            if clean_host.parse::<IpAddr>().is_err() {
+                if resolved_addrs.is_empty() {
+                    return Err(CoreError::Offline(
+                        "Remote host returned no DNS addresses".to_string(),
+                    ));
+                }
+                Some(build_pinned_hop_client(clean_host, &resolved_addrs, mode)?)
+            } else {
+                None
+            }
         } else {
             None
         };
         let active_client = pinned_client.as_ref().unwrap_or(client);
         let mut req = active_client.get(current.clone());
-        let same_origin = current.origin() == initial_origin;
+        if current.origin() != initial_origin {
+            left_initial_origin = true;
+        }
+        let allow_sensitive = !left_initial_origin;
         for (name, val) in extra_headers {
             let is_sensitive = name == reqwest::header::AUTHORIZATION
                 || name == reqwest::header::COOKIE
                 || name == reqwest::header::PROXY_AUTHORIZATION;
-            if !is_sensitive || same_origin {
+            if !is_sensitive || allow_sensitive {
                 req = req.header(name.clone(), val.clone());
             }
         }
@@ -261,7 +340,7 @@ pub async fn safe_get_with_redirects(
             CoreError::Offline("Failed to connect to remote media source".to_string())
         })?;
 
-        if resp.status().is_redirection() {
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             if hop == MAX_REDIRECT_HOPS {
                 return Err(CoreError::SourceUnavailable(
                     "Too many redirects while resolving source".to_string(),
@@ -279,6 +358,9 @@ pub async fn safe_get_with_redirects(
                 .map_err(|_| CoreError::InvalidInput("Invalid redirect URL".to_string()))?;
             let (next_validated, next_addrs) =
                 validate_and_resolve_remote_url(next_url.as_str(), policy).await?;
+            if next_validated.origin() != initial_origin {
+                left_initial_origin = true;
+            }
             current = next_validated;
             resolved_addrs = next_addrs;
             continue;
@@ -424,5 +506,24 @@ mod tests {
             "Authorization header leaked across redirect origin: {}",
             target_req
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_additional_transition_and_benchmark_ip_blocks() {
+        let policy = UrlPolicy::strict_https();
+        for bad in [
+            "https://[64:ff9b:1::1]/video.mp4",
+            "https://[::ffff:127.0.0.1]/video.mp4",
+            "https://[2001:0::1]/video.mp4",
+            "https://[2001:2::1]/video.mp4",
+            "https://192.88.99.1/video.mp4",
+        ] {
+            let err = validate_remote_url(bad, policy).await.unwrap_err();
+            assert_eq!(
+                err.code(),
+                ErrorCode::InvalidInput,
+                "expected rejection for {bad}"
+            );
+        }
     }
 }

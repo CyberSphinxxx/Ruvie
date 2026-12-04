@@ -183,6 +183,11 @@ impl TmdbMetadataProvider {
         kind: Option<MediaKind>,
         page: u32,
     ) -> CoreResult<CatalogPage> {
+        if kind == Some(MediaKind::Manga) {
+            return Err(CoreError::InvalidInput(
+                "TMDB does not support manga metadata".to_string(),
+            ));
+        }
         let q = query.trim();
         if q.is_empty() {
             return Err(CoreError::InvalidInput(
@@ -215,6 +220,9 @@ impl TmdbMetadataProvider {
                 .as_deref()
                 .is_some_and(|mt| mt != "movie" && mt != "tv")
             {
+                continue;
+            }
+            if kind == Some(MediaKind::Anime) && !r.genre_ids.contains(&16) {
                 continue;
             }
             let inferred_kind = match (kind, r.media_type.as_deref()) {
@@ -256,6 +264,11 @@ impl TmdbMetadataProvider {
         genre: Option<&str>,
         page: u32,
     ) -> CoreResult<CatalogPage> {
+        if kind == MediaKind::Manga {
+            return Err(CoreError::InvalidInput(
+                "TMDB does not support manga metadata".to_string(),
+            ));
+        }
         let is_movie = kind == MediaKind::Movie;
         let path_prefix = if is_movie {
             "/discover/movie"
@@ -299,6 +312,11 @@ impl TmdbMetadataProvider {
     }
 
     pub async fn fetch_details(&self, tmdb_id: &str, kind: MediaKind) -> CoreResult<MediaItem> {
+        if kind == MediaKind::Manga {
+            return Err(CoreError::InvalidInput(
+                "TMDB does not support manga metadata".to_string(),
+            ));
+        }
         let clean_id = tmdb_id.trim();
         if clean_id.is_empty() || !clean_id.bytes().all(|b| b.is_ascii_digit()) {
             return Err(CoreError::InvalidInput(
@@ -309,9 +327,8 @@ impl TmdbMetadataProvider {
         let ext_ns = tmdb_external_namespace(kind);
         let endpoint = format!("/{}/{}?language=en-US", api_ns, clean_id);
         let raw: TmdbDetailResponse = self.fetch_json(&endpoint).await?;
-        let title = raw
-            .title
-            .or(raw.name)
+        let title = non_empty(raw.title)
+            .or_else(|| non_empty(raw.name))
             .unwrap_or_else(|| format!("TMDB #{}", raw.id));
         let year = raw
             .release_date
@@ -321,16 +338,12 @@ impl TmdbMetadataProvider {
         let new_item = NewMediaItem {
             kind,
             title,
-            original_title: raw.original_title.or(raw.original_name),
-            overview: raw.overview.filter(|s| !s.trim().is_empty()),
+            original_title: non_empty(raw.original_title).or_else(|| non_empty(raw.original_name)),
+            overview: non_empty(raw.overview),
             release_year: year,
             runtime_minutes: raw.runtime,
-            poster_url: raw
-                .poster_path
-                .map(|p| format!("{}/w500{}", TMDB_IMAGE_BASE, p)),
-            backdrop_url: raw
-                .backdrop_path
-                .map(|p| format!("{}/w780{}", TMDB_IMAGE_BASE, p)),
+            poster_url: tmdb_image_url(raw.poster_path, "w500"),
+            backdrop_url: tmdb_image_url(raw.backdrop_path, "w780"),
             genres: raw.genres.into_iter().map(|g| g.name).collect(),
             origin: MediaOrigin::Tmdb,
             external_ref: Some(("tmdb".to_string(), ext_ns.to_string(), raw.id.to_string())),
@@ -343,7 +356,7 @@ impl TmdbMetadataProvider {
         raw: TmdbRawItem,
         kind: MediaKind,
     ) -> CoreResult<Option<MediaItem>> {
-        let Some(title) = raw.title.or(raw.name).filter(|s| !s.trim().is_empty()) else {
+        let Some(title) = non_empty(raw.title).or_else(|| non_empty(raw.name)) else {
             return Ok(None);
         };
         let is_movie = kind == MediaKind::Movie;
@@ -368,22 +381,28 @@ impl TmdbMetadataProvider {
         let item = self.db.upsert_media_item(&NewMediaItem {
             kind,
             title,
-            original_title: raw.original_title.or(raw.original_name),
-            overview: raw.overview.filter(|s| !s.trim().is_empty()),
+            original_title: non_empty(raw.original_title).or_else(|| non_empty(raw.original_name)),
+            overview: non_empty(raw.overview),
             release_year: year,
             runtime_minutes: None,
-            poster_url: raw
-                .poster_path
-                .map(|p| format!("{}/w500{}", TMDB_IMAGE_BASE, p)),
-            backdrop_url: raw
-                .backdrop_path
-                .map(|p| format!("{}/w780{}", TMDB_IMAGE_BASE, p)),
+            poster_url: tmdb_image_url(raw.poster_path, "w500"),
+            backdrop_url: tmdb_image_url(raw.backdrop_path, "w780"),
             genres,
             origin: MediaOrigin::Tmdb,
             external_ref: Some(("tmdb".to_string(), ext_ns.to_string(), raw.id.to_string())),
         })?;
         Ok(Some(item))
     }
+}
+
+fn non_empty(val: Option<String>) -> Option<String> {
+    val.filter(|s| !s.trim().is_empty())
+}
+
+fn tmdb_image_url(path: Option<String>, size: &str) -> Option<String> {
+    path.map(|p| p.trim().to_string())
+        .filter(|p| p.starts_with('/'))
+        .map(|p| format!("{}/{}{}", TMDB_IMAGE_BASE, size, p))
 }
 
 fn tmdb_api_namespace(kind: MediaKind) -> &'static str {
@@ -474,6 +493,13 @@ fn build_tmdb_browse_filter(
 
 fn lookup_tmdb_genre_id(name: &str, is_movie: bool) -> Option<u32> {
     let target = name.trim().to_ascii_lowercase();
+    if !is_movie {
+        match target.as_str() {
+            "action" | "adventure" => return Some(10759),
+            "sci-fi" | "science fiction" | "fantasy" => return Some(10765),
+            _ => {}
+        }
+    }
     let ids: &[u32] = if is_movie {
         &[
             28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 10770, 53,
