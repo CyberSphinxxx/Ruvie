@@ -4,6 +4,7 @@ pub mod domain;
 pub mod downloads;
 pub mod error;
 pub mod media;
+pub mod novels;
 pub mod providers;
 pub mod sync;
 
@@ -82,6 +83,7 @@ pub struct MediaCore {
     pub anilist: Arc<AniListMetadataProvider>,
     pub sources: Arc<SourceService>,
     pub downloads: Arc<DownloadManager>,
+    pub novels: Arc<novels::NovelService>,
 }
 
 impl MediaCore {
@@ -103,6 +105,7 @@ impl MediaCore {
             db.clone(),
         ));
         let sources = Arc::new(SourceService::new(db.clone()));
+        let novels = Arc::new(novels::NovelService::new(db.clone()));
         let downloads = Arc::new(DownloadManager::new(
             db.clone(),
             paths.downloads_dir.clone(),
@@ -120,6 +123,7 @@ impl MediaCore {
             anilist,
             sources,
             downloads,
+            novels,
         })
     }
 }
@@ -136,6 +140,6 @@ mod tests {
         assert!(core.paths.downloads_dir.is_dir());
         assert!(core.paths.manga_cache_dir.is_dir());
         assert!(core.paths.subtitle_cache_dir.is_dir());
-        assert_eq!(core.db.schema_version(), 3);
+        assert_eq!(core.db.schema_version(), 4);
     }
 }

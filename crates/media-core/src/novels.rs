@@ -1,0 +1,393 @@
+//! Plain-text fiction library. Content is always rendered as text, never HTML.
+use crate::{
+    credentials::build_credential_safe_http_client,
+    db::Database,
+    domain::now_utc_iso,
+    error::{CoreError, CoreResult},
+    providers::url_guard::read_bounded_bytes,
+};
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub const MAX_NOVEL_BYTES: usize = 5 * 1024 * 1024;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelBook {
+    pub id: String,
+    pub title: String,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub genres: Vec<String>,
+    pub release_year: Option<i32>,
+    pub chapter_count: usize,
+    pub imported_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelChapter {
+    pub title: String,
+    pub paragraphs: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelDocument {
+    pub book: NovelBook,
+    pub chapters: Vec<NovelChapter>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelProgress {
+    pub book_id: String,
+    pub chapter_index: usize,
+    pub paragraph_index: usize,
+    pub font_size: u32,
+    pub line_height: f64,
+    pub updated_at: String,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelImport {
+    pub book_id: Option<String>,
+    pub title: String,
+    pub author: Option<String>,
+    pub text: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelCatalogPage {
+    pub books: Vec<NovelBook>,
+    pub page: u32,
+    pub total_pages: u32,
+    pub total_results: u32,
+}
+
+pub fn parse_chapters(text: &str) -> CoreResult<Vec<NovelChapter>> {
+    if text.len() > MAX_NOVEL_BYTES || text.contains('\0') {
+        return Err(CoreError::InvalidInput(
+            "Choose a UTF-8 text or Markdown book up to 5 MB.".into(),
+        ));
+    }
+    let clean = text
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut chapters = Vec::new();
+    let mut title = "Chapter 1".to_string();
+    let mut body = String::new();
+    let flush = |title: &str, body: &mut String, chapters: &mut Vec<NovelChapter>| {
+        let paragraphs: Vec<String> = body
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !paragraphs.is_empty() {
+            chapters.push(NovelChapter {
+                title: title.to_string(),
+                paragraphs,
+            });
+        }
+        body.clear();
+    };
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let heading = trimmed.starts_with("# ")
+            || trimmed.starts_with("## ")
+            || lower.starts_with("chapter ")
+            || lower == "prologue"
+            || lower == "epilogue";
+        if heading {
+            flush(&title, &mut body, &mut chapters);
+            title = trimmed
+                .trim_start_matches('#')
+                .trim()
+                .chars()
+                .take(200)
+                .collect();
+        } else {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    flush(&title, &mut body, &mut chapters);
+    if chapters.is_empty()
+        || chapters.len() > 2000
+        || chapters.iter().any(|c| c.paragraphs.len() > 20000)
+    {
+        return Err(CoreError::InvalidInput(
+            "The book is empty or contains too many chapters or paragraphs.".into(),
+        ));
+    }
+    Ok(chapters)
+}
+
+pub struct NovelService {
+    db: Arc<Database>,
+    http: reqwest::Client,
+}
+impl NovelService {
+    pub fn new(db: Arc<Database>) -> Self {
+        Self {
+            db,
+            http: build_credential_safe_http_client(),
+        }
+    }
+    pub fn get(&self, id: &str) -> CoreResult<NovelDocument> {
+        let row: Option<(String, Option<String>, Option<String>)> = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT metadata_json,chapters_json,imported_at FROM novel_books WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (metadata, chapters, imported_at) = row.ok_or_else(|| {
+            CoreError::SourceUnavailable("This book is not in your novel library.".into())
+        })?;
+        let mut book: NovelBook = serde_json::from_str(&metadata)
+            .map_err(|_| CoreError::Internal("Book metadata could not be read.".into()))?;
+        let chapters: Vec<NovelChapter> = chapters
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| CoreError::Internal("Book text could not be read.".into()))?
+            .unwrap_or_default();
+        book.chapter_count = chapters.len();
+        book.imported_at = imported_at;
+        Ok(NovelDocument { book, chapters })
+    }
+    pub fn list(&self) -> CoreResult<Vec<NovelBook>> {
+        let ids: Vec<String> = {
+            let conn = self.db.conn();
+            let mut stmt=conn.prepare("SELECT id FROM novel_books WHERE chapters_json IS NOT NULL ORDER BY imported_at DESC")?;
+            let rows = stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        ids.iter().map(|id| self.get(id).map(|d| d.book)).collect()
+    }
+    pub fn import(&self, input: NovelImport) -> CoreResult<NovelBook> {
+        let title = input.title.trim();
+        if title.is_empty()
+            || title.chars().count() > 300
+            || input
+                .author
+                .as_ref()
+                .is_some_and(|a| a.chars().count() > 300)
+        {
+            return Err(CoreError::InvalidInput(
+                "Add a title and keep the title and author under 300 characters.".into(),
+            ));
+        }
+        let chapters = parse_chapters(&input.text)?;
+        let mut book = if let Some(id) = input.book_id {
+            let doc = self.get(&id)?;
+            if !doc.chapters.is_empty() {
+                return Err(CoreError::InvalidInput(
+                    "A copy is already imported. Open it from your novel library.".into(),
+                ));
+            }
+            doc.book
+        } else {
+            NovelBook {
+                id: format!("local-novel:{}", uuid::Uuid::new_v4()),
+                title: title.to_string(),
+                author: input.author.clone(),
+                description: None,
+                cover_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                release_year: None,
+                chapter_count: 0,
+                imported_at: None,
+            }
+        };
+        book.chapter_count = chapters.len();
+        book.imported_at = Some(now_utc_iso());
+        if let Some(author) = input
+            .author
+            .as_ref()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+        {
+            book.author = Some(author.to_string());
+        }
+        self.db.conn().execute("INSERT INTO novel_books (id,metadata_json,chapters_json,imported_at) VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json,chapters_json=excluded.chapters_json,imported_at=excluded.imported_at",params![book.id,serde_json::to_string(&book).map_err(|_| CoreError::Internal("Unable to store book metadata.".into()))?,serde_json::to_string(&chapters).map_err(|_| CoreError::Internal("Unable to store chapters.".into()))?,book.imported_at])?;
+        Ok(book)
+    }
+    pub fn progress(&self, id: &str) -> CoreResult<Option<NovelProgress>> {
+        self.db.conn().query_row("SELECT book_id,chapter_index,paragraph_index,font_size,line_height,updated_at FROM novel_progress WHERE book_id=?1",[id],|r| Ok(NovelProgress{book_id:r.get(0)?,chapter_index:r.get(1)?,paragraph_index:r.get(2)?,font_size:r.get(3)?,line_height:r.get(4)?,updated_at:r.get(5)?})).optional().map_err(Into::into)
+    }
+    pub fn save_progress(&self, mut value: NovelProgress) -> CoreResult<NovelProgress> {
+        let doc = self.get(&value.book_id)?;
+        if value.chapter_index >= doc.chapters.len()
+            || value.paragraph_index >= doc.chapters[value.chapter_index].paragraphs.len()
+            || !(16..=32).contains(&value.font_size)
+            || !value.line_height.is_finite()
+            || !(1.4..=2.4).contains(&value.line_height)
+        {
+            return Err(CoreError::InvalidInput(
+                "Reading position or text preferences are invalid.".into(),
+            ));
+        }
+        value.updated_at = now_utc_iso();
+        self.db.conn().execute("INSERT INTO novel_progress (book_id,chapter_index,paragraph_index,font_size,line_height,updated_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(book_id) DO UPDATE SET chapter_index=excluded.chapter_index,paragraph_index=excluded.paragraph_index,font_size=excluded.font_size,line_height=excluded.line_height,updated_at=excluded.updated_at",params![value.book_id,value.chapter_index,value.paragraph_index,value.font_size,value.line_height,value.updated_at])?;
+        Ok(value)
+    }
+    pub async fn search(&self, query: Option<&str>, page: u32) -> CoreResult<NovelCatalogPage> {
+        let query = query.map(str::trim).filter(|s| !s.is_empty());
+        if query.is_some_and(|q| q.chars().count() > 160) || !(1..=500).contains(&page) {
+            return Err(CoreError::InvalidInput(
+                "Search is limited to 160 characters and 500 pages.".into(),
+            ));
+        }
+        let cache_key = format!("novels:v1:{}:{}", query.unwrap_or(""), page);
+        if let Some(cached) = self.db.get_cache_entry(&cache_key)? {
+            if let Ok(mut result) = serde_json::from_str::<NovelCatalogPage>(&cached) {
+                for book in &mut result.books {
+                    if let Ok(local) = self.get(&book.id) {
+                        *book = local.book;
+                    }
+                }
+                return Ok(result);
+            }
+        }
+        let response=self.http.post("https://graphql.anilist.co").json(&serde_json::json!({"query":"query($search:String,$page:Int){Page(page:$page,perPage:20){pageInfo{currentPage lastPage total} media(search:$search,type:MANGA,format:NOVEL,isAdult:false,sort:POPULARITY_DESC){id title{english romaji} description(asHtml:false) coverImage{extraLarge} bannerImage genres startDate{year}}}}","variables":{"search":query,"page":page}})).send().await.map_err(|_| CoreError::Offline("The novel catalog could not be reached. Imported books still work offline.".into()))?;
+        if response.status().as_u16() == 429 {
+            return Err(CoreError::RateLimit(
+                "The novel catalog is busy. Try again shortly.".into(),
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(CoreError::SourceUnavailable(
+                "The novel catalog is unavailable. Try again later.".into(),
+            ));
+        }
+        let bytes = read_bounded_bytes(response, 4 * 1024 * 1024, "Novel metadata").await?;
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+            CoreError::SourceUnavailable("The novel catalog returned an invalid response.".into())
+        })?;
+        let data = raw.pointer("/data/Page").ok_or_else(|| {
+            CoreError::SourceUnavailable("The novel catalog could not complete this search.".into())
+        })?;
+        let mut books = Vec::new();
+        for entry in data["media"].as_array().into_iter().flatten() {
+            let Some(id) = entry["id"].as_u64() else {
+                continue;
+            };
+            let text = |path: &str| {
+                entry
+                    .pointer(path)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            };
+            let book = NovelBook {
+                id: format!("anilist:novel:{id}"),
+                title: text("/title/english")
+                    .or_else(|| text("/title/romaji"))
+                    .unwrap_or_else(|| format!("Novel #{id}")),
+                author: None,
+                description: text("/description"),
+                cover_url: text("/coverImage/extraLarge"),
+                backdrop_url: text("/bannerImage"),
+                genres: entry["genres"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                release_year: entry
+                    .pointer("/startDate/year")
+                    .and_then(|v| v.as_i64())
+                    .map(|y| y as i32),
+                chapter_count: 0,
+                imported_at: None,
+            };
+            self.db.conn().execute("INSERT INTO novel_books(id,metadata_json) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json",params![book.id,serde_json::to_string(&book).unwrap_or_default()])?;
+            books.push(self.get(&book.id)?.book);
+        }
+        let result = NovelCatalogPage {
+            books,
+            page,
+            total_pages: data
+                .pointer("/pageInfo/lastPage")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1) as u32,
+            total_results: data
+                .pointer("/pageInfo/total")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32,
+        };
+        self.db.set_cache_entry(
+            &cache_key,
+            "anilist",
+            &serde_json::to_string(&result)
+                .map_err(|_| CoreError::Internal("Could not cache novel metadata.".into()))?,
+            3600,
+        )?;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn text_is_split_without_executing_markup() {
+        let chapters = parse_chapters(
+            "# First\r\nHello.\r\n\r\n<script>alert(1)</script>\r\n\r\n## Second\r\nA new day.",
+        )
+        .unwrap();
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].paragraphs[1], "<script>alert(1)</script>");
+        assert!(parse_chapters("").is_err());
+        assert!(parse_chapters("a\0b").is_err());
+    }
+    #[test]
+    fn book_and_position_survive_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("books.db");
+        let svc = NovelService::new(Arc::new(Database::open(&path).unwrap()));
+        let book = svc
+            .import(NovelImport {
+                book_id: None,
+                title: "A Lantern".into(),
+                author: None,
+                text: "# First\nHello.\n\nA second paragraph.\n\n# Second\nHome.".into(),
+            })
+            .unwrap();
+        svc.save_progress(NovelProgress {
+            book_id: book.id.clone(),
+            chapter_index: 1,
+            paragraph_index: 0,
+            font_size: 24,
+            line_height: 2.0,
+            updated_at: String::new(),
+        })
+        .unwrap();
+        drop(svc);
+        let reopened = NovelService::new(Arc::new(Database::open(&path).unwrap()));
+        assert_eq!(reopened.get(&book.id).unwrap().chapters.len(), 2);
+        assert_eq!(
+            reopened.progress(&book.id).unwrap().unwrap().chapter_index,
+            1
+        );
+        assert!(reopened
+            .save_progress(NovelProgress {
+                book_id: book.id,
+                chapter_index: 9,
+                paragraph_index: 0,
+                font_size: 24,
+                line_height: 2.0,
+                updated_at: String::new()
+            })
+            .is_err());
+    }
+}

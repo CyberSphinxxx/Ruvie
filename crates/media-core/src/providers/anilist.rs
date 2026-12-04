@@ -71,6 +71,8 @@ struct GqlTitle {
 
 #[derive(Debug, Deserialize)]
 struct GqlCover {
+    #[serde(rename = "extraLarge")]
+    extra_large: Option<String>,
     large: Option<String>,
 }
 
@@ -135,7 +137,7 @@ impl AniListMetadataProvider {
                   title { english romaji native }
                   description(asHtml: false)
                   seasonYear
-                  coverImage { large }
+                  coverImage { large extraLarge }
                   bannerImage
                   genres
                 }
@@ -252,7 +254,7 @@ impl AniListMetadataProvider {
                     overview: m.description,
                     release_year: m.season_year,
                     runtime_minutes: None,
-                    poster_url: m.cover_image.and_then(|c| c.large),
+                    poster_url: m.cover_image.and_then(|c| c.extra_large.or(c.large)),
                     backdrop_url: m.banner_image,
                     genres: m.genres,
                     origin: MediaOrigin::Anilist,

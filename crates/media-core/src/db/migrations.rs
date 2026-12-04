@@ -273,7 +273,50 @@ CREATE TABLE stream_sessions (
 );
 "#,
     },
+    Migration {
+        version: 4,
+        name: "independent_favorites_and_novel_library",
+        sql: r#"
+CREATE TABLE library_entries_v4 (
+    media_item_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('unlisted', 'watching', 'reading', 'planned', 'completed', 'on_hold', 'dropped')),
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    user_rating REAL, notes TEXT, added_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+INSERT INTO library_entries_v4 SELECT * FROM library_entries;
+DROP TABLE library_entries;
+ALTER TABLE library_entries_v4 RENAME TO library_entries;
+CREATE INDEX idx_library_status_updated ON library_entries (status, updated_at DESC);
+CREATE TABLE novel_books (
+    id TEXT PRIMARY KEY,
+    metadata_json TEXT NOT NULL,
+    chapters_json TEXT,
+    imported_at TEXT
+);
+CREATE TABLE novel_progress (
+    book_id TEXT PRIMARY KEY REFERENCES novel_books(id) ON DELETE CASCADE,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    paragraph_index INTEGER NOT NULL DEFAULT 0,
+    font_size INTEGER NOT NULL DEFAULT 20,
+    line_height REAL NOT NULL DEFAULT 1.9,
+    updated_at TEXT NOT NULL
+);
+"#,
+    },
 ];
+
+#[cfg(test)]
+pub(super) fn create_legacy_schema(conn: &Connection, version: i64) {
+    conn.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for migration in MIGRATIONS.iter().filter(|m| m.version <= version) {
+        conn.execute_batch(migration.sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES(?1,?2,'2026-01-01')",
+            rusqlite::params![migration.version, migration.name],
+        )
+        .unwrap();
+    }
+}
 
 pub fn run_migrations(conn: &mut Connection) -> CoreResult<i64> {
     conn.execute_batch(

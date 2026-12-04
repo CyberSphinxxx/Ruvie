@@ -149,7 +149,7 @@ mod tests {
 
         {
             let db = Database::open(&db_path).unwrap();
-            assert_eq!(db.schema_version(), 3);
+            assert_eq!(db.schema_version(), 4);
 
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
@@ -183,7 +183,7 @@ mod tests {
 
         // Reopen database to simulate app restart
         let db2 = Database::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version(), 3);
+        assert_eq!(db2.schema_version(), 4);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
         assert_eq!(loaded.max_concurrent_downloads, 3);

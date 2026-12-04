@@ -202,19 +202,46 @@ mod tests {
     fn version_two_database_migrates_without_losing_catalog_or_progress() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("upgrade.db");
-        let db = Database::open(&path).unwrap();
+        // Build an actual v2 database rather than partially rolling back newer migrations.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        crate::db::migrations::create_legacy_schema(&conn, 2);
+        drop(conn);
+        // Seed the old shape through the current database API before normal migration.
+        let db = Database {
+            conn: std::sync::Arc::new(std::sync::Mutex::new(
+                rusqlite::Connection::open(&path).unwrap(),
+            )),
+            schema_version: 2,
+        };
         let id = seed(&db, MediaKind::Movie, "movie", "550");
         db.save_watch_progress(&id, None, 40.0, 100.0, Some(false))
             .unwrap();
-        // Reconstruct the existing v2 shape, then open using the normal migrator.
-        db.conn()
-            .execute_batch(
-                "DROP TABLE stream_sessions; DELETE FROM schema_migrations WHERE version = 3;",
-            )
+        let original = db
+            .upsert_library_entry(&crate::db::library::UpsertLibraryRequest {
+                media_item_id: id.clone(),
+                status: crate::domain::LibraryStatus::Planned,
+                is_favorite: true,
+                user_rating: Some(9.0),
+                notes: Some("Keep my note".into()),
+            })
             .unwrap();
         drop(db);
         let db = Database::open(path).unwrap();
-        assert_eq!(db.schema_version(), 3);
+        assert_eq!(db.schema_version(), 4);
+        let restored = db.get_library_entry(&id).unwrap().unwrap();
+        assert_eq!(restored.notes, original.notes);
+        assert_eq!(restored.user_rating, Some(9.0));
+        assert!(restored.is_favorite);
+        assert_eq!(restored.added_at, original.added_at);
+        db.upsert_library_entry(&crate::db::library::UpsertLibraryRequest {
+            media_item_id: id.clone(),
+            status: crate::domain::LibraryStatus::Unlisted,
+            is_favorite: true,
+            user_rating: restored.user_rating,
+            notes: restored.notes,
+        })
+        .unwrap();
+        assert!(db.get_library_entry(&id).unwrap().unwrap().is_favorite);
         assert_eq!(
             db.prepare_stream(&id, None, None)
                 .unwrap()

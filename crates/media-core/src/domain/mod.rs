@@ -189,6 +189,7 @@ pub struct MediaSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryStatus {
+    Unlisted,
     Watching,
     Reading,
     Planned,
@@ -200,6 +201,7 @@ pub enum LibraryStatus {
 impl LibraryStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Unlisted => "unlisted",
             Self::Watching => "watching",
             Self::Reading => "reading",
             Self::Planned => "planned",
@@ -211,6 +213,7 @@ impl LibraryStatus {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "unlisted" => Some(Self::Unlisted),
             "watching" => Some(Self::Watching),
             "reading" => Some(Self::Reading),
             "planned" => Some(Self::Planned),
