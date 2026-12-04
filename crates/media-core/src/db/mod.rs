@@ -22,7 +22,7 @@ pub struct Database {
 
 impl Database {
     pub fn open<P: AsRef<Path>>(path: P) -> CoreResult<Self> {
-        if let Some(parent) = path.as_ref().parent() {
+        if let Some(parent) = path.as_ref().parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
@@ -54,13 +54,13 @@ impl Database {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// On startup, any download previously left in `downloading` or `verifying`
+    /// On startup, any download previously left in `queued`, `downloading`, or `verifying`
     /// is cleanly transitioned to `paused` so it can be resumed or retried safely.
     pub fn recover_interrupted_downloads(&self) -> CoreResult<usize> {
         let conn = self.conn();
         let now = now_utc_iso();
         let updated = conn.execute(
-            "UPDATE downloads SET state = 'paused', updated_at = ?1 WHERE state IN ('downloading', 'verifying')",
+            "UPDATE downloads SET state = 'paused', updated_at = ?1 WHERE state IN ('queued', 'downloading', 'verifying')",
             params![now],
         )?;
         Ok(updated)
@@ -105,9 +105,11 @@ impl Database {
         if sanitized.reader_direction != "ltr" && sanitized.reader_direction != "rtl" {
             sanitized.reader_direction = "ltr".to_string();
         }
-        if !matches!(
+        if sanitized.reader_mode == "vertical" {
+            sanitized.reader_mode = "webtoon".to_string();
+        } else if !matches!(
             sanitized.reader_mode.as_str(),
-            "paged" | "vertical" | "double" | "webtoon" | "webtoon_gaps"
+            "paged" | "double" | "webtoon" | "webtoon_gaps"
         ) {
             sanitized.reader_mode = "paged".to_string();
         }

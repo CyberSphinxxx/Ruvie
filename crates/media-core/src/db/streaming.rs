@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
@@ -52,40 +52,49 @@ impl Database {
                 CoreError::InvalidInput("This title needs a valid TMDB reference to stream".into())
             })?;
 
-        let (season, episode, episode_id) = if ns == "tv" {
-            let s = season.unwrap_or(1);
-            let e = episode.unwrap_or(1);
-            if !(0..=999).contains(&s) || !(1..=9999).contains(&e) {
-                return Err(CoreError::InvalidInput(
-                    "Choose a season from 0 to 999 and an episode from 1 to 9999".into(),
-                ));
-            }
-            // Deterministic IDs make concurrent prepares idempotent. Reuse any
-            // imported episode with the same numbering so watch history stays unified.
-            let ep_id = details
-                .episodes
-                .iter()
-                .find(|ep| ep.season_number == Some(s) && ep.episode_number == Some(e))
-                .map(|ep| ep.id.clone())
-                .unwrap_or_else(|| format!("stream:{media_item_id}:{s}:{e}"));
-            let now = now_utc_iso();
-            self.conn().execute(
-                "INSERT OR IGNORE INTO episodes (id, media_item_id, season_number, episode_number, display_label, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                params![ep_id, media_item_id, s, e, format!("S{s} E{e}"), s * 10000 + e, now],
+        let (season, episode, episode_id) = {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            let res = if ns == "tv" {
+                let s = season.unwrap_or(1);
+                let e = episode.unwrap_or(1);
+                if !(0..=999).contains(&s) || !(1..=9999).contains(&e) {
+                    return Err(CoreError::InvalidInput(
+                        "Choose a season from 0 to 999 and an episode from 1 to 9999".into(),
+                    ));
+                }
+                // Deterministic IDs make concurrent prepares idempotent. Reuse any
+                // imported episode with the same numbering so watch history stays unified.
+                let existing_ep_id: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM episodes WHERE media_item_id = ?1 AND season_number = ?2 AND episode_number = ?3 LIMIT 1",
+                        params![media_item_id, s, e],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let ep_id =
+                    existing_ep_id.unwrap_or_else(|| format!("stream:{media_item_id}:{s}:{e}"));
+                let now = now_utc_iso();
+                tx.execute(
+                    "INSERT OR IGNORE INTO episodes (id, media_item_id, season_number, episode_number, display_label, sort_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![ep_id, media_item_id, s, e, format!("S{s} E{e}"), s * 10000 + e, now],
+                )?;
+                (Some(s), Some(e), Some(ep_id))
+            } else {
+                if season.is_some() || episode.is_some() {
+                    return Err(CoreError::InvalidInput(
+                        "Movies do not have season or episode numbers".into(),
+                    ));
+                }
+                (None, None, None)
+            };
+            tx.execute(
+                "INSERT OR IGNORE INTO stream_sessions (media_item_id, episode_key, season_number, episode_number) VALUES (?1, ?2, ?3, ?4)",
+                params![media_item_id, res.2.as_deref().unwrap_or(""), res.0, res.1],
             )?;
-            (Some(s), Some(e), Some(ep_id))
-        } else {
-            if season.is_some() || episode.is_some() {
-                return Err(CoreError::InvalidInput(
-                    "Movies do not have season or episode numbers".into(),
-                ));
-            }
-            (None, None, None)
+            tx.commit()?;
+            res
         };
-        self.conn().execute(
-            "INSERT OR IGNORE INTO stream_sessions (media_item_id, episode_key, season_number, episode_number) VALUES (?1, ?2, ?3, ?4)",
-            params![media_item_id, episode_id.as_deref().unwrap_or(""), season, episode],
-        )?;
         let progress = self.get_watch_progress(media_item_id, episode_id.as_deref())?;
         Ok(StreamDescriptor {
             media_item_id: media_item_id.to_string(),

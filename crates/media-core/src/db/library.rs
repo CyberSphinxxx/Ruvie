@@ -63,6 +63,13 @@ impl Database {
     }
 
     pub fn upsert_library_entry(&self, req: &UpsertLibraryRequest) -> CoreResult<LibraryEntry> {
+        if let Some(rating) = req.user_rating {
+            if !rating.is_finite() || !(0.0..=10.0).contains(&rating) {
+                return Err(CoreError::InvalidInput(
+                    "Rating must be a finite number between 0 and 10".to_string(),
+                ));
+            }
+        }
         if self.get_media_item(&req.media_item_id)?.is_none() {
             return Err(CoreError::SourceUnavailable(
                 "Media item does not exist".to_string(),

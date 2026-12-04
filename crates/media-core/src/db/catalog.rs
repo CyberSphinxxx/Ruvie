@@ -61,22 +61,21 @@ impl Database {
         let now = now_utc_iso();
         let genres_json = serde_json::to_string(&input.genres).unwrap_or_else(|_| "[]".to_string());
 
-        let existing_id: Option<String> = if let Some((prov, ns, ext_id)) = &input.external_ref {
-            let conn = self.conn();
-            conn.query_row(
-                "SELECT media_item_id FROM external_refs WHERE provider = ?1 AND namespace = ?2 AND external_id = ?3",
-                params![prov, ns, ext_id],
-                |r| r.get(0),
-            )
-            .optional()?
-        } else {
-            None
-        };
-
-        let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        {
+        let id = {
             let mut conn = self.conn();
             let tx = conn.transaction()?;
+            let existing_id: Option<String> = if let Some((prov, ns, ext_id)) = &input.external_ref
+            {
+                tx.query_row(
+                    "SELECT media_item_id FROM external_refs WHERE provider = ?1 AND namespace = ?2 AND external_id = ?3",
+                    params![prov, ns, ext_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+            } else {
+                None
+            };
+            let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
             tx.execute(
                 r#"
                 INSERT INTO media_items (
@@ -122,7 +121,8 @@ impl Database {
                 )?;
             }
             tx.commit()?;
-        }
+            id
+        };
 
         self.get_media_item(&id)?
             .ok_or_else(|| CoreError::Internal("Failed to read saved media item".to_string()))
@@ -179,30 +179,33 @@ impl Database {
             items.retain(|i| i.kind == kind);
         }
         if let Some(query) = q.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let needle = query.to_ascii_lowercase();
+            let needle = query.to_lowercase();
             items.retain(|i| {
-                i.title.to_ascii_lowercase().contains(&needle)
+                i.title.to_lowercase().contains(&needle)
+                    || i.original_title
+                        .as_deref()
+                        .is_some_and(|o| o.to_lowercase().contains(&needle))
                     || i.overview
                         .as_deref()
-                        .is_some_and(|o| o.to_ascii_lowercase().contains(&needle))
-                    || i.genres
-                        .iter()
-                        .any(|g| g.to_ascii_lowercase().contains(&needle))
+                        .is_some_and(|o| o.to_lowercase().contains(&needle))
+                    || i.genres.iter().any(|g| g.to_lowercase().contains(&needle))
             });
         }
         if let Some(genre) = q.genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let g_low = genre.to_ascii_lowercase();
-            items.retain(|i| i.genres.iter().any(|g| g.to_ascii_lowercase() == g_low));
+            let g_low = genre.to_lowercase();
+            items.retain(|i| i.genres.iter().any(|g| g.to_lowercase() == g_low));
         }
         if let Some(mood_id) = q.mood.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(mood) = find_mood(mood_id) {
                 let mood_genres: Vec<String> =
-                    mood.genres.iter().map(|g| g.to_ascii_lowercase()).collect();
+                    mood.genres.iter().map(|g| g.to_lowercase()).collect();
                 items.retain(|i| {
                     i.genres
                         .iter()
-                        .any(|g| mood_genres.contains(&g.to_ascii_lowercase()))
+                        .any(|g| mood_genres.contains(&g.to_lowercase()))
                 });
+            } else {
+                items.clear();
             }
         }
         if let Some(avail) = q.availability.as_deref() {
@@ -223,7 +226,7 @@ impl Database {
         let total_count = items.len();
         let page = q.page.unwrap_or(1).max(1) as usize;
         let page_size = q.page_size.unwrap_or(40).clamp(1, 100) as usize;
-        let start = (page - 1) * page_size;
+        let start = (page - 1).saturating_mul(page_size);
         if start >= total_count {
             return Ok((Vec::new(), total_count));
         }
@@ -579,7 +582,11 @@ impl Database {
             )
             .optional()?;
         match row {
-            Some((payload, fetched_at, ttl)) if (now_secs - fetched_at) < ttl => Ok(Some(payload)),
+            Some((payload, fetched_at, ttl))
+                if now_secs >= fetched_at && now_secs.saturating_sub(fetched_at) < ttl =>
+            {
+                Ok(Some(payload))
+            }
             _ => Ok(None),
         }
     }
@@ -593,6 +600,10 @@ impl Database {
     ) -> CoreResult<()> {
         let now_secs = chrono::Utc::now().timestamp();
         let conn = self.conn();
+        let _ = conn.execute(
+            "DELETE FROM provider_cache WHERE fetched_at + ttl_seconds <= ?1",
+            params![now_secs],
+        );
         conn.execute(
             r#"
             INSERT INTO provider_cache (cache_key, provider, payload_json, fetched_at, ttl_seconds)

@@ -138,7 +138,7 @@ impl Database {
                 (
                     SELECT s.id FROM sources s
                     WHERE s.media_item_id = w.media_item_id
-                      AND (w.episode_id IS NULL OR s.episode_id = w.episode_id)
+                      AND COALESCE(s.episode_id, '') = COALESCE(w.episode_id, '')
                       AND s.source_kind IN ('local_video', 'local_hls', 'authorized_https_video', 'authorized_https_hls')
                       AND s.allow_play = 1 AND s.file_missing = 0
                     ORDER BY
@@ -147,14 +147,15 @@ impl Database {
                       s.updated_at DESC
                     LIMIT 1
                 ) AS source_id,
-                (SELECT '/stream/' || w.media_item_id ||
-                    CASE WHEN ss.season_number IS NULL THEN '' ELSE
-                    '?season=' || ss.season_number || '&episode=' || ss.episode_number END
-                 FROM stream_sessions ss WHERE ss.media_item_id = w.media_item_id
-                   AND ss.episode_key = COALESCE(w.episode_id, '')) AS stream_path
+                ss.media_item_id IS NOT NULL AS has_stream,
+                ss.season_number,
+                ss.episode_number
             FROM watch_progress w
             JOIN media_items m ON m.id = w.media_item_id
             LEFT JOIN episodes e ON e.id = w.episode_id
+            LEFT JOIN stream_sessions ss
+              ON ss.media_item_id = w.media_item_id
+             AND ss.episode_key = COALESCE(w.episode_id, '')
             ORDER BY w.updated_at DESC
             LIMIT ?1
             "#,
@@ -162,11 +163,28 @@ impl Database {
         let rows = stmt
             .query_map(params![limit.clamp(1, 100)], |r| {
                 let comp: i64 = r.get(5)?;
+                let media_item_id: String = r.get(1)?;
                 let kind_str: String = r.get(8)?;
+                let has_stream: bool = r.get(13)?;
+                let ss_season: Option<i32> = r.get(14)?;
+                let ss_episode: Option<i32> = r.get(15)?;
+                let stream_path = if has_stream {
+                    let encoded_id: String =
+                        url::form_urlencoded::byte_serialize(media_item_id.as_bytes()).collect();
+                    match (ss_season, ss_episode) {
+                        (Some(s), Some(e)) => {
+                            Some(format!("/stream/{}?season={}&episode={}", encoded_id, s, e))
+                        }
+                        (None, None) => Some(format!("/stream/{}", encoded_id)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 Ok(ContinueWatchingItem {
                     progress: WatchProgress {
                         id: r.get(0)?,
-                        media_item_id: r.get(1)?,
+                        media_item_id,
                         episode_id: r.get(2)?,
                         position_seconds: r.get(3)?,
                         duration_seconds: r.get(4)?,
@@ -179,7 +197,7 @@ impl Database {
                     episode_label: r.get(10)?,
                     episode_title: r.get(11)?,
                     preferred_source_id: r.get(12)?,
-                    stream_path: r.get(13)?,
+                    stream_path,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -194,24 +212,18 @@ impl Database {
         total_pages: i32,
         completed_override: Option<bool>,
     ) -> CoreResult<ReadProgress> {
-        let clamped_page = page_index.max(0);
         let total = total_pages.max(0);
+        let clamped_page = if total > 0 {
+            page_index.clamp(0, total.saturating_sub(1))
+        } else {
+            page_index.max(0)
+        };
         let completed = completed_override
             .unwrap_or_else(|| total > 0 && clamped_page >= total.saturating_sub(1));
         let now = now_utc_iso();
+        let candidate_id = Uuid::new_v4().to_string();
 
-        let existing_id: Option<String> = {
-            let conn = self.conn();
-            conn.query_row(
-                "SELECT id FROM read_progress WHERE media_item_id = ?1 AND chapter_id = ?2",
-                params![media_item_id, chapter_id],
-                |r| r.get(0),
-            )
-            .optional()?
-        };
-
-        let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        {
+        let id: String = {
             let conn = self.conn();
             conn.execute(
                 r#"
@@ -224,7 +236,7 @@ impl Database {
                     updated_at = excluded.updated_at
                 "#,
                 params![
-                    id,
+                    candidate_id,
                     media_item_id,
                     chapter_id,
                     clamped_page,
@@ -233,7 +245,12 @@ impl Database {
                     now,
                 ],
             )?;
-        }
+            conn.query_row(
+                "SELECT id FROM read_progress WHERE media_item_id = ?1 AND chapter_id = ?2",
+                params![media_item_id, chapter_id],
+                |r| r.get(0),
+            )?
+        };
 
         Ok(ReadProgress {
             id,

@@ -10,7 +10,7 @@ use crate::error::{CoreError, CoreResult};
 impl Database {
     pub fn create_playlist(&self, name: &str, description: Option<String>) -> CoreResult<Playlist> {
         let trimmed = name.trim();
-        if trimmed.is_empty() || trimmed.len() > 120 {
+        if trimmed.is_empty() || trimmed.chars().count() > 120 {
             return Err(CoreError::InvalidInput(
                 "Playlist name must be between 1 and 120 characters".to_string(),
             ));
@@ -42,7 +42,7 @@ impl Database {
         description: Option<String>,
     ) -> CoreResult<Playlist> {
         let trimmed = name.trim();
-        if trimmed.is_empty() || trimmed.len() > 120 {
+        if trimmed.is_empty() || trimmed.chars().count() > 120 {
             return Err(CoreError::InvalidInput(
                 "Playlist name must be between 1 and 120 characters".to_string(),
             ));
@@ -131,16 +131,22 @@ impl Database {
         episode_id: Option<&str>,
         chapter_id: Option<&str>,
     ) -> CoreResult<PlaylistItem> {
-        if self.get_media_item(media_item_id)?.is_none() {
-            return Err(CoreError::SourceUnavailable(
-                "Media item not found".to_string(),
-            ));
-        }
+        let (target_id, inserted) = {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
 
-        // Idempotent duplicate protection within the same playlist
-        let existing_id: Option<String> = {
-            let conn = self.conn();
-            let exists_pl: i64 = conn.query_row(
+            let media_exists: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM media_items WHERE id = ?1",
+                params![media_item_id],
+                |r| r.get(0),
+            )?;
+            if media_exists == 0 {
+                return Err(CoreError::SourceUnavailable(
+                    "Media item not found".to_string(),
+                ));
+            }
+
+            let exists_pl: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM playlists WHERE id = ?1",
                 params![playlist_id],
                 |r| r.get(0),
@@ -150,50 +156,55 @@ impl Database {
                     "Playlist not found".to_string(),
                 ));
             }
-            conn.query_row(
-                "SELECT id FROM playlist_items
-                 WHERE playlist_id = ?1 AND media_item_id = ?2
-                   AND COALESCE(episode_id, '') = COALESCE(?3, '')
-                   AND COALESCE(chapter_id, '') = COALESCE(?4, '')
-                 LIMIT 1",
-                params![playlist_id, media_item_id, episode_id, chapter_id],
-                |r| r.get(0),
-            )
-            .optional()?
+
+            let existing_id: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM playlist_items
+                     WHERE playlist_id = ?1 AND media_item_id = ?2
+                       AND COALESCE(episode_id, '') = COALESCE(?3, '')
+                       AND COALESCE(chapter_id, '') = COALESCE(?4, '')
+                     LIMIT 1",
+                    params![playlist_id, media_item_id, episode_id, chapter_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+
+            let res = if let Some(eid) = existing_id {
+                (eid, false)
+            } else {
+                let new_id = Uuid::new_v4().to_string();
+                let now = now_utc_iso();
+                let next_rank: i64 = tx.query_row(
+                    "SELECT COALESCE(MAX(rank), -1) + 1 FROM playlist_items WHERE playlist_id = ?1",
+                    params![playlist_id],
+                    |r| r.get(0),
+                )?;
+                tx.execute(
+                    "INSERT INTO playlist_items (id, playlist_id, media_item_id, episode_id, chapter_id, rank, added_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        new_id,
+                        playlist_id,
+                        media_item_id,
+                        episode_id,
+                        chapter_id,
+                        next_rank,
+                        now,
+                    ],
+                )?;
+                tx.execute(
+                    "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+                    params![now, playlist_id],
+                )?;
+                (new_id, true)
+            };
+            tx.commit()?;
+            res
         };
 
-        let target_id = if let Some(eid) = existing_id {
-            eid
-        } else {
-            let new_id = Uuid::new_v4().to_string();
-            let now = now_utc_iso();
-            let conn = self.conn();
-            let next_rank: i64 = conn.query_row(
-                "SELECT COALESCE(MAX(rank), -1) + 1 FROM playlist_items WHERE playlist_id = ?1",
-                params![playlist_id],
-                |r| r.get(0),
-            )?;
-            conn.execute(
-                "INSERT INTO playlist_items (id, playlist_id, media_item_id, episode_id, chapter_id, rank, added_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    new_id,
-                    playlist_id,
-                    media_item_id,
-                    episode_id,
-                    chapter_id,
-                    next_rank,
-                    now,
-                ],
-            )?;
-            conn.execute(
-                "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
-                params![now, playlist_id],
-            )?;
-            drop(conn);
+        if inserted {
             let _ = self.record_sync_change("playlist", playlist_id);
-            new_id
-        };
+        }
 
         self.get_playlist_items(playlist_id)?
             .into_iter()
@@ -232,19 +243,39 @@ impl Database {
         playlist_id: &str,
         ordered_item_ids: &[String],
     ) -> CoreResult<Vec<PlaylistItem>> {
-        let current = self.get_playlist_items(playlist_id)?;
-        let current_ids: HashSet<&str> = current.iter().map(|i| i.id.as_str()).collect();
-        let provided_ids: HashSet<&str> = ordered_item_ids.iter().map(|s| s.as_str()).collect();
-
-        if ordered_item_ids.len() != current.len() || provided_ids != current_ids {
-            return Err(CoreError::InvalidInput(
-                "Reorder list must contain every item in the playlist exactly once".to_string(),
-            ));
-        }
-
         {
             let mut conn = self.conn();
             let tx = conn.transaction()?;
+
+            let exists_pl: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM playlists WHERE id = ?1",
+                params![playlist_id],
+                |r| r.get(0),
+            )?;
+            if exists_pl == 0 {
+                return Err(CoreError::SourceUnavailable(
+                    "Playlist not found".to_string(),
+                ));
+            }
+
+            let current: Vec<String> = {
+                let mut stmt =
+                    tx.prepare("SELECT id FROM playlist_items WHERE playlist_id = ?1")?;
+                let rows = stmt
+                    .query_map(params![playlist_id], |r| r.get(0))?
+                    .collect::<Result<Vec<String>, _>>()?;
+                rows
+            };
+
+            let current_ids: HashSet<&str> = current.iter().map(|s| s.as_str()).collect();
+            let provided_ids: HashSet<&str> = ordered_item_ids.iter().map(|s| s.as_str()).collect();
+
+            if ordered_item_ids.len() != current.len() || provided_ids != current_ids {
+                return Err(CoreError::InvalidInput(
+                    "Reorder list must contain every item in the playlist exactly once".to_string(),
+                ));
+            }
+
             for (rank, item_id) in ordered_item_ids.iter().enumerate() {
                 tx.execute(
                     "UPDATE playlist_items SET rank = ?1 WHERE id = ?2 AND playlist_id = ?3",
@@ -380,5 +411,25 @@ mod tests {
         assert!(db2.delete_playlist(&pl_id).unwrap());
         assert!(db2.get_media_item(&m1_id).unwrap().is_some());
         assert!(db2.get_media_item(&m2_id).unwrap().is_some());
+
+        // Missing playlist reorder returns SourceUnavailable; invalid ratings are rejected
+        assert_eq!(
+            db2.reorder_playlist("nonexistent-pl", &[])
+                .unwrap_err()
+                .code(),
+            ErrorCode::SourceUnavailable
+        );
+        for bad_rating in [-0.5, 10.5, f64::NAN, f64::INFINITY] {
+            let err = db2
+                .upsert_library_entry(&UpsertLibraryRequest {
+                    media_item_id: m1_id.clone(),
+                    status: LibraryStatus::Planned,
+                    is_favorite: false,
+                    user_rating: Some(bad_rating),
+                    notes: None,
+                })
+                .unwrap_err();
+            assert_eq!(err.code(), ErrorCode::InvalidInput);
+        }
     }
 }

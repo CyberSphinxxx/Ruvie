@@ -351,12 +351,25 @@ impl Database {
                 "Cover image exceeds 250 KiB limit".to_string(),
             ));
         }
-        let allowed = (trimmed.starts_with("data:image/jpeg;base64,")
-            || trimmed.starts_with("data:image/png;base64,")
-            || trimmed.starts_with("data:image/webp;base64,"))
-            && !trimmed.chars().any(|c| {
-                c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>')
-            });
+        let prefix_len = if trimmed.starts_with("data:image/jpeg;base64,") {
+            "data:image/jpeg;base64,".len()
+        } else if trimmed.starts_with("data:image/png;base64,") {
+            "data:image/png;base64,".len()
+        } else if trimmed.starts_with("data:image/webp;base64,") {
+            "data:image/webp;base64,".len()
+        } else {
+            0
+        };
+        let payload = if prefix_len > 0 {
+            &trimmed[prefix_len..]
+        } else {
+            ""
+        };
+        let allowed = prefix_len > 0
+            && !payload.is_empty()
+            && payload
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
         if !allowed {
             return Err(CoreError::InvalidInput(
                 "Cover image must be a base64 PNG, JPEG, or WebP data URL".to_string(),

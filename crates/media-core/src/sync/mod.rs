@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use url::Url;
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -18,18 +21,44 @@ fn sanitize_portable_artwork_url(raw: Option<String>) -> Option<String> {
     let trimmed = url.trim();
     if trimmed.is_empty()
         || trimmed.len() > 512
-        || trimmed.contains(['?', '#', '@'])
+        || trimmed.contains('\\')
         || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return None;
     }
-    if trimmed.starts_with("https://image.tmdb.org/t/p/")
-        || trimmed.starts_with("https://s4.anilist.co/")
+    let parsed = Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
     {
-        Some(trimmed.to_string())
-    } else {
-        None
+        return None;
     }
+    let host = parsed.host_str()?;
+    let valid_path = match host {
+        "image.tmdb.org" => parsed.path().starts_with("/t/p/"),
+        "s4.anilist.co" => parsed.path().starts_with('/'),
+        _ => false,
+    };
+    if !valid_path
+        || parsed
+            .path()
+            .split('/')
+            .any(|seg| seg == ".." || seg == ".")
+    {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+fn is_valid_portable_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.contains(['/', '\\', '?', '#'])
+        && !trimmed.contains("..")
+        && !trimmed.chars().any(|c| c.is_control())
 }
 
 /// Strictly allowlisted, portable, cloud-ready DTO for user-owned library state (R14).
@@ -434,10 +463,18 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             envelope.schema_version, SYNC_SCHEMA_VERSION
         )));
     }
+    let total_playlist_items: usize = envelope.playlists.iter().map(|pl| pl.items.len()).sum();
     if envelope.media_items.len() > MAX_IMPORT_ITEMS
+        || envelope.external_refs.len() > MAX_IMPORT_ITEMS
         || envelope.episodes.len() > MAX_IMPORT_ITEMS
         || envelope.chapters.len() > MAX_IMPORT_ITEMS
+        || envelope.library_entries.len() > MAX_IMPORT_ITEMS
         || envelope.playlists.len() > MAX_IMPORT_ITEMS
+        || total_playlist_items > MAX_IMPORT_ITEMS
+        || envelope.watch_progress.len() > MAX_IMPORT_ITEMS
+        || envelope.read_progress.len() > MAX_IMPORT_ITEMS
+        || envelope.stream_sessions.len() > MAX_IMPORT_ITEMS
+        || envelope.tombstones.len() > MAX_IMPORT_ITEMS
     {
         return Err(CoreError::InvalidInput(
             "Library export exceeds safety item count limits".to_string(),
@@ -447,12 +484,46 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
     let mut conn = db.conn();
     let tx = conn.transaction()?;
 
+    // Canonicalize imported media_item_ids against existing local external_refs so two devices
+    // discovering the same TMDB/AniList title merge cleanly rather than splitting external_refs.
+    let mut media_id_map: HashMap<String, String> = HashMap::new();
     for m in &envelope.media_items {
-        if m.id.trim().is_empty() || m.title.trim().is_empty() {
+        if !is_valid_portable_id(&m.id) || m.title.trim().is_empty() {
             return Err(CoreError::InvalidInput(
                 "Malformed media item entry in library export".to_string(),
             ));
         }
+        let mut canonical_id = m.id.clone();
+        for er in envelope
+            .external_refs
+            .iter()
+            .filter(|er| er.media_item_id == m.id)
+        {
+            if let Some(existing_local_id) = tx
+                .query_row(
+                    "SELECT media_item_id FROM external_refs
+                     WHERE provider = ?1 AND namespace = ?2 AND external_id = ?3",
+                    params![er.provider, er.namespace, er.external_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                canonical_id = existing_local_id;
+                break;
+            }
+        }
+        media_id_map.insert(m.id.clone(), canonical_id);
+    }
+
+    let resolve_media_id = |raw_id: &str| -> String {
+        media_id_map
+            .get(raw_id)
+            .cloned()
+            .unwrap_or_else(|| raw_id.to_string())
+    };
+
+    for m in &envelope.media_items {
+        let canonical_id = resolve_media_id(&m.id);
         let genres_json = serde_json::to_string(&m.genres).unwrap_or_else(|_| "[]".to_string());
         let poster_url = sanitize_portable_artwork_url(m.poster_url.clone());
         let backdrop_url = sanitize_portable_artwork_url(m.backdrop_url.clone());
@@ -464,14 +535,18 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
+                original_title = COALESCE(excluded.original_title, media_items.original_title),
                 overview = COALESCE(excluded.overview, media_items.overview),
+                release_year = COALESCE(excluded.release_year, media_items.release_year),
+                runtime_minutes = COALESCE(excluded.runtime_minutes, media_items.runtime_minutes),
                 poster_url = COALESCE(excluded.poster_url, media_items.poster_url),
                 backdrop_url = COALESCE(excluded.backdrop_url, media_items.backdrop_url),
-                genres_json = excluded.genres_json,
+                genres_json = CASE WHEN excluded.genres_json != '[]' THEN excluded.genres_json ELSE media_items.genres_json END,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= media_items.updated_at
             "#,
             params![
-                m.id,
+                canonical_id,
                 m.kind.as_str(),
                 m.title.trim(),
                 m.original_title,
@@ -489,24 +564,48 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
     }
 
     for er in &envelope.external_refs {
+        let canonical_media_id = resolve_media_id(&er.media_item_id);
         let _ = tx.execute(
             "INSERT OR IGNORE INTO external_refs (id, media_item_id, provider, namespace, external_id)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![er.id, er.media_item_id, er.provider, er.namespace, er.external_id],
+            params![er.id, canonical_media_id, er.provider, er.namespace, er.external_id],
         );
     }
 
+    let mut episode_id_map: HashMap<String, String> = HashMap::new();
     for ep in &envelope.episodes {
-        if ep.id.trim().is_empty() || ep.display_label.trim().is_empty() {
+        if !is_valid_portable_id(&ep.id) || ep.display_label.trim().is_empty() {
             continue;
         }
+        let canonical_media_id = resolve_media_id(&ep.media_item_id);
         let parent_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-            params![ep.media_item_id],
+            params![canonical_media_id],
             |r| r.get(0),
         )?;
         if parent_exists == 0 {
             continue;
+        }
+        let mut target_ep_id =
+            if let Some(suffix) = ep.id.strip_prefix(&format!("stream:{}:", ep.media_item_id)) {
+                format!("stream:{}:{}", canonical_media_id, suffix)
+            } else {
+                ep.id.clone()
+            };
+        if let Some(existing_owner) = tx
+            .query_row(
+                "SELECT media_item_id FROM episodes WHERE id = ?1",
+                params![target_ep_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            if existing_owner != canonical_media_id {
+                target_ep_id = Uuid::new_v4().to_string();
+            }
+        }
+        if target_ep_id != ep.id {
+            episode_id_map.insert(ep.id.clone(), target_ep_id.clone());
         }
         tx.execute(
             r#"
@@ -522,10 +621,11 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 duration_seconds = COALESCE(excluded.duration_seconds, episodes.duration_seconds),
                 sort_order = excluded.sort_order,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= episodes.updated_at
             "#,
             params![
-                ep.id,
-                ep.media_item_id,
+                target_ep_id,
+                canonical_media_id,
                 ep.season_number,
                 ep.episode_number,
                 ep.display_label.trim(),
@@ -538,17 +638,35 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
         )?;
     }
 
+    let mut chapter_id_map: HashMap<String, String> = HashMap::new();
     for ch in &envelope.chapters {
-        if ch.id.trim().is_empty() || ch.chapter_label.trim().is_empty() {
+        if !is_valid_portable_id(&ch.id) || ch.chapter_label.trim().is_empty() {
             continue;
         }
+        let canonical_media_id = resolve_media_id(&ch.media_item_id);
         let parent_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-            params![ch.media_item_id],
+            params![canonical_media_id],
             |r| r.get(0),
         )?;
         if parent_exists == 0 {
             continue;
+        }
+        let mut target_ch_id = ch.id.clone();
+        if let Some(existing_owner) = tx
+            .query_row(
+                "SELECT media_item_id FROM chapters WHERE id = ?1",
+                params![target_ch_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            if existing_owner != canonical_media_id {
+                target_ch_id = Uuid::new_v4().to_string();
+            }
+        }
+        if target_ch_id != ch.id {
+            chapter_id_map.insert(ch.id.clone(), target_ch_id.clone());
         }
         tx.execute(
             r#"
@@ -563,10 +681,11 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 page_count = COALESCE(excluded.page_count, chapters.page_count),
                 sort_order = excluded.sort_order,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= chapters.updated_at
             "#,
             params![
-                ch.id,
-                ch.media_item_id,
+                target_ch_id,
+                canonical_media_id,
                 ch.volume_label,
                 ch.chapter_label.trim(),
                 ch.title,
@@ -579,26 +698,44 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
     }
 
     for ss in &envelope.stream_sessions {
+        let valid_pair = match (ss.season_number, ss.episode_number) {
+            (None, None) => true,
+            (Some(s), Some(e)) => (0..=999).contains(&s) && (1..=9999).contains(&e),
+            _ => false,
+        };
+        if !valid_pair {
+            continue;
+        }
+        let canonical_media_id = resolve_media_id(&ss.media_item_id);
         let parent_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-            params![ss.media_item_id],
+            params![canonical_media_id],
             |r| r.get(0),
         )?;
         if parent_exists == 0 {
             continue;
         }
+        let mapped_ep_key = if ss.episode_key.is_empty() {
+            String::new()
+        } else {
+            episode_id_map
+                .get(&ss.episode_key)
+                .cloned()
+                .unwrap_or_else(|| ss.episode_key.clone())
+        };
         let _ = tx.execute(
             "INSERT OR IGNORE INTO stream_sessions (media_item_id, episode_key, season_number, episode_number)
              VALUES (?1, ?2, ?3, ?4)",
-            params![ss.media_item_id, ss.episode_key, ss.season_number, ss.episode_number],
+            params![canonical_media_id, mapped_ep_key, ss.season_number, ss.episode_number],
         );
     }
 
     let mut le_imported = 0usize;
     for le in &envelope.library_entries {
+        let canonical_media_id = resolve_media_id(&le.media_item_id);
         let parent_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-            params![le.media_item_id],
+            params![canonical_media_id],
             |r| r.get(0),
         )?;
         if parent_exists == 0 {
@@ -618,9 +755,10 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 user_rating = excluded.user_rating,
                 notes = excluded.notes,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= library_entries.updated_at
             "#,
             params![
-                le.media_item_id,
+                canonical_media_id,
                 le.status.as_str(),
                 if le.is_favorite { 1 } else { 0 },
                 rating,
@@ -635,10 +773,26 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
     let mut pl_imported = 0usize;
     for pl in &envelope.playlists {
         let trimmed_name = pl.name.trim();
-        if pl.id.trim().is_empty() || trimmed_name.is_empty() || trimmed_name.len() > 120 {
+        if !is_valid_portable_id(&pl.id)
+            || trimmed_name.is_empty()
+            || trimmed_name.chars().count() > 120
+        {
             return Err(CoreError::InvalidInput(
                 "Malformed playlist entry in library export".to_string(),
             ));
+        }
+        let existing_updated_at: Option<String> = tx
+            .query_row(
+                "SELECT updated_at FROM playlists WHERE id = ?1",
+                params![pl.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing_updated_at
+            .as_deref()
+            .is_some_and(|local_ts| local_ts > pl.updated_at.as_str())
+        {
+            continue;
         }
         tx.execute(
             r#"
@@ -662,15 +816,28 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             params![pl.id],
         )?;
         for pi in &pl.items {
+            let canonical_media_id = resolve_media_id(&pi.media_item_id);
+            let mapped_ep = pi.episode_id.as_ref().map(|id| {
+                episode_id_map
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| id.clone())
+            });
+            let mapped_ch = pi.chapter_id.as_ref().map(|id| {
+                chapter_id_map
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| id.clone())
+            });
             let _ = tx.execute(
                 "INSERT OR IGNORE INTO playlist_items (id, playlist_id, media_item_id, episode_id, chapter_id, rank, added_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     pi.id,
                     pl.id,
-                    pi.media_item_id,
-                    pi.episode_id,
-                    pi.chapter_id,
+                    canonical_media_id,
+                    mapped_ep,
+                    mapped_ch,
                     pi.rank,
                     pi.added_at,
                 ],
@@ -688,25 +855,37 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
         {
             continue;
         }
+        let canonical_media_id = resolve_media_id(&wp.media_item_id);
         let parent_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-            params![wp.media_item_id],
+            params![canonical_media_id],
             |r| r.get(0),
         )?;
         if parent_exists == 0 {
             continue;
         }
-        if let Some(ref ep_id) = wp.episode_id {
+        let mapped_ep_id = wp.episode_id.as_ref().map(|id| {
+            episode_id_map
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.clone())
+        });
+        if let Some(ref ep_id) = mapped_ep_id {
             let ep_exists: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM episodes WHERE id = ?1 AND media_item_id = ?2",
-                params![ep_id, wp.media_item_id],
+                params![ep_id, canonical_media_id],
                 |r| r.get(0),
             )?;
             if ep_exists == 0 {
                 continue;
             }
         }
-        let ep_key = wp.episode_id.as_deref().unwrap_or("");
+        let clamped_pos = if wp.duration_seconds > 0.0 {
+            wp.position_seconds.clamp(0.0, wp.duration_seconds)
+        } else {
+            wp.position_seconds
+        };
+        let ep_key = mapped_ep_id.as_deref().unwrap_or("");
         let safe_id = if wp.id.is_empty() {
             Uuid::new_v4().to_string()
         } else {
@@ -719,7 +898,7 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 .optional()?;
             match conflict {
                 Some((m_id, e_id))
-                    if m_id != wp.media_item_id || e_id.as_deref().unwrap_or("") != ep_key =>
+                    if m_id != canonical_media_id || e_id.as_deref().unwrap_or("") != ep_key =>
                 {
                     Uuid::new_v4().to_string()
                 }
@@ -735,12 +914,13 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 duration_seconds = excluded.duration_seconds,
                 completed = excluded.completed,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= watch_progress.updated_at
             "#,
             params![
                 safe_id,
-                wp.media_item_id,
-                wp.episode_id,
-                wp.position_seconds,
+                canonical_media_id,
+                mapped_ep_id,
+                clamped_pos,
                 wp.duration_seconds,
                 if wp.completed { 1 } else { 0 },
                 wp.updated_at,
@@ -754,14 +934,24 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
         if rp.page_index < 0 || rp.total_pages < 0 {
             continue;
         }
+        let canonical_media_id = resolve_media_id(&rp.media_item_id);
+        let mapped_ch_id = chapter_id_map
+            .get(&rp.chapter_id)
+            .cloned()
+            .unwrap_or_else(|| rp.chapter_id.clone());
         let ch_exists: i64 = tx.query_row(
             "SELECT COUNT(*) FROM chapters WHERE id = ?1 AND media_item_id = ?2",
-            params![rp.chapter_id, rp.media_item_id],
+            params![mapped_ch_id, canonical_media_id],
             |r| r.get(0),
         )?;
         if ch_exists == 0 {
             continue;
         }
+        let clamped_page = if rp.total_pages > 0 {
+            rp.page_index.clamp(0, rp.total_pages.saturating_sub(1))
+        } else {
+            rp.page_index
+        };
         let safe_id = if rp.id.is_empty() {
             Uuid::new_v4().to_string()
         } else {
@@ -773,7 +963,7 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 )
                 .optional()?;
             match conflict {
-                Some((m_id, c_id)) if m_id != rp.media_item_id || c_id != rp.chapter_id => {
+                Some((m_id, c_id)) if m_id != canonical_media_id || c_id != mapped_ch_id => {
                     Uuid::new_v4().to_string()
                 }
                 _ => rp.id.clone(),
@@ -788,18 +978,64 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 total_pages = excluded.total_pages,
                 completed = excluded.completed,
                 updated_at = excluded.updated_at
+            WHERE excluded.updated_at >= read_progress.updated_at
             "#,
             params![
                 safe_id,
-                rp.media_item_id,
-                rp.chapter_id,
-                rp.page_index,
+                canonical_media_id,
+                mapped_ch_id,
+                clamped_page,
                 rp.total_pages,
                 if rp.completed { 1 } else { 0 },
                 rp.updated_at,
             ],
         )?;
         rp_imported += 1;
+    }
+
+    for ts in &envelope.tombstones {
+        if !matches!(ts.entity_type.as_str(), "library_entry" | "playlist")
+            || !is_valid_portable_id(&ts.entity_id)
+            || ts.deleted_at.trim().is_empty()
+        {
+            continue;
+        }
+        let target_entity_id = if ts.entity_type == "library_entry" {
+            resolve_media_id(&ts.entity_id)
+        } else {
+            ts.entity_id.clone()
+        };
+        let mutation_id = if ts.mutation_id.trim().is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            ts.mutation_id.clone()
+        };
+        let _ = tx.execute(
+            "INSERT OR IGNORE INTO sync_tombstones (id, entity_type, entity_id, mutation_id, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                Uuid::new_v4().to_string(),
+                ts.entity_type,
+                target_entity_id,
+                mutation_id,
+                ts.deleted_at,
+            ],
+        );
+        match ts.entity_type.as_str() {
+            "library_entry" => {
+                tx.execute(
+                    "DELETE FROM library_entries WHERE media_item_id = ?1 AND updated_at <= ?2",
+                    params![target_entity_id, ts.deleted_at],
+                )?;
+            }
+            "playlist" => {
+                tx.execute(
+                    "DELETE FROM playlists WHERE id = ?1 AND updated_at <= ?2",
+                    params![target_entity_id, ts.deleted_at],
+                )?;
+            }
+            _ => {}
+        }
     }
 
     tx.commit()?;
@@ -1111,5 +1347,100 @@ mod tests {
                 forbidden_key
             );
         }
+
+        // Tombstones delete existing library entries on a target database, and negative watch positions clamp
+        let shared_ref = (
+            "local".to_string(),
+            "sync-test".to_string(),
+            "tombstone-1".to_string(),
+        );
+        let src_db = Database::open_in_memory().unwrap();
+        let src_movie = src_db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Movie,
+                title: "Tombstone Clamp Film".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2026),
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Local,
+                external_ref: Some(shared_ref.clone()),
+            })
+            .unwrap();
+        src_db
+            .upsert_library_entry(&UpsertLibraryRequest {
+                media_item_id: src_movie.id.clone(),
+                status: LibraryStatus::Watching,
+                is_favorite: true,
+                user_rating: Some(8.0),
+                notes: None,
+            })
+            .unwrap();
+        src_db
+            .save_watch_progress(&src_movie.id, None, 30.0, 100.0, None)
+            .unwrap();
+
+        // Tombstones delete existing library entries; negative positions are ignored and over-duration positions clamp
+        let mut env_neg = build_sync_envelope(&src_db).unwrap();
+        env_neg.watch_progress[0].position_seconds = -25.0;
+        env_neg.library_entries.clear();
+        env_neg.tombstones.push(SyncTombstoneDto {
+            entity_type: "library_entry".to_string(),
+            entity_id: src_movie.id.clone(),
+            mutation_id: "mut-1".to_string(),
+            deleted_at: "2099-01-01T00:00:00Z".to_string(),
+        });
+
+        let target_db = Database::open_in_memory().unwrap();
+        let target_movie = target_db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Movie,
+                title: "Tombstone Clamp Film".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2026),
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Local,
+                external_ref: Some(shared_ref),
+            })
+            .unwrap();
+        target_db
+            .upsert_library_entry(&UpsertLibraryRequest {
+                media_item_id: target_movie.id.clone(),
+                status: LibraryStatus::Planned,
+                is_favorite: false,
+                user_rating: None,
+                notes: None,
+            })
+            .unwrap();
+
+        let neg_json = serde_json::to_string(&env_neg).unwrap();
+        import_library_json(&target_db, &neg_json).unwrap();
+        assert!(target_db
+            .get_library_entry(&target_movie.id)
+            .unwrap()
+            .is_none());
+        assert!(target_db
+            .get_watch_progress(&target_movie.id, None)
+            .unwrap()
+            .is_none());
+
+        let mut env_over = build_sync_envelope(&src_db).unwrap();
+        env_over.library_entries.clear();
+        env_over.watch_progress[0].position_seconds = 250.0;
+        env_over.watch_progress[0].duration_seconds = 100.0;
+        let over_json = serde_json::to_string(&env_over).unwrap();
+        import_library_json(&target_db, &over_json).unwrap();
+        let wp = target_db
+            .get_watch_progress(&target_movie.id, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(wp.position_seconds, 100.0);
     }
 }
