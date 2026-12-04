@@ -1,3 +1,5 @@
+import { NovelPage } from '../features/novels/NovelPage';
+import { NovelReader } from '../features/novels/NovelReader';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
@@ -52,7 +54,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     applyTheme(settings.theme);
-    document.documentElement.dataset.reducedMotion = String(settings.reducedMotionOverride);
+    document.documentElement.dataset.reducedMotion = String(
+      settings.reducedMotionOverride,
+    );
   }, [settings]);
 
   const handleThemeChange = useCallback((nextTheme: ThemeId) => {
@@ -140,8 +144,16 @@ export const App: React.FC = () => {
           <Route path="/details/:id" element={<DetailsPage />} />
           <Route path="/stream" element={<StreamPage />} />
           <Route path="/stream/:id" element={<StreamPage />} />
-          <Route path="/player/:sourceId" element={<PlayerPage settings={settings} />} />
-          <Route path="/reader/:sourceId" element={<ReaderPage settings={settings} />} />
+          <Route
+            path="/player/:sourceId"
+            element={<PlayerPage settings={settings} />}
+          />
+          <Route
+            path="/reader/:sourceId"
+            element={<ReaderPage settings={settings} />}
+          />
+          <Route path="/novels" element={<NovelPage />} />
+          <Route path="/novels/read/:id" element={<NovelReader />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/downloads" element={<DownloadsPage />} />
           <Route

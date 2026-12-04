@@ -58,6 +58,7 @@
   --scroll-thumb-hover: var(--text-muted);
   --font-sans: "Manrope", "Segoe UI", system-ui, sans-serif;
   --font-display: "Outfit", "Manrope", sans-serif;
+  --font-reading: Georgia, "Times New Roman", serif;
   --font-mono: "Cascadia Code", "Consolas", monospace;
   --type-caption: 0.75rem;
   --type-label: 0.875rem;

@@ -192,7 +192,7 @@ export function useAutoUpdater(
         setState((prev) => ({ ...prev, phase: 'ready' }));
         const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
         const isActivelyWatchingOrReading =
-          pathname.startsWith('/player/') || pathname.startsWith('/reader/') || pathname === '/stream' || pathname.startsWith('/stream/');
+          pathname.startsWith('/player/') || pathname.startsWith('/novels/read/') || pathname.startsWith('/reader/') || pathname === '/stream' || pathname.startsWith('/stream/');
         if (opts?.autoRestart && !isActivelyWatchingOrReading) {
           await platform.restartForUpdate();
         }

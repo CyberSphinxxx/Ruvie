@@ -251,6 +251,7 @@ export function formatDownloadState(state: DownloadState): string {
 
 export function formatLibraryStatus(status: LibraryStatus): string {
   switch (status) {
+    case 'unlisted': return 'Saved';
     case 'watching':
       return 'Watching';
     case 'reading':

@@ -1,4 +1,12 @@
 import {
+  searchBrowserNovels,
+  listBrowserNovels,
+  getBrowserNovel,
+  importBrowserNovel,
+  getBrowserNovelProgress,
+  saveBrowserNovelProgress,
+} from "./novels";
+import {
   type AppInfo,
   type AppSettings,
   type CatalogPage,
@@ -12,12 +20,12 @@ import {
   convertClientAssFallbackToVtt,
   convertClientSrtFallbackToVtt,
 } from '../../features/player/subtitleEngine';
-import { getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
+import { hasLivePreview, getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
   previewGetEntry, previewRemoveEntry, previewPrepareStream, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
 
 function unsupported(feature: string): never {
   throw new PlatformError({
-    code: 'SOURCE_UNAVAILABLE',
+    code: "SOURCE_UNAVAILABLE",
     message: `${feature} is available in the Ruvie desktop app.`,
     retryable: false,
   });
@@ -25,34 +33,34 @@ function unsupported(feature: string): never {
 
 const STATIC_MOODS: MoodDefinition[] = [
   {
-    id: 'exciting',
-    label: 'High Energy',
-    description: 'Filtered by Action & Adventure genres',
-    genres: ['Action', 'Adventure', 'Action & Adventure'],
+    id: "exciting",
+    label: "High Energy",
+    description: "Filtered by Action & Adventure genres",
+    genres: ["Action", "Adventure", "Action & Adventure"],
     tmdbMovieGenreIds: [28, 12],
     tmdbTvGenreIds: [10759],
   },
   {
-    id: 'cozy',
-    label: 'Cozy & Light',
-    description: 'Filtered by Comedy, Family & Animation genres',
-    genres: ['Comedy', 'Family', 'Animation', 'Slice of Life'],
+    id: "cozy",
+    label: "Cozy & Light",
+    description: "Filtered by Comedy, Family & Animation genres",
+    genres: ["Comedy", "Family", "Animation", "Slice of Life"],
     tmdbMovieGenreIds: [35, 10751, 16],
     tmdbTvGenreIds: [35, 10751, 16],
   },
   {
-    id: 'dark',
-    label: 'Dark & Tense',
-    description: 'Filtered by Thriller, Crime & Mystery genres',
-    genres: ['Thriller', 'Crime', 'Mystery'],
+    id: "dark",
+    label: "Dark & Tense",
+    description: "Filtered by Thriller, Crime & Mystery genres",
+    genres: ["Thriller", "Crime", "Mystery"],
     tmdbMovieGenreIds: [53, 80, 9648],
     tmdbTvGenreIds: [80, 9648],
   },
   {
-    id: 'thoughtful',
-    label: 'Thoughtful',
-    description: 'Filtered by Drama, Sci-Fi & Documentary genres',
-    genres: ['Drama', 'Sci-Fi', 'Documentary', 'Sci-Fi & Fantasy'],
+    id: "thoughtful",
+    label: "Thoughtful",
+    description: "Filtered by Drama, Sci-Fi & Documentary genres",
+    genres: ["Drama", "Sci-Fi", "Documentary", "Sci-Fi & Fantasy"],
     tmdbMovieGenreIds: [18, 878, 99],
     tmdbTvGenreIds: [18, 10765, 99],
   },
@@ -82,20 +90,29 @@ const STATIC_MOODS: MoodDefinition[] = [
   },
 ];
 
-let browserSettings: AppSettings = { ...DEFAULT_APP_SETTINGS };
+let browserSettings: AppSettings = {
+  ...DEFAULT_APP_SETTINGS,
+  anilistEnabled: hasLivePreview(),
+};
 
 export const browserPlatformAdapter: PlatformAdapter = {
-  runtime: 'browser',
+  searchNovels: searchBrowserNovels,
+  listNovels: listBrowserNovels,
+  getNovel: getBrowserNovel,
+  importNovel: importBrowserNovel,
+  getNovelProgress: getBrowserNovelProgress,
+  saveNovelProgress: saveBrowserNovelProgress,
+  runtime: "browser",
   supportsNativeFeatures: false,
 
   async getAppInfo(): Promise<AppInfo> {
     return {
-      name: 'Ruvie',
-      version: '0.1.0',
-      platform: 'browser-preview',
+      name: "Ruvie",
+      version: "0.1.0",
+      platform: "browser-preview",
       schemaVersion: 0,
-      appDataDir: 'Unavailable in browser mode',
-      downloadsDir: 'Unavailable in browser mode',
+      appDataDir: "Unavailable in browser mode",
+      downloadsDir: "Unavailable in browser mode",
     };
   },
   async getSettings(): Promise<AppSettings> {
@@ -109,105 +126,112 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async listCredentials(): Promise<CredentialStatus[]> {
     return [
       {
-        provider: 'tmdb',
+        provider: "tmdb",
         configured: Boolean(await getPreviewCatalog()),
         maskedHint: null,
         lastValidatedAt: null,
-        vaultBackend: 'unavailable-in-browser',
+        vaultBackend: "unavailable-in-browser",
       },
       {
-        provider: 'anilist',
+        provider: "anilist",
         configured: false,
         maskedHint: null,
         lastValidatedAt: null,
-        vaultBackend: 'unavailable-in-browser',
+        vaultBackend: "unavailable-in-browser",
       },
     ];
   },
   async setCredential() {
-    unsupported('OS Credential Vault storage');
+    unsupported("OS Credential Vault storage");
   },
   async testCredential() {
-    unsupported('Provider credential testing');
+    unsupported("Provider credential testing");
   },
   async removeCredential() {
-    unsupported('OS Credential Vault removal');
+    unsupported("OS Credential Vault removal");
   },
 
   async listMoods(): Promise<MoodDefinition[]> {
     return STATIC_MOODS;
   },
   async browseCatalog(query, provider): Promise<CatalogPage> {
-    if (await getPreviewCatalog()) return previewCatalog(query,provider);
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewCatalog(query, provider);
     return {
       items: [],
       page: 1,
       totalPages: 1,
       totalResults: 0,
-      provider: 'browser-preview',
+      provider: "browser-preview",
       attribution: null,
       notice:
-        'You are viewing Ruvie in a browser preview. Open the Ruvie desktop app to add local videos, read manga, and save downloads.',
+        "You are viewing Ruvie in a browser preview. Open the Ruvie desktop app to add local videos, read manga, and save downloads.",
     };
   },
-  async searchCatalog(query,kind,provider,page): Promise<CatalogPage> {
-    if (await getPreviewCatalog()) return previewCatalog({query,kind,page},provider);
+  async searchCatalog(query, kind, provider, page): Promise<CatalogPage> {
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewCatalog({ query, kind, page }, provider);
     return {
       items: [],
       page: 1,
       totalPages: 1,
       totalResults: 0,
-      provider: 'browser-preview',
+      provider: "browser-preview",
       attribution: null,
-      notice: 'Open the Ruvie desktop app to search your local library.',
+      notice: "Open the Ruvie desktop app to search your local library.",
     };
   },
   async getMediaDetails(id) {
-    if (await getPreviewCatalog()) return previewDetails(id);
-    unsupported('Local catalog details');
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewDetails(id);
+    unsupported("Local catalog details");
   },
-  async prepareStream(id,season,episode) {
-    if (await getPreviewCatalog()) return previewPrepareStream(id,season,episode);
-    unsupported('Catalog streaming history');
+  async prepareStream(id, season, episode) {
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewPrepareStream(id, season, episode);
+    unsupported("Catalog streaming history");
   },
   async pickLocalFile() {
-    unsupported('Native file selection');
+    unsupported("Native file selection");
   },
   async pickSaveFile() {
-    unsupported('Native save dialog');
+    unsupported("Native save dialog");
   },
   async importLocalVideo() {
-    unsupported('Local video import');
+    unsupported("Local video import");
   },
   async attachSubtitle() {
-    unsupported('Local subtitle attachment');
+    unsupported("Local subtitle attachment");
   },
   async relinkSource() {
-    unsupported('Local file relinking');
+    unsupported("Local file relinking");
   },
   async addAuthorizedSource() {
-    unsupported('Authorized HTTPS source registration');
+    unsupported("Authorized HTTPS source registration");
   },
   async getPlaybackDescriptor() {
-    unsupported('Scoped local video playback');
+    unsupported("Scoped local video playback");
   },
   async saveWatchProgress(params) {
-    if (await getPreviewCatalog()) return previewSaveProgress(params);
-    unsupported('SQLite watch progress persistence');
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewSaveProgress(params);
+    unsupported("SQLite watch progress persistence");
   },
-  async getWatchProgress(id,episodeId) {
-    if (await getPreviewCatalog()) return previewGetProgress(id,episodeId);
+  async getWatchProgress(id, episodeId) {
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewGetProgress(id, episodeId);
     return null;
   },
   async listContinueWatching(limit) {
-    if (await getPreviewCatalog()) return previewContinueWatching(limit);
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewContinueWatching(limit);
     return [];
   },
   async listVideoBookmarks() {
     return [];
   },
   async addVideoBookmark() {
-    unsupported('Video bookmarks');
+    unsupported("Video bookmarks");
   },
   async deleteVideoBookmark() {
     return false;
@@ -222,43 +246,43 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return convertClientSrtFallbackToVtt(rawText);
   },
   async savePngExport() {
-    unsupported('File saving');
+    unsupported("File saving");
   },
   async setAlwaysOnTop() {
     // No-op in browser preview
   },
   async enqueueDownload() {
-    unsupported('Native background downloads');
+    unsupported("Native background downloads");
   },
   async listDownloads() {
     return [];
   },
   async pauseDownload() {
-    unsupported('Download control');
+    unsupported("Download control");
   },
   async resumeDownload() {
-    unsupported('Download control');
+    unsupported("Download control");
   },
   async cancelDownload() {
-    unsupported('Download control');
+    unsupported("Download control");
   },
   async retryDownload() {
-    unsupported('Download control');
+    unsupported("Download control");
   },
   async deleteDownload() {
-    unsupported('Managed download deletion');
+    unsupported("Managed download deletion");
   },
   async onDownloadProgress() {
     return () => {};
   },
   async importLocalManga() {
-    unsupported('Local manga CBZ/folder import');
+    unsupported("Local manga CBZ/folder import");
   },
   async openMangaChapter() {
-    unsupported('Scoped local manga reading');
+    unsupported("Scoped local manga reading");
   },
   async saveReadProgress() {
-    unsupported('SQLite reading progress persistence');
+    unsupported("SQLite reading progress persistence");
   },
   async listContinueReading() {
     return [];
@@ -276,35 +300,39 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return [];
   },
   async toggleMangaBookmark() {
-    unsupported('Page bookmarks');
+    unsupported("Page bookmarks");
   },
   async deleteMangaBookmark() {
     return false;
   },
   async setMangaCover() {
-    unsupported('Cover update');
+    unsupported("Cover update");
   },
   async upsertLibraryEntry(request) {
-    if (await getPreviewCatalog()) return previewSaveEntry(request);
-    unsupported('Local SQLite library persistence');
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewSaveEntry(request);
+    unsupported("Local SQLite library persistence");
   },
   async getLibraryEntry(id) {
-    if (await getPreviewCatalog()) return previewGetEntry(id);
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewGetEntry(id);
     return null;
   },
   async listLibraryEntries(options) {
-    if (await getPreviewCatalog()) return previewLibrary(options);
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewLibrary(options);
     return [];
   },
   async removeLibraryEntry(id) {
-    if (await getPreviewCatalog()) return previewRemoveEntry(id);
-    unsupported('Local SQLite library removal');
+    if (hasLivePreview() || (await getPreviewCatalog()))
+      return previewRemoveEntry(id);
+    unsupported("Local SQLite library removal");
   },
   async createPlaylist() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async renamePlaylist() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async listPlaylists() {
     return [];
@@ -313,21 +341,21 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return [];
   },
   async addPlaylistItem() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async removePlaylistItem() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async reorderPlaylist() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async deletePlaylist() {
-    unsupported('Local playlists');
+    unsupported("Local playlists");
   },
   async getStorageSummary() {
     return {
-      appDataDir: 'Unavailable in browser mode',
-      downloadsDir: 'Unavailable in browser mode',
+      appDataDir: "Unavailable in browser mode",
+      downloadsDir: "Unavailable in browser mode",
       managedVideoBytes: 0,
       managedMangaBytes: 0,
       databaseBytes: 0,
@@ -340,36 +368,36 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return [];
   },
   async exportLibraryJson() {
-    unsupported('Local SQLite library export');
+    unsupported("Local SQLite library export");
   },
   async importLibraryJson() {
-    unsupported('Local SQLite library import');
+    unsupported("Local SQLite library import");
   },
   async getUpdaterStatus() {
     return {
       configured: false,
-      currentVersion: '0.1.0',
+      currentVersion: "0.1.0",
       endpoint: null,
       repoSlug: null,
-      reason: 'Automatic updates are available in the Ruvie desktop app.',
+      reason: "Automatic updates are available in the Ruvie desktop app.",
     };
   },
   async checkForUpdates() {
     return {
-      status: 'not_configured',
-      currentVersion: '0.1.0',
+      status: "not_configured",
+      currentVersion: "0.1.0",
       version: null,
       publishedAt: null,
       notes: null,
       endpoint: null,
-      reason: 'Automatic updates are available in the Ruvie desktop app.',
+      reason: "Automatic updates are available in the Ruvie desktop app.",
     };
   },
   async installUpdate() {
-    unsupported('Automatic desktop updates');
+    unsupported("Automatic desktop updates");
   },
   async restartForUpdate() {
-    unsupported('Automatic desktop updates');
+    unsupported("Automatic desktop updates");
   },
   async onUpdateProgress() {
     return () => {};

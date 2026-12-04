@@ -1,0 +1,188 @@
+import type {
+  NovelBook,
+  NovelChapter,
+  NovelDocument,
+  NovelImport,
+  NovelProgress,
+  NovelCatalogPage,
+} from "../contracts";
+import { liveMetadata } from "./catalogPreview";
+const MAX_BYTES = 5 * 1024 * 1024;
+let database: Promise<IDBDatabase> | undefined;
+function openDB() {
+  database ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("ruvie-novels", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("books", { keyPath: "book.id" });
+      request.result.createObjectStore("progress", { keyPath: "bookId" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      database = undefined;
+      reject(
+        new Error(
+          "The book library could not be opened. Check browser storage permissions.",
+        ),
+      );
+    };
+  });
+  return database;
+}
+async function storage<T>(
+  store: string,
+  mode: IDBTransactionMode,
+  run: (s: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, mode);
+    const request = run(tx.objectStore(store));
+    tx.oncomplete = () => resolve(request.result);
+    tx.onerror = () =>
+      reject(
+        new Error("The book could not be saved. Check available storage."),
+      );
+    tx.onabort = () =>
+      reject(new Error("Book storage was interrupted. Try again."));
+  });
+}
+export function parseNovelText(text: string): NovelChapter[] {
+  if (new TextEncoder().encode(text).length > MAX_BYTES || text.includes("\0"))
+    throw new Error("Choose a UTF-8 text or Markdown book up to 5 MB.");
+  const chapters: NovelChapter[] = [];
+  let title = "Chapter 1";
+  let lines: string[] = [];
+  const flush = () => {
+    const paragraphs = lines
+      .join("\n")
+      .split(/\n\s*\n/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (paragraphs.length) chapters.push({ title, paragraphs });
+    lines = [];
+  };
+  for (const line of text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")) {
+    if (/^(#{1,2} |chapter |prologue$|epilogue$)/i.test(line.trim())) {
+      flush();
+      title = line
+        .trim()
+        .replace(/^#+\s*/, "")
+        .slice(0, 200);
+    } else lines.push(line);
+  }
+  flush();
+  if (
+    !chapters.length ||
+    chapters.length > 2000 ||
+    chapters.some((c) => c.paragraphs.length > 20000)
+  )
+    throw new Error(
+      "The book is empty or contains too many chapters or paragraphs.",
+    );
+  return chapters;
+}
+export async function listBrowserNovels() {
+  return (
+    await storage<NovelDocument[]>("books", "readonly", (s) => s.getAll())
+  )
+    .filter((d) => d.chapters.length)
+    .map((d) => d.book)
+    .sort((a, b) => (b.importedAt ?? "").localeCompare(a.importedAt ?? ""));
+}
+export async function getBrowserNovel(id: string) {
+  const doc = await storage<NovelDocument | undefined>(
+    "books",
+    "readonly",
+    (s) => s.get(id),
+  );
+  if (!doc) throw new Error("This book is not in your novel library.");
+  return doc;
+}
+export async function searchBrowserNovels(query?: string, page = 1) {
+  const result = await liveMetadata<NovelCatalogPage>({
+    op: "novels",
+    query,
+    page,
+  });
+  for (const book of result.books) {
+    let existing: NovelDocument | undefined;
+    try {
+      existing = await getBrowserNovel(book.id);
+    } catch {
+      /* New catalog entry. */
+    }
+    if (existing?.chapters.length) {
+      book.chapterCount = existing.chapters.length;
+      book.importedAt = existing.book.importedAt;
+    }
+    await storage("books", "readwrite", (s) =>
+      s.put({ book, chapters: existing?.chapters ?? [] }),
+    );
+  }
+  return result;
+}
+export async function importBrowserNovel(input: NovelImport) {
+  if (
+    !input.title.trim() ||
+    input.title.length > 300 ||
+    (input.author?.length ?? 0) > 300
+  )
+    throw new Error(
+      "Add a title and keep the title and author under 300 characters.",
+    );
+  const chapters = parseNovelText(input.text);
+  let book: NovelBook;
+  if (input.bookId) {
+    const existing = await getBrowserNovel(input.bookId);
+    if (existing.chapters.length)
+      throw new Error(
+        "A copy is already imported. Open it from your novel library.",
+      );
+    book = existing.book;
+  } else
+    book = {
+      id: `local-novel:${crypto.randomUUID()}`,
+      title: input.title.trim(),
+      author: input.author ?? null,
+      description: null,
+      coverUrl: null,
+      backdropUrl: null,
+      genres: [],
+      releaseYear: null,
+      chapterCount: 0,
+      importedAt: null,
+    };
+  book = {
+    ...book,
+    author: input.author?.trim() || book.author,
+    chapterCount: chapters.length,
+    importedAt: new Date().toISOString(),
+  };
+  await storage("books", "readwrite", (s) => s.put({ book, chapters }));
+  return book;
+}
+export const getBrowserNovelProgress = async (id: string) =>
+  (await storage<NovelProgress | undefined>("progress", "readonly", (s) =>
+    s.get(id),
+  )) ?? null;
+export async function saveBrowserNovelProgress(progress: NovelProgress) {
+  const doc = await getBrowserNovel(progress.bookId);
+  if (
+    !Number.isInteger(progress.chapterIndex) ||
+    !Number.isInteger(progress.paragraphIndex) ||
+    !doc.chapters[progress.chapterIndex]?.paragraphs[progress.paragraphIndex] ||
+    !Number.isInteger(progress.fontSize) ||
+    progress.fontSize < 16 ||
+    progress.fontSize > 32 ||
+    !Number.isFinite(progress.lineHeight) ||
+    progress.lineHeight < 1.4 ||
+    progress.lineHeight > 2.4
+  )
+    throw new Error("Reading position or text preferences are invalid.");
+  const saved = { ...progress, updatedAt: new Date().toISOString() };
+  await storage("progress", "readwrite", (s) => s.put(saved));
+  return saved;
+}

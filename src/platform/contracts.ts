@@ -1,14 +1,14 @@
 export type ErrorCode =
-  | 'INVALID_INPUT'
-  | 'AUTH_REQUIRED'
-  | 'RATE_LIMIT'
-  | 'OFFLINE'
-  | 'SOURCE_UNAVAILABLE'
-  | 'DOWNLOAD_NOT_ALLOWED'
-  | 'UNSUPPORTED_FORMAT'
-  | 'DISK_FULL'
-  | 'CANCELLED'
-  | 'INTERNAL';
+  | "INVALID_INPUT"
+  | "AUTH_REQUIRED"
+  | "RATE_LIMIT"
+  | "OFFLINE"
+  | "SOURCE_UNAVAILABLE"
+  | "DOWNLOAD_NOT_ALLOWED"
+  | "UNSUPPORTED_FORMAT"
+  | "DISK_FULL"
+  | "CANCELLED"
+  | "INTERNAL";
 
 export interface ApiError {
   code: ErrorCode;
@@ -22,7 +22,7 @@ export class PlatformError extends Error {
 
   constructor(err: ApiError) {
     super(err.message);
-    this.name = 'PlatformError';
+    this.name = "PlatformError";
     this.code = err.code;
     this.retryable = err.retryable;
   }
@@ -30,31 +30,31 @@ export class PlatformError extends Error {
 
 export function normalizePlatformError(err: unknown): PlatformError {
   if (err instanceof PlatformError) return err;
-  if (err && typeof err === 'object' && 'code' in err && 'message' in err) {
+  if (err && typeof err === "object" && "code" in err && "message" in err) {
     const e = err as Partial<ApiError>;
     return new PlatformError({
-      code: (e.code as ErrorCode) ?? 'INTERNAL',
-      message: String(e.message ?? 'Unexpected error'),
+      code: (e.code as ErrorCode) ?? "INTERNAL",
+      message: String(e.message ?? "Unexpected error"),
       retryable: Boolean(e.retryable),
     });
   }
   return new PlatformError({
-    code: 'INTERNAL',
+    code: "INTERNAL",
     message: err instanceof Error ? err.message : String(err),
     retryable: false,
   });
 }
 
-export type MediaKind = 'movie' | 'series' | 'anime' | 'manga';
-export type MediaOrigin = 'local' | 'tmdb' | 'anilist' | 'authorized_url';
+export type MediaKind = "movie" | "series" | "anime" | "manga";
+export type MediaOrigin = "local" | "tmdb" | "anilist" | "authorized_url";
 export type SourceKind =
-  | 'local_video'
-  | 'local_hls'
-  | 'local_cbz'
-  | 'local_manga_dir'
-  | 'authorized_https_video'
-  | 'authorized_https_hls'
-  | 'authorized_https_chapter';
+  | "local_video"
+  | "local_hls"
+  | "local_cbz"
+  | "local_manga_dir"
+  | "authorized_https_video"
+  | "authorized_https_hls"
+  | "authorized_https_chapter";
 
 export interface AppInfo {
   name: string;
@@ -65,16 +65,19 @@ export interface AppInfo {
   downloadsDir: string;
 }
 
-export type ThemeName = import('../styles/themes').ThemeId | 'dark' | 'light';
+export type ThemeName = import("../styles/themes").ThemeId | "dark" | "light";
 
-export type ReaderMode = 'paged' | 'vertical' | 'double' | 'webtoon' | 'webtoon_gaps';
-export type ReaderFitMode = 'fit_screen' | 'fit_width' | 'fit_height' | 'original' | 'smart';
-export type ReaderBackgroundMode = 'theme' | 'black' | 'gray' | 'white' | 'auto';
+export type ReaderMode =
+  "paged" | "vertical" | "double" | "webtoon" | "webtoon_gaps";
+export type ReaderFitMode =
+  "fit_screen" | "fit_width" | "fit_height" | "original" | "smart";
+export type ReaderBackgroundMode =
+  "theme" | "black" | "gray" | "white" | "auto";
 
 export interface AppSettings {
   theme: ThemeName;
   defaultPlaybackSpeed: number;
-  readerDirection: 'ltr' | 'rtl';
+  readerDirection: "ltr" | "rtl";
   readerMode: ReaderMode;
   maxConcurrentDownloads: number;
   anilistEnabled: boolean;
@@ -99,26 +102,26 @@ export interface AppSettings {
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  theme: 'obsidian',
+  theme: "obsidian",
   defaultPlaybackSpeed: 1.0,
-  readerDirection: 'ltr',
-  readerMode: 'paged',
+  readerDirection: "ltr",
+  readerMode: "paged",
   maxConcurrentDownloads: 2,
   anilistEnabled: false,
   reducedMotionOverride: false,
   autoCheckUpdates: true,
   autoInstallUpdates: true,
-  readerFitMode: 'fit_width',
+  readerFitMode: "fit_width",
   readerSidePadding: 15,
   readerCropBorders: false,
   readerSplitTallImages: true,
   readerPreloadPages: 4,
   readerShowPageNumber: true,
   readerSkipReadChapters: false,
-  readerBackground: 'theme',
+  readerBackground: "theme",
   playerAutoPlayNext: true,
   playerAniskipEnabled: false,
-  playerPreferredSubtitleLang: 'en',
+  playerPreferredSubtitleLang: "en",
   playerSubtitleFontSize: 100,
   playerSubtitleBgOpacity: 75,
   playerSubtitleBottomMargin: 6,
@@ -233,8 +236,8 @@ export interface CatalogQuery {
   query?: string;
   genre?: string;
   mood?: string;
-  availability?: 'all' | 'playable' | 'offline' | 'metadata_only';
-  sort?: 'updated' | 'title' | 'year';
+  availability?: "all" | "playable" | "offline" | "metadata_only";
+  sort?: "updated" | "title" | "year";
   page?: number;
   pageSize?: number;
 }
@@ -329,7 +332,7 @@ export interface PlaybackDescriptor {
 export interface StreamDescriptor {
   mediaItemId: string;
   title: string;
-  mediaType: 'movie' | 'tv';
+  mediaType: "movie" | "tv";
   tmdbId: string;
   season: number | null;
   episode: number | null;
@@ -358,15 +361,15 @@ export interface ContinueWatchingItem {
   preferredSourceId: string | null;
 }
 
-export type DownloadJobKind = 'direct_video' | 'hls_vod' | 'manga_chapter';
+export type DownloadJobKind = "direct_video" | "hls_vod" | "manga_chapter";
 export type DownloadState =
-  | 'queued'
-  | 'downloading'
-  | 'paused'
-  | 'verifying'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "verifying"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 export interface DownloadJob {
   id: string;
@@ -450,7 +453,7 @@ export interface ReaderColorFilter {
 export interface ReaderSeriesPrefs {
   mediaItemId: string;
   readingMode: ReaderMode | null;
-  readingDirection: 'ltr' | 'rtl' | null;
+  readingDirection: "ltr" | "rtl" | null;
   fitMode: ReaderFitMode | null;
   sidePadding: number | null;
   cropBorders: boolean | null;
@@ -505,7 +508,14 @@ export interface ContinueReadingItem {
   preferredSourceId: string | null;
 }
 
-export type LibraryStatus = 'watching' | 'reading' | 'planned' | 'completed' | 'on_hold' | 'dropped';
+export type LibraryStatus =
+  | "unlisted"
+  | "watching"
+  | "reading"
+  | "planned"
+  | "completed"
+  | "on_hold"
+  | "dropped";
 
 export interface LibraryEntry {
   mediaItemId: string;
@@ -572,7 +582,7 @@ export interface UpdaterConfigStatus {
 }
 
 export interface UpdateCheckResult {
-  status: 'available' | 'up_to_date' | 'not_configured';
+  status: "available" | "up_to_date" | "not_configured";
   currentVersion: string;
   version: string | null;
   publishedAt: string | null;
@@ -582,15 +592,56 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateProgressEvent {
-  phase: 'started' | 'progress' | 'installing' | 'ready' | 'error';
+  phase: "started" | "progress" | "installing" | "ready" | "error";
   version: string;
   downloadedBytes: number;
   totalBytes: number | null;
   message: string | null;
 }
 
+export interface NovelBook {
+  id: string;
+  title: string;
+  author: string | null;
+  description: string | null;
+  coverUrl: string | null;
+  backdropUrl: string | null;
+  genres: string[];
+  releaseYear: number | null;
+  chapterCount: number;
+  importedAt: string | null;
+}
+export interface NovelChapter {
+  title: string;
+  paragraphs: string[];
+}
+export interface NovelDocument {
+  book: NovelBook;
+  chapters: NovelChapter[];
+}
+export interface NovelProgress {
+  bookId: string;
+  chapterIndex: number;
+  paragraphIndex: number;
+  fontSize: number;
+  lineHeight: number;
+  updatedAt: string;
+}
+export interface NovelImport {
+  bookId?: string;
+  title: string;
+  author?: string;
+  text: string;
+}
+export interface NovelCatalogPage {
+  books: NovelBook[];
+  page: number;
+  totalPages: number;
+  totalResults: number;
+}
+
 export interface PlatformAdapter {
-  readonly runtime: 'tauri' | 'browser';
+  readonly runtime: "tauri" | "browser";
   readonly supportsNativeFeatures: boolean;
 
   getAppInfo(): Promise<AppInfo>;
@@ -600,8 +651,18 @@ export interface PlatformAdapter {
   // BYOK Credentials
   listCredentials(): Promise<CredentialStatus[]>;
   setCredential(provider: string, secret: string): Promise<CredentialStatus>;
-  testCredential(provider: string, candidateSecret?: string): Promise<CredentialTestResult>;
+  testCredential(
+    provider: string,
+    candidateSecret?: string,
+  ): Promise<CredentialTestResult>;
   removeCredential(provider: string): Promise<CredentialStatus>;
+
+  searchNovels(query?: string, page?: number): Promise<NovelCatalogPage>;
+  listNovels(): Promise<NovelBook[]>;
+  getNovel(id: string): Promise<NovelDocument>;
+  importNovel(input: NovelImport): Promise<NovelBook>;
+  getNovelProgress(id: string): Promise<NovelProgress | null>;
+  saveNovelProgress(progress: NovelProgress): Promise<NovelProgress>;
 
   // Discovery & Details
   listMoods(): Promise<MoodDefinition[]>;
@@ -613,7 +674,11 @@ export interface PlatformAdapter {
     page?: number,
   ): Promise<CatalogPage>;
   getMediaDetails(mediaItemId: string): Promise<MediaDetails>;
-  prepareStream(mediaItemId: string, season?: number, episode?: number): Promise<StreamDescriptor>;
+  prepareStream(
+    mediaItemId: string,
+    season?: number,
+    episode?: number,
+  ): Promise<StreamDescriptor>;
 
   // Sources & Import
   pickLocalFile(options: {
@@ -629,7 +694,9 @@ export interface PlatformAdapter {
   importLocalVideo(request: ImportVideoRequest): Promise<ImportResult>;
   attachSubtitle(sourceId: string, subtitlePath: string): Promise<MediaSource>;
   relinkSource(sourceId: string, newPath: string): Promise<MediaSource>;
-  addAuthorizedSource(request: AddAuthorizedSourceRequest): Promise<ImportResult>;
+  addAuthorizedSource(
+    request: AddAuthorizedSourceRequest,
+  ): Promise<ImportResult>;
 
   // Video Playback, Bookmarks, Skip & Watch Progress
   getPlaybackDescriptor(sourceId: string): Promise<PlaybackDescriptor>;
@@ -640,9 +707,15 @@ export interface PlatformAdapter {
     durationSeconds: number;
     completed?: boolean;
   }): Promise<WatchProgress>;
-  getWatchProgress(mediaItemId: string, episodeId?: string | null): Promise<WatchProgress | null>;
+  getWatchProgress(
+    mediaItemId: string,
+    episodeId?: string | null,
+  ): Promise<WatchProgress | null>;
   listContinueWatching(limit?: number): Promise<ContinueWatchingItem[]>;
-  listVideoBookmarks(mediaItemId: string, episodeId?: string | null): Promise<VideoBookmark[]>;
+  listVideoBookmarks(
+    mediaItemId: string,
+    episodeId?: string | null,
+  ): Promise<VideoBookmark[]>;
   addVideoBookmark(params: {
     mediaItemId: string;
     episodeId?: string | null;
@@ -650,7 +723,10 @@ export interface PlatformAdapter {
     label: string;
   }): Promise<VideoBookmark>;
   deleteVideoBookmark(bookmarkId: string): Promise<boolean>;
-  getPlaybackSkipSegments(sourceId: string, durationSeconds: number): Promise<SkipSegment[]>;
+  getPlaybackSkipSegments(
+    sourceId: string,
+    durationSeconds: number,
+  ): Promise<SkipSegment[]>;
   convertSubtitleText(formatHint: string, rawText: string): Promise<string>;
   savePngExport(path: string, pngBytes: Uint8Array): Promise<void>;
   setAlwaysOnTop(alwaysOnTop: boolean): Promise<void>;
@@ -663,7 +739,9 @@ export interface PlatformAdapter {
   cancelDownload(jobId: string): Promise<DownloadJob>;
   retryDownload(jobId: string): Promise<DownloadJob>;
   deleteDownload(jobId: string): Promise<boolean>;
-  onDownloadProgress(cb: (evt: DownloadProgressEvent) => void): Promise<() => void>;
+  onDownloadProgress(
+    cb: (evt: DownloadProgressEvent) => void,
+  ): Promise<() => void>;
 
   // Manga Reading, Reader Preferences, Bookmarks & Progress
   importLocalManga(request: ImportMangaRequest): Promise<ImportResult>;
@@ -679,7 +757,10 @@ export interface PlatformAdapter {
   getReaderSeriesPrefs(mediaItemId: string): Promise<ReaderSeriesPrefs | null>;
   setReaderSeriesPrefs(prefs: ReaderSeriesPrefs): Promise<ReaderSeriesPrefs>;
   resetReaderSeriesPrefs(mediaItemId: string): Promise<boolean>;
-  listMangaBookmarks(mediaItemId: string, chapterId?: string | null): Promise<MangaBookmark[]>;
+  listMangaBookmarks(
+    mediaItemId: string,
+    chapterId?: string | null,
+  ): Promise<MangaBookmark[]>;
   toggleMangaBookmark(params: {
     mediaItemId: string;
     chapterId: string;
@@ -706,7 +787,11 @@ export interface PlatformAdapter {
   removeLibraryEntry(mediaItemId: string): Promise<boolean>;
 
   createPlaylist(name: string, description?: string | null): Promise<Playlist>;
-  renamePlaylist(playlistId: string, name: string, description?: string | null): Promise<Playlist>;
+  renamePlaylist(
+    playlistId: string,
+    name: string,
+    description?: string | null,
+  ): Promise<Playlist>;
   listPlaylists(): Promise<Playlist[]>;
   getPlaylistItems(playlistId: string): Promise<PlaylistItem[]>;
   addPlaylistItem(
@@ -715,8 +800,14 @@ export interface PlatformAdapter {
     episodeId?: string | null,
     chapterId?: string | null,
   ): Promise<PlaylistItem>;
-  removePlaylistItem(playlistId: string, playlistItemId: string): Promise<boolean>;
-  reorderPlaylist(playlistId: string, orderedItemIds: string[]): Promise<PlaylistItem[]>;
+  removePlaylistItem(
+    playlistId: string,
+    playlistItemId: string,
+  ): Promise<boolean>;
+  reorderPlaylist(
+    playlistId: string,
+    orderedItemIds: string[],
+  ): Promise<PlaylistItem[]>;
   deletePlaylist(playlistId: string): Promise<boolean>;
 
   // Storage & Portable Export/Import

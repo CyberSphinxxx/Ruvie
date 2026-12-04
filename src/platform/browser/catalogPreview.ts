@@ -54,6 +54,29 @@ const GENRES: Record<number, string> = {
   10765: "Sci-Fi & Fantasy",
 };
 let pending: Promise<PreviewCatalog | null> | null = null;
+const liveItems = new Map<string, MediaItem>();
+const liveDetails = new Map<string, MediaDetails>();
+export const hasLivePreview = () =>
+  import.meta.env.DEV && import.meta.env.MODE !== "test";
+export async function liveMetadata<T>(
+  input: Record<string, unknown>,
+): Promise<T> {
+  const response = await fetch("/__ruvie/catalog/live", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.error)
+    throw new PlatformError(
+      payload.error ?? {
+        code: "OFFLINE",
+        message: "The catalog could not be reached. Try again.",
+        retryable: true,
+      },
+    );
+  return payload.result as T;
+}
 export function getPreviewCatalog(): Promise<PreviewCatalog | null> {
   if (!import.meta.env.DEV || import.meta.env.MODE === "test")
     return Promise.resolve(null);
@@ -71,7 +94,8 @@ function normalize(raw: TmdbTitle, kind: MediaKind): MediaItem {
     title: raw.title ?? raw.name ?? "Untitled",
     originalTitle: raw.original_title ?? raw.original_name ?? null,
     overview: raw.overview ?? null,
-    releaseYear: Number.isInteger(parsedYear) && parsedYear > 1800 ? parsedYear : null,
+    releaseYear:
+      Number.isInteger(parsedYear) && parsedYear > 1800 ? parsedYear : null,
     runtimeMinutes: raw.runtime ?? null,
     posterUrl: raw.poster_path
       ? `https://image.tmdb.org/t/p/w500${raw.poster_path}`
@@ -91,16 +115,20 @@ function normalize(raw: TmdbTitle, kind: MediaKind): MediaItem {
 }
 async function allItems(): Promise<MediaItem[]> {
   const catalog = await getPreviewCatalog();
-  if (!catalog) return [];
-  return Object.entries(catalog.lists).flatMap(([kind, items]) =>
+  const cached = Object.entries(catalog?.lists ?? {}).flatMap(([kind, items]) =>
     items.map((raw) =>
       normalize(
-        catalog.details[`${kind === "movie" ? "movie" : "tv"}:${raw.id}`] ??
+        catalog?.details[`${kind === "movie" ? "movie" : "tv"}:${raw.id}`] ??
           raw,
         kind as MediaKind,
       ),
     ),
   );
+  return [
+    ...new Map(
+      [...cached, ...liveItems.values()].map((item) => [item.id, item]),
+    ).values(),
+  ];
 }
 const entries = new Map<string, LibraryEntry>();
 const progress = new Map<string, WatchProgress>();
@@ -113,6 +141,15 @@ export async function previewCatalog(
   query: CatalogQuery = {},
   provider = "local",
 ): Promise<CatalogPage> {
+  if (provider !== "local" && hasLivePreview()) {
+    const result = await liveMetadata<{
+      catalog: CatalogPage;
+      details: MediaDetails[];
+    }>({ op: query.query ? "search" : "browse", provider, ...query });
+    result.catalog.items.forEach((item) => liveItems.set(item.id, item));
+    result.details.forEach((detail) => liveDetails.set(detail.item.id, detail));
+    return result.catalog;
+  }
   let items = await allItems();
   if (provider === "local")
     items = items.filter((item) => entries.has(item.id));
@@ -162,7 +199,17 @@ export async function previewCatalog(
   };
 }
 export async function previewDetails(id: string): Promise<MediaDetails> {
+  if (liveDetails.has(id)) return liveDetails.get(id)!;
   const item = (await allItems()).find((item) => item.id === id);
+  if (!item && hasLivePreview()) {
+    const detail = await liveMetadata<MediaDetails>({
+      op: "details",
+      mediaId: id,
+    });
+    liveDetails.set(id, detail);
+    liveItems.set(id, detail.item);
+    return detail;
+  }
   if (!item)
     throw new PlatformError({
       code: "SOURCE_UNAVAILABLE",
