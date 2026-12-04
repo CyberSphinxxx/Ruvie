@@ -142,7 +142,35 @@ pub fn run() {
             let app_data_dir = std::env::var_os("RUVIE_APP_DATA_DIR")
                 .map(std::path::PathBuf::from)
                 .or_else(|| app.path().app_data_dir().ok());
-            let app_state = AppState::new(app_data_dir)
+            let dev_origins = if cfg!(debug_assertions) {
+                let mut origins = Vec::new();
+                let mut dev_port = 5173u16;
+                if let Some(dev_url) = app.config().build.dev_url.as_ref() {
+                    if let Some(port) = dev_url.port() {
+                        dev_port = port;
+                    }
+                    origins.push(dev_url.origin().ascii_serialization());
+                    match dev_url.host_str() {
+                        Some("localhost") => {
+                            origins.push(format!("{}://127.0.0.1:{}", dev_url.scheme(), dev_port));
+                        }
+                        Some("127.0.0.1") => {
+                            origins.push(format!("{}://localhost:{}", dev_url.scheme(), dev_port));
+                        }
+                        _ => {}
+                    }
+                }
+                if let Ok(host) = std::env::var("TAURI_DEV_HOST") {
+                    let host = host.trim();
+                    if !host.is_empty() {
+                        origins.push(format!("http://{}:{}", host, dev_port));
+                    }
+                }
+                origins
+            } else {
+                Vec::new()
+            };
+            let app_state = AppState::new(app_data_dir, dev_origins.clone())
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
 
             // Forward Rust download progress broadcast events to Tauri frontend listeners.
@@ -177,34 +205,6 @@ pub fn run() {
                 .iter()
                 .find(|window| window.label == "main")
                 .ok_or("Missing main window configuration")?;
-            let dev_origins = if cfg!(debug_assertions) {
-                let mut origins = Vec::new();
-                let mut dev_port = 5173u16;
-                if let Some(dev_url) = app.config().build.dev_url.as_ref() {
-                    if let Some(port) = dev_url.port() {
-                        dev_port = port;
-                    }
-                    origins.push(dev_url.origin().ascii_serialization());
-                    match dev_url.host_str() {
-                        Some("localhost") => {
-                            origins.push(format!("{}://127.0.0.1:{}", dev_url.scheme(), dev_port));
-                        }
-                        Some("127.0.0.1") => {
-                            origins.push(format!("{}://localhost:{}", dev_url.scheme(), dev_port));
-                        }
-                        _ => {}
-                    }
-                }
-                if let Ok(host) = std::env::var("TAURI_DEV_HOST") {
-                    let host = host.trim();
-                    if !host.is_empty() {
-                        origins.push(format!("http://{}:{}", host, dev_port));
-                    }
-                }
-                origins
-            } else {
-                Vec::new()
-            };
             tauri::WebviewWindowBuilder::from_config(app, window_config)?
                 .on_navigation(move |url| {
                     is_allowed_navigation(url, &dev_origins, cfg!(target_os = "windows"))
@@ -214,8 +214,10 @@ pub fn run() {
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("ruvie-media", |ctx, request, responder| {
-            let registry = ctx.app_handle().state::<AppState>().media_registry.clone();
-            media::handle_media_protocol(registry, request, responder);
+            let state = ctx.app_handle().state::<AppState>();
+            let registry = state.media_registry.clone();
+            let dev_origins = state.dev_origins.clone();
+            media::handle_media_protocol(registry, dev_origins, request, responder);
         });
     attach_invoke_handler(builder)
         .run(tauri::generate_context!())

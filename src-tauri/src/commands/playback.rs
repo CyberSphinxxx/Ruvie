@@ -1,4 +1,5 @@
-use ruvie_core::credentials::build_credential_safe_http_client;
+use std::sync::Arc;
+
 use ruvie_core::db::progress::ContinueWatchingItem;
 use ruvie_core::domain::{
     MediaKind, PlaybackDescriptor, SkipSegment, VideoBookmark, WatchProgress,
@@ -18,13 +19,18 @@ pub async fn playback_descriptor(
     source_id: String,
     state: State<'_, AppState>,
 ) -> Result<PlaybackDescriptor, ApiError> {
-    resolve_playback_descriptor(
-        &state.db,
-        &state.media_registry,
-        &state.paths.subtitle_cache_dir,
-        &source_id,
-    )
-    .map_err(ApiError::from)
+    let core = Arc::clone(&state.core);
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_playback_descriptor(
+            &core.db,
+            &core.media_registry,
+            &core.paths.subtitle_cache_dir,
+            &source_id,
+        )
+        .map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }
 
 #[tauri::command]
@@ -119,6 +125,11 @@ pub async fn playback_skip_segments(
     duration_seconds: f64,
     state: State<'_, AppState>,
 ) -> Result<Vec<SkipSegment>, ApiError> {
+    if !duration_seconds.is_finite() || duration_seconds < 0.0 {
+        return Err(ApiError::from(CoreError::InvalidInput(
+            "Playback duration must be a finite non-negative number".to_string(),
+        )));
+    }
     let (source, chapters) =
         resolve_source_chapters(&state.db, &source_id).map_err(ApiError::from)?;
     let mut segments = detect_skip_segments_from_chapters(&chapters, duration_seconds);
@@ -141,10 +152,9 @@ pub async fn playback_skip_segments(
                     })
                     .filter(|&n| n > 0);
                 if let (Some(ext_ref), Some(ep)) = (mal_ref, ep_num) {
-                    let http = build_credential_safe_http_client();
                     if let Ok(remote_segs) = fetch_aniskip_segments(
                         &state.db,
-                        &http,
+                        &state.http_client,
                         UrlPolicy::strict_https(),
                         "https://api.aniskip.com",
                         &ext_ref.external_id,
@@ -178,7 +188,11 @@ pub async fn media_convert_subtitle_text(
 
 #[tauri::command]
 pub async fn media_save_png_export(path: String, png_bytes: Vec<u8>) -> Result<(), ApiError> {
-    save_png_export(&path, &png_bytes).map_err(ApiError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        save_png_export(&path, &png_bytes).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }
 
 #[tauri::command]

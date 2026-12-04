@@ -1,13 +1,16 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use ruvie_core::domain::DownloadState;
 use ruvie_core::error::{ApiError, CoreError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 use url::Url;
+
+use crate::state::AppState;
 
 pub const UPDATE_PROGRESS_EVENT: &str = "update-progress";
 
@@ -110,14 +113,14 @@ pub fn inspect_updater_config(
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
 
-    let first_endpoint = parsed
+    let endpoints: Vec<String> = parsed
         .endpoints
         .iter()
-        .map(|s| s.trim())
-        .find(|s| !s.is_empty())
-        .map(|s| s.to_string());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
 
-    let Some(endpoint) = first_endpoint else {
+    let Some(endpoint) = endpoints.first().cloned() else {
         return UpdaterConfigStatus {
             configured: false,
             current_version: current_version.to_string(),
@@ -130,30 +133,32 @@ pub fn inspect_updater_config(
         };
     };
 
-    let valid_https = Url::parse(&endpoint)
-        .ok()
-        .is_some_and(|u| u.scheme() == "https" && u.host_str().is_some());
-    if !valid_https {
-        return UpdaterConfigStatus {
-            configured: false,
-            current_version: current_version.to_string(),
-            endpoint: Some(endpoint),
-            repo_slug: None,
-            reason: Some("Automatic updates require an HTTPS release address.".to_string()),
-        };
-    }
+    for ep in &endpoints {
+        let valid_https = Url::parse(ep)
+            .ok()
+            .is_some_and(|u| u.scheme() == "https" && u.host_str().is_some());
+        if !valid_https {
+            return UpdaterConfigStatus {
+                configured: false,
+                current_version: current_version.to_string(),
+                endpoint: Some(ep.clone()),
+                repo_slug: None,
+                reason: Some("Automatic updates require an HTTPS release address.".to_string()),
+            };
+        }
 
-    if is_placeholder_endpoint(&endpoint) {
-        return UpdaterConfigStatus {
-            configured: false,
-            current_version: current_version.to_string(),
-            endpoint: Some(endpoint),
-            repo_slug: None,
-            reason: Some(
-                "Automatic updates are ready to connect once linked to your GitHub Releases repository."
-                    .to_string(),
-            ),
-        };
+        if is_placeholder_endpoint(ep) {
+            return UpdaterConfigStatus {
+                configured: false,
+                current_version: current_version.to_string(),
+                endpoint: Some(ep.clone()),
+                repo_slug: None,
+                reason: Some(
+                    "Automatic updates are ready to connect once linked to your GitHub Releases repository."
+                        .to_string(),
+                ),
+            };
+        }
     }
 
     let repo_slug = extract_github_repo_slug(&endpoint);
@@ -187,7 +192,18 @@ fn current_updater_status(app: &AppHandle) -> UpdaterConfigStatus {
 fn map_updater_error(err: tauri_plugin_updater::Error) -> ApiError {
     let raw = err.to_string();
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("dns")
+    if lower.contains("signature") || lower.contains("verify") || lower.contains("pubkey") {
+        CoreError::InvalidInput(
+            "The update package failed signature verification and was blocked for your safety."
+                .to_string(),
+        )
+        .into()
+    } else if lower.contains("404") || lower.contains("not found") {
+        CoreError::SourceUnavailable(
+            "No published release manifest was found on GitHub Releases yet.".to_string(),
+        )
+        .into()
+    } else if lower.contains("dns")
         || lower.contains("connect")
         || lower.contains("timed out")
         || lower.contains("network")
@@ -198,17 +214,6 @@ fn map_updater_error(err: tauri_plugin_updater::Error) -> ApiError {
         CoreError::Offline(
             "Unable to reach GitHub Releases right now. Your local library remains available offline."
                 .to_string(),
-        )
-        .into()
-    } else if lower.contains("signature") || lower.contains("verify") || lower.contains("pubkey") {
-        CoreError::InvalidInput(
-            "The update package failed signature verification and was blocked for your safety."
-                .to_string(),
-        )
-        .into()
-    } else if lower.contains("404") || lower.contains("not found") {
-        CoreError::SourceUnavailable(
-            "No published release manifest was found on GitHub Releases yet.".to_string(),
         )
         .into()
     } else {
@@ -321,26 +326,36 @@ pub async fn updater_install(
         },
     );
 
-    let mut downloaded: u64 = 0;
+    let downloaded_atomic = Arc::new(AtomicU64::new(0));
+    let total_atomic = Arc::new(AtomicU64::new(0));
     let mut last_emit = Instant::now();
     let app_for_chunk = app.clone();
     let ver_for_chunk = version.clone();
+    let dl_for_chunk = Arc::clone(&downloaded_atomic);
+    let tot_for_chunk = Arc::clone(&total_atomic);
     let app_for_finish = app.clone();
     let ver_for_finish = version.clone();
+    let dl_for_finish = Arc::clone(&downloaded_atomic);
+    let tot_for_finish = Arc::clone(&total_atomic);
 
     let install_result = update
         .download_and_install(
             move |chunk_len, content_len| {
-                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let current_dl = dl_for_chunk
+                    .fetch_add(chunk_len as u64, Ordering::SeqCst)
+                    .saturating_add(chunk_len as u64);
+                if let Some(tot) = content_len {
+                    tot_for_chunk.store(tot, Ordering::SeqCst);
+                }
                 if last_emit.elapsed().as_millis() >= 120
-                    || content_len.is_some_and(|tot| downloaded >= tot)
+                    || content_len.is_some_and(|tot| current_dl >= tot)
                 {
                     let _ = app_for_chunk.emit(
                         UPDATE_PROGRESS_EVENT,
                         UpdateProgressEvent {
                             phase: "progress".to_string(),
                             version: ver_for_chunk.clone(),
-                            downloaded_bytes: downloaded,
+                            downloaded_bytes: current_dl,
                             total_bytes: content_len,
                             message: None,
                         },
@@ -349,19 +364,25 @@ pub async fn updater_install(
                 }
             },
             move || {
+                let final_dl = dl_for_finish.load(Ordering::SeqCst);
+                let raw_tot = tot_for_finish.load(Ordering::SeqCst);
                 let _ = app_for_finish.emit(
                     UPDATE_PROGRESS_EVENT,
                     UpdateProgressEvent {
                         phase: "installing".to_string(),
                         version: ver_for_finish.clone(),
-                        downloaded_bytes: 0,
-                        total_bytes: None,
+                        downloaded_bytes: final_dl,
+                        total_bytes: if raw_tot > 0 { Some(raw_tot) } else { None },
                         message: None,
                     },
                 );
             },
         )
         .await;
+
+    let final_dl = downloaded_atomic.load(Ordering::SeqCst);
+    let raw_tot = total_atomic.load(Ordering::SeqCst);
+    let final_tot = if raw_tot > 0 { Some(raw_tot) } else { None };
 
     match install_result {
         Ok(()) => {
@@ -370,8 +391,8 @@ pub async fn updater_install(
                 UpdateProgressEvent {
                     phase: "ready".to_string(),
                     version,
-                    downloaded_bytes: 0,
-                    total_bytes: None,
+                    downloaded_bytes: final_dl,
+                    total_bytes: final_tot,
                     message: None,
                 },
             );
@@ -384,8 +405,8 @@ pub async fn updater_install(
                 UpdateProgressEvent {
                     phase: "error".to_string(),
                     version,
-                    downloaded_bytes: 0,
-                    total_bytes: None,
+                    downloaded_bytes: final_dl,
+                    total_bytes: final_tot,
                     message: Some(api_err.message.clone()),
                 },
             );
@@ -395,7 +416,21 @@ pub async fn updater_install(
 }
 
 #[tauri::command]
-pub async fn updater_restart(app: AppHandle) -> Result<(), ApiError> {
+pub async fn updater_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), ApiError> {
+    let downloads = Arc::clone(&state.downloads);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(jobs) = downloads.list_jobs() {
+            for job in jobs {
+                if matches!(
+                    job.state,
+                    DownloadState::Queued | DownloadState::Downloading
+                ) {
+                    let _ = downloads.pause(&job.id);
+                }
+            }
+        }
+    })
+    .await;
     app.restart();
 }
 

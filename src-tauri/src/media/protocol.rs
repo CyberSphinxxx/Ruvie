@@ -1,4 +1,5 @@
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 use ruvie_core::media::{parse_byte_range, ByteRangeOutcome, ScopedMediaRegistry};
 use tauri::http::{header, Method, Request, Response, StatusCode};
@@ -10,7 +11,7 @@ const MAX_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 /// while matching `MAX_HLS_SEGMENT_BYTES` so non-Range HLS segment fetches return `200 OK`.
 const MAX_FULL_READ_BYTES: u64 = 64 * 1024 * 1024;
 
-fn is_allowed_media_origin(origin: &str) -> bool {
+fn is_allowed_media_origin(origin: &str, dev_origins: &[String]) -> bool {
     if matches!(
         origin,
         "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost"
@@ -18,6 +19,9 @@ fn is_allowed_media_origin(origin: &str) -> bool {
         return true;
     }
     if cfg!(debug_assertions) {
+        if dev_origins.iter().any(|allowed| allowed == origin) {
+            return true;
+        }
         if matches!(origin, "http://localhost:5173" | "http://127.0.0.1:5173") {
             return true;
         }
@@ -37,7 +41,12 @@ fn with_origin_cors_headers(
 ) -> tauri::http::response::Builder {
     builder = builder.header(header::VARY, "Origin");
     if let Some(origin) = allowed_origin {
-        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        builder = builder
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "Content-Range, Content-Length, Accept-Ranges",
+            );
     }
     builder
 }
@@ -78,8 +87,26 @@ pub fn build_scoped_media_response(
     range_header: Option<&str>,
     origin_header: Option<&str>,
 ) -> Response<Vec<u8>> {
+    build_scoped_media_response_with_origins(
+        registry,
+        &[],
+        method,
+        uri_path,
+        range_header,
+        origin_header,
+    )
+}
+
+pub fn build_scoped_media_response_with_origins(
+    registry: &ScopedMediaRegistry,
+    dev_origins: &[String],
+    method: &Method,
+    uri_path: &str,
+    range_header: Option<&str>,
+    origin_header: Option<&str>,
+) -> Response<Vec<u8>> {
     let allowed_origin = match origin_header {
-        Some(origin) if is_allowed_media_origin(origin) => Some(origin),
+        Some(origin) if is_allowed_media_origin(origin, dev_origins) => Some(origin),
         Some(_) => return plain_error(StatusCode::FORBIDDEN, "Origin not allowed", None),
         None => None,
     };
@@ -245,10 +272,21 @@ pub fn build_scoped_media_response(
                 .unwrap_or_else(|_| Response::new(Vec::new()));
             }
             let mut buf = Vec::with_capacity(file_size as usize);
-            if file.read_to_end(&mut buf).is_err() {
+            if file
+                .take(MAX_FULL_READ_BYTES.saturating_add(1))
+                .read_to_end(&mut buf)
+                .is_err()
+            {
                 return plain_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Failed to read media",
+                    allowed_origin,
+                );
+            }
+            if buf.len() as u64 > MAX_FULL_READ_BYTES {
+                return plain_error(
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    "Media exceeds full-response limit; use Range requests",
                     allowed_origin,
                 );
             }
@@ -269,6 +307,7 @@ pub fn build_scoped_media_response(
 
 pub fn handle_media_protocol(
     registry: ScopedMediaRegistry,
+    dev_origins: Arc<Vec<String>>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
@@ -286,8 +325,9 @@ pub fn handle_media_protocol(
         .map(|s| s.to_string());
 
     tauri::async_runtime::spawn_blocking(move || {
-        let resp = build_scoped_media_response(
+        let resp = build_scoped_media_response_with_origins(
             &registry,
+            &dev_origins,
             &method,
             &uri_path,
             range_header.as_deref(),

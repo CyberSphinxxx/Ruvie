@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use ruvie_core::domain::DownloadJob;
-use ruvie_core::error::ApiError;
+use ruvie_core::error::{ApiError, CoreError};
 use tauri::State;
 
 use crate::state::AppState;
@@ -38,7 +40,10 @@ pub async fn download_cancel(
     job_id: String,
     state: State<'_, AppState>,
 ) -> Result<DownloadJob, ApiError> {
-    state.downloads.cancel(&job_id).map_err(ApiError::from)
+    let downloads = Arc::clone(&state.downloads);
+    tauri::async_runtime::spawn_blocking(move || downloads.cancel(&job_id).map_err(ApiError::from))
+        .await
+        .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }
 
 #[tauri::command]
@@ -51,5 +56,8 @@ pub async fn download_retry(
 
 #[tauri::command]
 pub async fn download_delete(job_id: String, state: State<'_, AppState>) -> Result<bool, ApiError> {
-    state.downloads.delete(&job_id).map_err(ApiError::from)
+    let downloads = Arc::clone(&state.downloads);
+    tauri::async_runtime::spawn_blocking(move || downloads.delete(&job_id).map_err(ApiError::from))
+        .await
+        .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }

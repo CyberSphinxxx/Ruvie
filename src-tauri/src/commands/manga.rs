@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use ruvie_core::db::progress::ContinueReadingItem;
 use ruvie_core::domain::{MangaBookmark, ReadProgress, ReaderSeriesPrefs};
-use ruvie_core::error::ApiError;
+use ruvie_core::error::{ApiError, CoreError};
 use ruvie_core::media::{
     import_local_manga, open_manga_chapter, ImportMangaRequest, MangaChapterView,
 };
@@ -14,7 +16,12 @@ pub async fn media_import_manga(
     request: ImportMangaRequest,
     state: State<'_, AppState>,
 ) -> Result<ImportResult, ApiError> {
-    import_local_manga(&state.db, &state.paths.manga_cache_dir, request).map_err(ApiError::from)
+    let core = Arc::clone(&state.core);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_local_manga(&core.db, &core.paths.manga_cache_dir, request).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }
 
 #[tauri::command]
@@ -22,13 +29,18 @@ pub async fn manga_open(
     source_id: String,
     state: State<'_, AppState>,
 ) -> Result<MangaChapterView, ApiError> {
-    open_manga_chapter(
-        &state.db,
-        &state.media_registry,
-        &state.paths.manga_cache_dir,
-        &source_id,
-    )
-    .map_err(ApiError::from)
+    let core = Arc::clone(&state.core);
+    tauri::async_runtime::spawn_blocking(move || {
+        open_manga_chapter(
+            &core.db,
+            &core.media_registry,
+            &core.paths.manga_cache_dir,
+            &source_id,
+        )
+        .map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))?
 }
 
 #[tauri::command]
