@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPlatform } from '../../platform';
+import { LIBRARY_CHANGE, type LibraryChange } from '../../lib/libraryEvents';
 
 export function useSavedMediaIds() {
   const platform = getPlatform();
@@ -47,6 +48,14 @@ export function useSavedMediaIds() {
       return next;
     });
   }, []);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const change = (event as CustomEvent<LibraryChange>).detail;
+      onSavedChange(change.mediaItemId, Boolean(change.entry));
+    };
+    window.addEventListener(LIBRARY_CHANGE, listener);
+    return () => window.removeEventListener(LIBRARY_CHANGE, listener);
+  }, [onSavedChange]);
 
   return { savedIds, onSavedChange, refreshSavedIds, loaded };
 }

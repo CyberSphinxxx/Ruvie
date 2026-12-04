@@ -1,3 +1,5 @@
+import { FeaturedHero } from "../../components/FeaturedHero";
+import type { MediaItem } from "../../platform";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Link,
@@ -39,6 +41,23 @@ const StreamScreen: React.FC = () => {
   const [title, setTitle] = useState(
     mediaItemId ? "Loading title…" : "Stream a title",
   );
+  const [spotlight, setSpotlight] = useState<MediaItem[]>([]);
+  useEffect(() => {
+    if (mediaItemId) return;
+    let active = true;
+    void platform
+      .browseCatalog({ kind: "movie", page: 1 }, "tmdb")
+      .then((result) => {
+        if (active)
+          setSpotlight(
+            result.items.filter((item) => item.backdropUrl).slice(0, 5),
+          );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [mediaItemId, platform]);
   const [backdrop, setBackdrop] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
   const [externalId, setExternalId] = useState("");
@@ -292,6 +311,13 @@ const StreamScreen: React.FC = () => {
           <p className="page-subtitle">Watch online with VidSrc</p>
         </div>
       </div>
+      {!mediaItemId && !session && (
+        <FeaturedHero
+          items={spotlight}
+          compact
+          label="Tonight on your screen"
+        />
+      )}
       <form
         className="stream-controls"
         onSubmit={(event) => {

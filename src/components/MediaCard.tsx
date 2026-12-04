@@ -1,92 +1,21 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, Check, Play } from "lucide-react";
-import { Artwork } from "./Artwork";
-import { formatMediaKind, humanizeError } from "../lib/humanize";
-import { getPlatform, type MediaItem } from "../platform";
+import { Info, Play } from "lucide-react";
+import { Artwork, wideArtwork } from "./Artwork";
+import { formatMediaKind } from "../lib/humanize";
+import { type MediaItem } from "../platform";
+import { WatchlistButton } from "./WatchlistButton";
+import { QuickView } from "./QuickView";
 
 export const MediaCard: React.FC<{
   item: MediaItem;
+  variant?: "poster" | "landscape";
   savedOverride?: boolean;
   onSavedChange?: (mediaItemId: string, saved: boolean) => void;
-}> = ({ item, savedOverride, onSavedChange }) => {
-  const platform = getPlatform();
-  const [localSaved, setLocalSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  const noticeTimerRef = useRef<number | null>(null);
-  const saved = savedOverride !== undefined ? savedOverride : localSaved;
-
-  useEffect(() => {
-    return () => {
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current);
-      }
-    };
-  }, []);
-
-  const showTimedNotice = (message: string) => {
-    setNotice(message);
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current);
-    }
-    noticeTimerRef.current = window.setTimeout(() => {
-      noticeTimerRef.current = null;
-      setNotice("");
-    }, 2500);
-  };
-
-  useEffect(() => {
-    if (savedOverride !== undefined) return;
-    let active = true;
-    void platform
-      .getLibraryEntry(item.id)
-      .then((entry) => {
-        if (active) setLocalSaved(Boolean(entry));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [item.id, platform, savedOverride]);
-
-  const toggleSave = async () => {
-    if (busy) return;
-    const nextSaved = !saved;
-    setBusy(true);
-    setNotice("");
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
-    }
-    try {
-      if (saved) {
-        await platform.removeLibraryEntry(item.id);
-      } else {
-        const existing = await platform.getLibraryEntry(item.id).catch(() => null);
-        await platform.upsertLibraryEntry({
-          mediaItemId: item.id,
-          status: existing?.status ?? "planned",
-          isFavorite: existing?.isFavorite ?? false,
-          ...(existing
-            ? {
-                userRating: existing.userRating ?? null,
-                notes: existing.notes ?? null,
-              }
-            : {}),
-        });
-      }
-      setLocalSaved(nextSaved);
-      onSavedChange?.(item.id, nextSaved);
-      showTimedNotice(nextSaved ? "Saved to your list" : "Removed from your list");
-    } catch (err) {
-      showTimedNotice(humanizeError(err).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+}> = ({ item, variant = "poster", savedOverride, onSavedChange }) => {
+  const [preview, setPreview] = useState(false);
   return (
-    <article className="title-card">
+    <article className={`title-card title-card--${variant}`}>
       <Link
         to={`/details/${item.id}`}
         className="title-card-link"
@@ -95,7 +24,12 @@ export const MediaCard: React.FC<{
         <div className="title-card-poster">
           <Artwork
             key={item.posterUrl ?? item.id}
-            src={item.posterUrl}
+            src={
+              variant === "landscape"
+                ? (wideArtwork(item.backdropUrl ?? item.posterUrl, "w780") ??
+                  null)
+                : item.posterUrl
+            }
             title={item.title}
           />
           <span className="title-card-kind">{formatMediaKind(item.kind)}</span>
@@ -130,21 +64,22 @@ export const MediaCard: React.FC<{
           )}
         </div>
       </Link>
+      <WatchlistButton
+        item={item}
+        compact
+        savedOverride={savedOverride}
+        onSavedChange={onSavedChange}
+      />
       <button
         type="button"
-        className={`title-card-save${saved ? " is-saved" : ""}`}
-        aria-label={`${saved ? "Remove" : "Save"} ${item.title}${saved ? " from" : " to"} your list`}
-        aria-pressed={saved}
-        disabled={busy}
-        onClick={() => void toggleSave()}
+        className="title-card-quick"
+        aria-label={`Quick look at ${item.title}`}
+        title="Quick look"
+        onClick={() => setPreview(true)}
       >
-        {saved ? <Check size={17} /> : <Bookmark size={17} />}
+        <Info size={17} aria-hidden="true" />
       </button>
-      {notice && (
-        <span className="title-card-notice" role="status">
-          {notice}
-        </span>
-      )}
+      {preview && <QuickView item={item} onDismiss={() => setPreview(false)} />}
     </article>
   );
 };

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Film, Play, Plus, Tv } from "lucide-react";
-import { AnimeCelIcon } from "../../components/Icons";
+import { BookOpen, Film, Play, Plus, ArrowUpRight } from "lucide-react";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
 import { FeaturedHero } from "../../components/FeaturedHero";
 import { Artwork } from "../../components/Artwork";
+import { Rui } from "../../components/Rui";
+import { MovieNight } from "../../components/MovieNight";
+import { LIBRARY_CHANGE } from "../../lib/libraryEvents";
 import { formatMediaKind } from "../../lib/humanize";
 import {
   type ContinueReadingItem,
@@ -16,25 +18,30 @@ import {
 import { ImportMangaModal, ImportVideoModal } from "../discover/ImportModals";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
-const CATEGORIES = [
+const MOOD_ENTRIES = [
   {
-    to: "/movies",
-    name: "Movies",
-    caption: "A night at the movies",
-    icon: Film,
-  },
-  { to: "/series", name: "Series", caption: "One more episode", icon: Tv },
-  {
-    to: "/anime",
-    name: "Anime",
-    caption: "A world beyond ordinary",
-    icon: AnimeCelIcon,
+    id: "exciting",
+    name: "An adrenaline rush",
+    caption: "Action & adventure",
+    genres: ["Action", "Adventure"],
   },
   {
-    to: "/manga",
-    name: "Manga",
-    caption: "Stories worth getting lost in",
-    icon: BookOpen,
+    id: "cozy",
+    name: "A lighter kind of night",
+    caption: "Comedy & comfort",
+    genres: ["Comedy", "Family", "Animation"],
+  },
+  {
+    id: "dark",
+    name: "On the edge of your seat",
+    caption: "Thrillers & mysteries",
+    genres: ["Thriller", "Crime", "Mystery", "Horror"],
+  },
+  {
+    id: "thoughtful",
+    name: "Something that stays",
+    caption: "Drama & big ideas",
+    genres: ["Drama", "Science Fiction", "Sci-Fi"],
   },
 ];
 function PosterShelf({
@@ -44,6 +51,8 @@ function PosterShelf({
   to,
   savedIds,
   onSavedChange,
+  variant = "poster",
+  linkLabel = "View all",
 }: {
   title: string;
   kicker?: string;
@@ -51,6 +60,8 @@ function PosterShelf({
   to: string;
   savedIds: Set<string>;
   onSavedChange: (mediaItemId: string, saved: boolean) => void;
+  variant?: "poster" | "landscape";
+  linkLabel?: string;
 }) {
   if (!items.length) return null;
   return (
@@ -61,14 +72,15 @@ function PosterShelf({
           <h2>{title}</h2>
         </div>
         <Link to={to} className="text-link">
-          View all
+          {linkLabel}
+          <ArrowUpRight size={14} aria-hidden="true" />
         </Link>
       </div>
-      <MediaRail label={title}>
+      <MediaRail label={title} variant={variant}>
         {items.map((item) => (
           <MediaCard
             key={item.id}
-            item={item}
+            item={item} variant={variant}
             savedOverride={savedIds.has(item.id)}
             onSavedChange={onSavedChange}
           />
@@ -170,8 +182,35 @@ export const HomePage: React.FC = () => {
     };
   }, [load]);
   const activeResume = watching.find((item) => !item.progress.completed) ?? null;
+  useEffect(() => {
+    let active = true;
+    let request = 0;
+    const refreshCollection = async () => {
+      const version = ++request;
+      const [local, favs] = await Promise.all([
+        platform
+          .browseCatalog({ sort: "updated", pageSize: 16 }, "local")
+          .catch(() => null),
+        platform.listLibraryEntries({ favoritesOnly: true }).catch(() => []),
+      ]);
+      if (active && version === request) {
+        setRecent(local?.items ?? []);
+        setFavorites(favs.map((entry) => entry.item));
+      }
+    };
+    window.addEventListener(LIBRARY_CHANGE, refreshCollection);
+    return () => {
+      active = false;
+      window.removeEventListener(LIBRARY_CHANGE, refreshCollection);
+    };
+  }, [platform]);
   const featured = resumeItem
-    ? [resumeItem]
+    ? [
+        resumeItem,
+        ...movies
+          .filter((item) => item.id !== resumeItem.id && item.backdropUrl)
+          .slice(0, 3),
+      ]
     : movies.length
       ? pickHeroItems(movies)
       : series.length
@@ -180,16 +219,19 @@ export const HomePage: React.FC = () => {
           ? pickHeroItems(anime)
           : recent.slice(0, 4);
   const connected = movies.length + series.length + anime.length > 0;
+  const shorterFilms = movies.filter(
+    (item) => item.runtimeMinutes && item.runtimeMinutes <= 120,
+  );
 
   return (
     <div className="discovery-home">
       <div className="discovery-heading">
         <div>
-          <p className="eyebrow">YOUR NEXT GREAT STORY</p>
+          <p className="eyebrow">YOUR PERSONAL CINEMA</p>
           <h1>Discover</h1>
         </div>
         <p className="discovery-heading-note">
-          A little escape. A great story.
+          Great stories. Your kind of night.
         </p>
       </div>
       <nav className="discovery-tabs" aria-label="Discover categories">
@@ -240,27 +282,9 @@ export const HomePage: React.FC = () => {
               </button>
             </div>
           </div>
-          <div className="welcome-ticket" aria-hidden="true">
-            <Film size={48} />
-            <span>RUVIE</span>
-            <small>YOUR PERSONAL CINEMA</small>
-          </div>
+          <Rui className="welcome-rui" decorative={false} />
         </section>
       )}
-
-      <div className="category-ribbon">
-        {CATEGORIES.map(({ to, name, caption, icon: Icon }) => (
-          <Link to={to} key={to}>
-            <span className="category-icon">
-              <Icon size={22} />
-            </span>
-            <span>
-              <strong>{name}</strong>
-              <small>{caption}</small>
-            </span>
-          </Link>
-        ))}
-      </div>
 
       {watching.length > 0 && (
         <section className="discovery-shelf">
@@ -322,12 +346,48 @@ export const HomePage: React.FC = () => {
 
       <PosterShelf
         title="Movies for your watchlist"
-        kicker="FIND YOUR NEXT FAVORITE"
+        kicker="THE BIG SCREEN, YOUR SCREEN"
         items={movies}
         to="/movies?catalog=tmdb"
         savedIds={savedIds}
         onSavedChange={handleSavedChange}
       />
+      {connected && (
+        <section
+          className="mood-discovery"
+          aria-labelledby="mood-discovery-title"
+        >
+          <div className="shelf-heading">
+            <div>
+              <p className="eyebrow">FOLLOW THE FEELING</p>
+              <h2 id="mood-discovery-title">What’s the mood tonight?</h2>
+            </div>
+          </div>
+          <div className="mood-discovery-grid">
+            {MOOD_ENTRIES.map((mood) => {
+              const art = [...movies, ...series].find(
+                (item) =>
+                  item.backdropUrl &&
+                  item.genres.some((genre) => mood.genres.includes(genre)),
+              );
+              return (
+                <Link
+                  key={mood.id}
+                  to={`/movies?catalog=tmdb&mood=${mood.id}`}
+                  className="mood-discovery-link"
+                >
+                  {art && <Artwork src={art.backdropUrl} title={art.title} />}
+                  <span>
+                    <small>{mood.caption}</small>
+                    <strong>{mood.name}</strong>
+                  </span>
+                  <ArrowUpRight size={19} aria-hidden="true" />
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <PosterShelf
         title="Your next binge"
         kicker="SETTLE IN FOR A WHILE"
@@ -344,6 +404,25 @@ export const HomePage: React.FC = () => {
         savedIds={savedIds}
         onSavedChange={handleSavedChange}
       />
+      <MovieNight
+        items={
+          movies.length
+            ? movies
+            : recent.filter((item) => item.kind === "movie")
+        }
+      />
+      {shorterFilms.length > 0 && (
+        <PosterShelf
+          title="A great story. Under two hours."
+          kicker="SMALL COMMITMENT, BIG ESCAPE"
+          items={shorterFilms}
+          to="/movies?catalog=tmdb"
+          linkLabel="Browse movies"
+          variant="landscape"
+          savedIds={savedIds}
+          onSavedChange={onSavedChange}
+        />
+      )}
       {onlineError && (
         <div className="notice-bar tone-warning" role="status">
           Some catalog shelves could not load.
@@ -407,7 +486,10 @@ export const HomePage: React.FC = () => {
       )}
       <div className="personal-library-callout">
         <div>
-          <p className="eyebrow">MAKE IT YOURS</p>
+          <p className="eyebrow">
+            <Film size={14} aria-hidden="true" />
+            MAKE IT YOURS
+          </p>
           <h2>Your collection. Your kind of cinema.</h2>
           <p>
             Bring your own films, keep a watchlist, or pick up a manga chapter.

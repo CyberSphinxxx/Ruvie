@@ -18,8 +18,12 @@ import {
   Tv,
   WifiOff,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  BookText,
 } from "lucide-react";
 import { AnimeCelIcon, ICON_STROKE } from "../components/Icons";
+import { RuiCompanion } from "../components/Rui";
 import {
   AddAuthorizedSourceModal,
   ImportMangaModal,
@@ -42,6 +46,7 @@ const BROWSE_ITEMS = [
   { to: "/stream", label: "Stream", icon: Play },
   { to: "/anime", label: "Anime", icon: AnimeCelIcon },
   { to: "/manga", label: "Manga", icon: BookOpen },
+  { to: "/novels", label: "Light novels", icon: BookText },
 ];
 
 const COLLECTION_ITEMS = [
@@ -60,6 +65,16 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDownloads, setActiveDownloads] = useState(0);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ruvie.sidebar.collapsed");
+      return saved === null
+        ? (window.matchMedia?.("(max-width: 920px)").matches ?? false)
+        : saved === "true";
+    } catch {
+      return false;
+    }
+  });
   const [themeCoords, setThemeCoords] = useState<{
     left: number;
     bottom: number;
@@ -79,6 +94,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastPath = useRef(pathname);
   const themeBtnRef = useRef<HTMLButtonElement>(null);
   const themePopRef = useRef<HTMLDivElement>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
@@ -89,15 +105,18 @@ export const AppShell: React.FC<AppShellProps> = ({
   const viewing =
     pathname.startsWith("/stream") ||
     pathname.startsWith("/player") ||
+    pathname.startsWith("/novels/read/") ||
     pathname.startsWith("/reader");
   const currentSection =
     pathname === "/"
       ? "Discover"
-      : pathname.startsWith("/details")
-        ? "Title details"
-        : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
-            (item) => item.to !== "/" && pathname.startsWith(item.to),
-          )?.label ?? "Your cinema");
+      : pathname === "/search"
+        ? "Search"
+        : pathname.startsWith("/details")
+          ? "Title details"
+          : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
+              (item) => item.to !== "/" && pathname.startsWith(item.to),
+            )?.label ?? "Your cinema");
 
   useEffect(() => {
     let active = true;
@@ -159,10 +178,16 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   }, [pathname, search]);
 
-  // Reset scroll to top on every client-side navigation (prevents clipped billboards)
+  // Keep the reading context useful after client-side route changes.
   useEffect(() => {
     window.scrollTo(0, 0);
+    if (lastPath.current !== pathname)
+      document.getElementById("main-content")?.focus({ preventScroll: true });
+    lastPath.current = pathname;
   }, [pathname]);
+  useEffect(() => {
+    document.title = `${currentSection} · Ruvie`;
+  }, [currentSection]);
 
   useLayoutEffect(() => {
     if (!themeMenuOpen || !themeBtnRef.current) return;
@@ -245,7 +270,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   return (
-    <div className={`ruvie-shell${viewing ? " is-viewing" : ""}`}>
+    <div
+      className={`ruvie-shell${viewing ? " is-viewing" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
+    >
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
@@ -258,6 +285,30 @@ export const AppShell: React.FC<AppShellProps> = ({
             </span>
           </span>
           <span className="ruvie-brand-name">Ruvie</span>
+          <button
+            className="sidebar-collapse"
+            type="button"
+            aria-label={
+              sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+            }
+            aria-expanded={!sidebarCollapsed}
+            onClick={() => {
+              const next = !sidebarCollapsed;
+              setSidebarCollapsed(next);
+              setThemeMenuOpen(false);
+              try {
+                localStorage.setItem("ruvie.sidebar.collapsed", String(next));
+              } catch {
+                /* Preferences remain usable without storage. */
+              }
+            }}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen size={18} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={18} aria-hidden="true" />
+            )}
+          </button>
         </div>
 
         <nav className="ruvie-nav">
@@ -320,15 +371,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="ruvie-sidebar-footer">
-          <div className="sidebar-personal">
-            <span className="sidebar-personal-mark">
-              <Play size={14} fill="currentColor" />
-            </span>
-            <div>
-              <strong>Your cinema</strong>
-              <small>A space for your stories</small>
-            </div>
-          </div>
+          <RuiCompanion />
           <button
             ref={themeBtnRef}
             type="button"
@@ -374,6 +417,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <input
               ref={searchInputRef}
               type="search"
+              maxLength={160}
               className="ruvie-search-input"
               aria-label="Search titles and genres"
               placeholder="Find your next favorite"

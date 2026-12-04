@@ -15,10 +15,12 @@ import {
   Link2,
   Plus,
   Settings,
+  X,
 } from "lucide-react";
 import { ICON_STROKE } from "../../components/Icons";
 import { MediaCard } from "../../components/MediaCard";
 import { FeaturedHero } from "../../components/FeaturedHero";
+import { Rui } from "../../components/Rui";
 import { Select, type SelectOption } from "../../components/Select";
 import { humanizeError } from "../../lib/humanize";
 import {
@@ -72,10 +74,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   isSearchPage = false,
 }) => {
   const platform = getPlatform();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") || "";
   const urlMood = searchParams.get("mood") || "";
   const urlCatalog = searchParams.get("catalog") || "";
+  const urlGenre = searchParams.get("genre") || "";
 
   const [provider, setProvider] = useState<"local" | "tmdb" | "anilist">(
     urlCatalog === "tmdb" && kind !== "manga"
@@ -85,9 +88,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         ? "anilist"
         : "local",
   );
-  const [providerResolved, setProviderResolved] = useState(
-    kind === "manga" || Boolean(urlCatalog),
-  );
+  const [providerResolved, setProviderResolved] = useState(Boolean(urlCatalog));
   const providerChosen = useRef(false);
   const lastRouteScopeRef = useRef(`${kind ?? ""}|${urlCatalog}`);
   const loadVersion = useRef(0);
@@ -96,7 +97,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const moodsRef = useRef<MoodDefinition[]>([]);
   moodsRef.current = moods;
   const [selectedMood, setSelectedMood] = useState<string>(urlMood);
-  const [selectedGenre, setSelectedGenre] = useState<string>("");
+  const [selectedGenre, setSelectedGenre] = useState<string>(urlGenre);
   const [availability, setAvailability] = useState<
     "all" | "playable" | "offline" | "metadata_only"
   >("all");
@@ -138,8 +139,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
   useEffect(() => {
     setSelectedMood(urlMood);
+    setSelectedGenre(urlGenre);
     setPage(1);
-  }, [urlMood]);
+  }, [urlMood, urlGenre]);
 
   useEffect(() => {
     setPage(1);
@@ -163,9 +165,23 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     ) {
       setProvider("anilist");
       setProviderResolved(true);
-    } else if (urlCatalog === "local" || kind === "manga") {
+    } else if (urlCatalog === "local") {
       setProvider("local");
       setProviderResolved(true);
+    } else if (kind === "manga") {
+      setProviderResolved(false);
+      void platform
+        .getSettings()
+        .then((settings) => {
+          if (!active || providerChosen.current) return;
+          setProvider(settings.anilistEnabled ? "anilist" : "local");
+        })
+        .catch(() => {
+          if (active) setProvider("local");
+        })
+        .finally(() => {
+          if (active) setProviderResolved(true);
+        });
     } else {
       setProviderResolved(false);
       void platform
@@ -281,6 +297,27 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   }, [providerResolved, loadCatalog]);
 
   const activeMoodObj = moods.find((m) => m.id === selectedMood);
+  function updateFacet(key: "mood" | "genre", value: string) {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+    setPage(1);
+  }
+  function clearFilters() {
+    setSelectedMood("");
+    setSelectedGenre("");
+    setAvailability("all");
+    setPage(1);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("mood");
+      next.delete("genre");
+      return next;
+    });
+  }
 
   return (
     <section className="catalog-page">
@@ -335,13 +372,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         !selectedMood &&
         !selectedGenre &&
         page === 1 &&
-        provider === "tmdb" &&
         Boolean(catalog?.items.length) && (
           <FeaturedHero
             key={kind ?? "all"}
             items={catalog!.items
-              .filter((item) => item.backdropUrl)
-              .slice(0, 3)}
+              .filter((item) => item.backdropUrl || item.posterUrl)
+              .slice(0, 5)}
             compact
             label={
               kind === "anime"
@@ -367,7 +403,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         )}
       </div>
 
-      {moods.length > 0 && (
+      {!isSearchPage && moods.length > 0 && (
         <div
           className="tab-bar"
           role="group"
@@ -380,6 +416,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             aria-pressed={selectedMood === ""}
             onClick={() => {
               setSelectedMood("");
+              updateFacet("mood", "");
               setPage(1);
             }}
           >
@@ -394,6 +431,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               title={m.description}
               onClick={() => {
                 setSelectedMood(selectedMood === m.id ? "" : m.id);
+                updateFacet("mood", selectedMood === m.id ? "" : m.id);
                 setPage(1);
               }}
             >
@@ -420,21 +458,24 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             />
           </div>
 
-          <div className="filter-inline">
-            <span>Genre</span>
-            <Select
-              size="sm"
-              ariaLabel="Genre filter"
-              value={selectedGenre}
-              options={GENRE_OPTIONS}
-              onChange={(val) => {
-                setSelectedGenre(val);
-                setPage(1);
-              }}
-            />
-          </div>
+          {!isSearchPage && (
+            <div className="filter-inline">
+              <span>Genre</span>
+              <Select
+                size="sm"
+                ariaLabel="Genre filter"
+                value={selectedGenre}
+                options={GENRE_OPTIONS}
+                onChange={(val) => {
+                  setSelectedGenre(val);
+                  updateFacet("genre", val);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
 
-          {provider === "local" && (
+          {provider === "local" && !isSearchPage && (
             <>
               <div className="filter-inline">
                 <span>Status</span>
@@ -478,6 +519,41 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           </span>
         )}
       </div>
+
+      {!isSearchPage &&
+        (selectedMood || selectedGenre || availability !== "all") && (
+          <div className="active-filters" aria-label="Active filters">
+            {selectedMood && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMood("");
+                  updateFacet("mood", "");
+                }}
+                aria-label="Remove mood filter"
+              >
+                {activeMoodObj?.label ?? selectedMood}
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+            {selectedGenre && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGenre("");
+                  updateFacet("genre", "");
+                }}
+                aria-label="Remove genre filter"
+              >
+                {selectedGenre}
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="text-link" onClick={clearFilters}>
+              Clear filters
+            </button>
+          </div>
+        )}
 
       {catalog?.notice && (
         <div className="notice-bar" role="status">
@@ -630,6 +706,56 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <p className="attribution-footer">{catalog.attribution}</p>
           )}
         </>
+      ) : !error ? (
+        <div className="empty-block">
+          <Rui className="empty-rui" />
+          <h2>Nothing here yet</h2>
+          <p>
+            {provider === "local"
+              ? kind === "manga"
+                ? "Add a manga archive or image folder from your computer to start reading offline."
+                : "Add a video from your computer, paste a stream link, or choose an online catalog above."
+              : "No titles matched your current search or filters."}
+          </p>
+          <div className="header-actions" style={{ marginTop: 6 }}>
+            {kind === "manga" ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowMangaModal(true)}
+              >
+                <BookOpen
+                  size={15}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
+                Add manga
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowImportModal(true)}
+              >
+                <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Add video
+              </button>
+            )}
+            {provider !== "local" && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  providerChosen.current = true;
+                  setProvider("local");
+                  setPage(1);
+                }}
+              >
+                Back to My Library
+              </button>
+            )}
+          </div>
+        </div>
       ) : null}
 
       {showImportModal && (

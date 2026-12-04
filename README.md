@@ -7,6 +7,8 @@
 ## Key Capabilities
 
 - **Premium discovery interface:** Artwork-led features, poster shelves, quick watchlist saving, responsive title pages and six semantic themes with extensible palette/font tokens. [Design research and theme guide](docs/ui-overhaul-research.md).
+  - Rui, an original anime cinema companion; keyboard-accessible Quick Look previews; mood discovery; movie-night shuffle; and a searchable, sortable collection with poster and compact layouts. [Refinements and feature notes](docs/cinema-refinements.md).
+- **Light novels:** Search AniList novel metadata, import UTF-8 text/Markdown books, and read offline with chapter navigation, saved position, text-size/spacing controls and text export. Includes an original sample story. [Reader and UI update](docs/ui-feedback-and-novels.md).
 - **Local-First by Default:** Launches immediately with zero sign-in or network calls. Stores library entries, watch/read progress, custom playlists, download queue state, and preferences in a local SQLite database (`WAL` mode + foreign keys + transactional migrations).
 - **Online Movie/TV Embeds:** Open **Stream** to enter a TMDB/IMDb ID, or select **Stream on VidSrc** on a supported catalog title. Includes season/episode selection, reload/alternate server, validated progress events, and SQLite resume for catalog-linked sessions. The player loads only on request. [Research, security tradeoffs and limitations](docs/streaming-research.md) · [Local installation](docs/local-setup.md).
 - **Strict Separation of Metadata vs. Playable Sources:**
@@ -62,10 +64,10 @@ npm run tauri:build
 ```powershell
 npm run fmt:check     # cargo fmt --all -- --check
 npm run clippy        # cargo clippy --workspace --all-targets -- -D warnings
-npm run test:rust     # cargo test --workspace (38 tests)
+npm run test:rust     # cargo test --workspace (50 tests)
 npm run typecheck     # tsc --noEmit
 npm run lint          # eslint src
-npm test              # vitest run (18 tests across 11 files)
+npm test              # vitest run (60 tests across 19 files)
 npm run build         # production frontend bundle
 ```
 

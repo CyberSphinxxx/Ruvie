@@ -1,3 +1,4 @@
+import { plainSynopsis } from "../../lib/text";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -20,6 +21,7 @@ import { catalogStreamTarget } from "../streaming/providers";
 import { wideArtwork } from "../../components/Artwork";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
+import { announceLibraryChange } from "../../lib/libraryEvents";
 import { Select } from "../../components/Select";
 import {
   formatLibraryStatus,
@@ -357,7 +359,8 @@ export const DetailsPage: React.FC = () => {
             )}
 
             <p className="details-overview">
-              {item.overview || "No summary has been added for this title yet."}
+              {plainSynopsis(item.overview) ||
+                "No summary has been added for this title yet."}
             </p>
 
             {item.genres.length > 0 && (
@@ -412,7 +415,7 @@ export const DetailsPage: React.FC = () => {
 
               <button
                 type="button"
-                className={`btn${libraryEntry?.isFavorite ? " btn-accent" : ""}`}
+                className={`btn details-favorite${libraryEntry?.isFavorite ? " btn-accent" : ""}`}
                 aria-pressed={Boolean(libraryEntry?.isFavorite)}
                 disabled={mutationBusy}
                 onClick={async () => {
@@ -423,15 +426,14 @@ export const DetailsPage: React.FC = () => {
                   try {
                     const saved = await platform.upsertLibraryEntry({
                       mediaItemId: item.id,
-                      status:
-                        libraryEntry?.status ??
-                        (isManga ? "reading" : "watching"),
+                      status: libraryEntry?.status ?? "unlisted",
                       isFavorite: !(libraryEntry?.isFavorite ?? false),
                       userRating: libraryEntry?.userRating ?? null,
                       notes: libraryEntry?.notes ?? null,
                     });
                     setLibraryEntry(saved);
                     onSavedChange(item.id, true);
+                    announceLibraryChange(item.id, saved);
                     setNotice(
                       saved.isFavorite
                         ? "Added to favorites"
@@ -450,12 +452,16 @@ export const DetailsPage: React.FC = () => {
                   fill={libraryEntry?.isFavorite ? "currentColor" : "none"}
                   aria-hidden="true"
                 />
-                {libraryEntry?.isFavorite ? "Favorited" : "Favorite"}
+                Favorite
               </button>
 
               <Select
                 ariaLabel="Library status"
-                value={libraryEntry?.status ?? ""}
+                value={
+                  libraryEntry?.status === "unlisted"
+                    ? ""
+                    : (libraryEntry?.status ?? "")
+                }
                 options={STATUS_OPTIONS}
                 disabled={mutationBusy}
                 onChange={async (val) => {
@@ -465,25 +471,29 @@ export const DetailsPage: React.FC = () => {
                   setError(null);
                   setNotice(null);
                   try {
-                    if (!status) {
+                    if (!status && !libraryEntry?.isFavorite) {
                       await platform.removeLibraryEntry(item.id);
                       setLibraryEntry(null);
                       onSavedChange(item.id, false);
+                      announceLibraryChange(item.id, null);
                       setNotice(
                         "Removed from your list (files kept on your device)",
                       );
                     } else {
                       const saved = await platform.upsertLibraryEntry({
                         mediaItemId: item.id,
-                        status,
+                        status: status || "unlisted",
                         isFavorite: libraryEntry?.isFavorite ?? false,
                         userRating: libraryEntry?.userRating ?? null,
                         notes: libraryEntry?.notes ?? null,
                       });
                       setLibraryEntry(saved);
                       onSavedChange(item.id, true);
+                      announceLibraryChange(item.id, saved);
                       setNotice(
-                        `Marked as ${formatLibraryStatus(status).toLowerCase()}`,
+                        status
+                          ? `Marked as ${formatLibraryStatus(status).toLowerCase()}`
+                          : "List status cleared. Favorite kept.",
                       );
                     }
                   } catch (err) {

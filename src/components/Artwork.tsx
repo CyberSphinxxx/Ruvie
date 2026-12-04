@@ -25,6 +25,17 @@ export const Artwork: React.FC<{
       {src && !failed && (
         <img
           src={src}
+          srcSet={
+            className === "feature-art" &&
+            src.startsWith("https://image.tmdb.org/t/p/")
+              ? `${wideArtwork(src, "w780")} 780w, ${wideArtwork(src, "w1280")} 1280w, ${wideArtwork(src, "original")} 1920w`
+              : undefined
+          }
+          sizes={
+            className === "feature-art"
+              ? "(max-width: 700px) 100vw, 85vw"
+              : undefined
+          }
           alt=""
           loading={eager ? "eager" : "lazy"}
           decoding="async"

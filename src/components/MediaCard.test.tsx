@@ -30,6 +30,11 @@ describe("poster save action", () => {
         <MediaCard item={item} />
       </MemoryRouter>,
     );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save Test Film to your list" }),
+      ).toBeEnabled(),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Save Test Film to your list" }),
     );

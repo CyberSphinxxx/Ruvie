@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/cinema.css';
+import './styles/premium.css';
+import './styles/refinements.css';
 import { App } from './app/App';
 import { maybeRunNativeSmokeChecks } from './app/smokeRunner';
 
