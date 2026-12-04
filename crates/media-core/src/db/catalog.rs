@@ -458,6 +458,32 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_source_chapter_id(&self, source_id: &str, chapter_id: &str) -> CoreResult<()> {
+        let conn = self.conn();
+        let affected = conn.execute(
+            "UPDATE sources SET chapter_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![chapter_id, now_utc_iso(), source_id],
+        )?;
+        if affected == 0 {
+            return Err(CoreError::SourceUnavailable("Source not found".to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn update_episode_metadata(
+        &self,
+        episode_id: &str,
+        display_label: &str,
+        title: Option<String>,
+    ) -> CoreResult<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE episodes SET display_label = ?1, title = COALESCE(?2, title), updated_at = ?3 WHERE id = ?4",
+            params![display_label, title, now_utc_iso(), episode_id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_media_details(&self, media_item_id: &str) -> CoreResult<MediaDetails> {
         let item = self
             .get_media_item(media_item_id)?

@@ -34,6 +34,45 @@ pub struct HlsProgressUpdate {
     pub total_units: u32,
 }
 
+enum ControlOutcome<T> {
+    Value(T),
+    Paused,
+    Cancelled,
+}
+
+async fn run_with_control<T, Fut>(
+    fut: Fut,
+    control_rx: &mut watch::Receiver<ControlSignal>,
+) -> CoreResult<ControlOutcome<T>>
+where
+    Fut: std::future::Future<Output = CoreResult<T>>,
+{
+    tokio::pin!(fut);
+    loop {
+        match *control_rx.borrow() {
+            ControlSignal::Pause => return Ok(ControlOutcome::Paused),
+            ControlSignal::Cancel => return Ok(ControlOutcome::Cancelled),
+            ControlSignal::Run => {}
+        }
+        tokio::select! {
+            biased;
+            res = control_rx.changed() => {
+                if res.is_err() {
+                    return Ok(ControlOutcome::Paused);
+                }
+                match *control_rx.borrow() {
+                    ControlSignal::Pause => return Ok(ControlOutcome::Paused),
+                    ControlSignal::Cancel => return Ok(ControlOutcome::Cancelled),
+                    ControlSignal::Run => continue,
+                }
+            }
+            val = &mut fut => {
+                return Ok(ControlOutcome::Value(val?));
+            }
+        }
+    }
+}
+
 /// Downloads a clear (unencrypted) HLS VOD playlist and all segments into `dest_dir`,
 /// rewriting a local `index.m3u8` referencing strictly relative local segment filenames
 /// so offline playback makes zero remote requests.
@@ -50,8 +89,25 @@ where
 {
     tokio::fs::create_dir_all(dest_dir).await?;
 
-    let (resolved_url, manifest_text) =
-        fetch_validated_manifest(client, manifest_url, policy).await?;
+    let (resolved_url, manifest_text) = match run_with_control(
+        fetch_validated_manifest(client, manifest_url, policy),
+        control_rx,
+    )
+    .await?
+    {
+        ControlOutcome::Value(v) => v,
+        ControlOutcome::Paused => {
+            return Ok(HlsDownloadExit::Paused {
+                received_bytes: 0,
+                completed_units: 0,
+                total_units: 0,
+            })
+        }
+        ControlOutcome::Cancelled => {
+            let _ = tokio::fs::remove_dir_all(dest_dir).await;
+            return Ok(HlsDownloadExit::Cancelled);
+        }
+    };
 
     // If master playlist, choose highest-bandwidth variant and validate it too
     let (media_url, media_text) = if manifest_text.contains("#EXT-X-STREAM-INF") {
@@ -63,7 +119,25 @@ where
         let variant_abs = resolved_url
             .join(&variant_rel)
             .map_err(|_| CoreError::InvalidInput("Invalid HLS variant URL".to_string()))?;
-        fetch_validated_manifest(client, variant_abs.as_str(), policy).await?
+        match run_with_control(
+            fetch_validated_manifest(client, variant_abs.as_str(), policy),
+            control_rx,
+        )
+        .await?
+        {
+            ControlOutcome::Value(v) => v,
+            ControlOutcome::Paused => {
+                return Ok(HlsDownloadExit::Paused {
+                    received_bytes: 0,
+                    completed_units: 0,
+                    total_units: 0,
+                })
+            }
+            ControlOutcome::Cancelled => {
+                let _ = tokio::fs::remove_dir_all(dest_dir).await;
+                return Ok(HlsDownloadExit::Cancelled);
+            }
+        }
     } else {
         (resolved_url, manifest_text)
     };
@@ -87,10 +161,22 @@ where
             continue;
         }
         if line.starts_with('#') {
-            // Strip #EXT-X-MAP if remote URI not yet rewritten? Support fMP4 init segment safely!
-            if line.to_ascii_uppercase().starts_with("#EXT-X-MAP:") {
+            let upper = line.to_ascii_uppercase();
+            if upper.starts_with("#EXT-X-MAP:") {
                 return Err(CoreError::UnsupportedFormat(
                     "HLS #EXT-X-MAP fMP4 init segments are not supported in v1 offline rewriter"
+                        .to_string(),
+                ));
+            }
+            if upper.starts_with("#EXT-X-BYTERANGE") {
+                return Err(CoreError::UnsupportedFormat(
+                    "HLS #EXT-X-BYTERANGE playlists are not supported in v1 offline rewriter"
+                        .to_string(),
+                ));
+            }
+            if upper.starts_with("#EXT-X-MEDIA:") && upper.contains("URI=") {
+                return Err(CoreError::UnsupportedFormat(
+                    "HLS external #EXT-X-MEDIA URI renditions are not supported in v1 offline rewriter"
                         .to_string(),
                 ));
             }
@@ -159,21 +245,42 @@ where
             }
         }
 
-        let (_, resp) = safe_get_with_redirects(client, seg_url.as_str(), policy, &[]).await?;
-        if !resp.status().is_success() {
-            return Err(CoreError::SourceUnavailable(format!(
-                "HLS segment '{}' returned HTTP {}",
-                local_name,
-                resp.status().as_u16()
-            )));
-        }
-
-        let bytes = read_bounded_bytes(
-            resp,
-            MAX_HLS_SEGMENT_BYTES,
-            &format!("HLS segment '{}'", local_name),
+        let local_name_ref = local_name.clone();
+        let bytes = match run_with_control(
+            async {
+                let (_, resp) =
+                    safe_get_with_redirects(client, seg_url.as_str(), policy, &[]).await?;
+                if !resp.status().is_success() {
+                    return Err(CoreError::SourceUnavailable(format!(
+                        "HLS segment '{}' returned HTTP {}",
+                        local_name_ref,
+                        resp.status().as_u16()
+                    )));
+                }
+                read_bounded_bytes(
+                    resp,
+                    MAX_HLS_SEGMENT_BYTES,
+                    &format!("HLS segment '{}'", local_name_ref),
+                )
+                .await
+            },
+            control_rx,
         )
-        .await?;
+        .await?
+        {
+            ControlOutcome::Value(b) => b,
+            ControlOutcome::Paused => {
+                return Ok(HlsDownloadExit::Paused {
+                    received_bytes: total_bytes,
+                    completed_units,
+                    total_units,
+                });
+            }
+            ControlOutcome::Cancelled => {
+                let _ = tokio::fs::remove_dir_all(dest_dir).await;
+                return Ok(HlsDownloadExit::Cancelled);
+            }
+        };
         if bytes.is_empty() {
             return Err(CoreError::SourceUnavailable(format!(
                 "HLS segment '{}' was empty",

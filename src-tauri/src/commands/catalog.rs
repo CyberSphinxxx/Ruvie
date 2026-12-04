@@ -41,7 +41,13 @@ pub async fn catalog_browse(
                 .filter(|s| !s.is_empty());
             state
                 .anilist
-                .search(q, kind, query.page.unwrap_or(1))
+                .search(
+                    q,
+                    kind,
+                    query.page.unwrap_or(1),
+                    query.genre.as_deref(),
+                    query.mood.as_deref(),
+                )
                 .await
                 .map_err(ApiError::from)
         }
@@ -88,6 +94,8 @@ pub async fn catalog_search(
                 Some(query.as_str()),
                 kind.unwrap_or(MediaKind::Anime),
                 page.unwrap_or(1),
+                None,
+                None,
             )
             .await
             .map_err(ApiError::from),

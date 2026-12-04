@@ -572,13 +572,25 @@ pub fn open_manga_chapter(
         .get_source(source_id)?
         .ok_or_else(|| CoreError::SourceUnavailable("Manga source not found".to_string()))?;
 
-    let details = db.get_media_details(&source.media_item_id)?;
+    let mut details = db.get_media_details(&source.media_item_id)?;
     let chapter_id = if let Some(ref cid) = source.chapter_id {
         cid.clone()
-    } else if let Some(first) = details.chapters.first() {
-        first.id.clone()
     } else {
-        let created = db.add_chapter(&source.media_item_id, None, "Chapter 1", None, None, 1)?;
+        let fallback_label = source
+            .label
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("Chapter {}", details.chapters.len() + 1));
+        let created = db.add_chapter(
+            &source.media_item_id,
+            None,
+            &fallback_label,
+            None,
+            None,
+            (details.chapters.len() + 1) as i32,
+        )?;
+        db.update_source_chapter_id(&source.id, &created.id)?;
+        details = db.get_media_details(&source.media_item_id)?;
         created.id
     };
     let chapter_label = details
@@ -629,7 +641,18 @@ pub fn open_manga_chapter(
                 hasher.update(meta.len().to_le_bytes());
                 hasher.update(modified_ns.to_le_bytes());
                 let fp = hex::encode(&hasher.finalize()[..6]);
-                let extract_dir = manga_cache_dir.join(format!("{}_{}", source.id, fp));
+                let active_dir_name = format!("{}_{}", source.id, fp);
+                let prefix = format!("{}_", source.id);
+                if let Ok(entries) = std::fs::read_dir(manga_cache_dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name_str = name.to_string_lossy();
+                        if name_str.starts_with(&prefix) && name_str != active_dir_name {
+                            let _ = std::fs::remove_dir_all(entry.path());
+                        }
+                    }
+                }
+                let extract_dir = manga_cache_dir.join(&active_dir_name);
                 let names = if extract_dir.is_dir() {
                     match index_manga_directory(&extract_dir) {
                         Ok(existing) => existing,
@@ -1122,5 +1145,126 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(ltr_prefs.reading_direction.as_deref(), Some("ltr"));
+    }
+
+    #[test]
+    fn chapterless_sources_receive_distinct_chapters_and_prune_stale_cbz_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory().unwrap();
+        let reg = ScopedMediaRegistry::new();
+        let cache = tmp.path().join("manga_cache");
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let manga = db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Manga,
+                title: "Two Chapter Series".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: None,
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Local,
+                external_ref: None,
+            })
+            .unwrap();
+
+        let dir_a = tmp.path().join("dir_a");
+        let dir_b = tmp.path().join("dir_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::write(dir_a.join("01.png"), minimal_valid_png()).unwrap();
+        std::fs::write(dir_b.join("01.png"), minimal_valid_png()).unwrap();
+
+        let now = now_utc_iso();
+        db.insert_source(&MediaSource {
+            id: "src-a".to_string(),
+            media_item_id: manga.id.clone(),
+            episode_id: None,
+            chapter_id: None,
+            source_kind: SourceKind::LocalMangaDir,
+            provider_id: "local_file".to_string(),
+            locator: dir_a.to_string_lossy().to_string(),
+            mime_type: None,
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: false,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Chapter 1".to_string()),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db.insert_source(&MediaSource {
+            id: "src-b".to_string(),
+            media_item_id: manga.id.clone(),
+            episode_id: None,
+            chapter_id: None,
+            source_kind: SourceKind::LocalMangaDir,
+            provider_id: "local_file".to_string(),
+            locator: dir_b.to_string_lossy().to_string(),
+            mime_type: None,
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: false,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Chapter 2".to_string()),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+
+        let v_a = open_manga_chapter(&db, &reg, &cache, "src-a").unwrap();
+        let v_b = open_manga_chapter(&db, &reg, &cache, "src-b").unwrap();
+        assert_ne!(v_a.chapter_id, v_b.chapter_id);
+        assert_eq!(
+            db.get_source("src-a").unwrap().unwrap().chapter_id,
+            Some(v_a.chapter_id)
+        );
+        assert_eq!(
+            db.get_source("src-b").unwrap().unwrap().chapter_id,
+            Some(v_b.chapter_id)
+        );
+
+        // Opening a CBZ prunes older cache entries matching `{source.id}_*`
+        let cbz_path = tmp.path().join("chapter.cbz");
+        {
+            let f = std::fs::File::create(&cbz_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("01.png", opts).unwrap();
+            zw.write_all(&minimal_valid_png()).unwrap();
+            zw.finish().unwrap();
+        }
+        let stale_dir = cache.join("src-cbz_oldhash");
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        db.insert_source(&MediaSource {
+            id: "src-cbz".to_string(),
+            media_item_id: manga.id,
+            episode_id: None,
+            chapter_id: None,
+            source_kind: SourceKind::LocalCbz,
+            provider_id: "local_file".to_string(),
+            locator: cbz_path.to_string_lossy().to_string(),
+            mime_type: Some("application/vnd.comicbook+zip".to_string()),
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: false,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Chapter 3".to_string()),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+        .unwrap();
+        let _ = open_manga_chapter(&db, &reg, &cache, "src-cbz").unwrap();
+        assert!(
+            !stale_dir.exists(),
+            "Stale CBZ cache directory must be pruned"
+        );
     }
 }

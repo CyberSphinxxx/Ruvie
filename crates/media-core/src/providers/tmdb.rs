@@ -196,7 +196,7 @@ impl TmdbMetadataProvider {
                 encoded,
                 page.max(1)
             ),
-            Some(MediaKind::Series) => format!(
+            Some(MediaKind::Series | MediaKind::Anime) => format!(
                 "/search/tv?query={}&include_adult=false&language=en-US&page={}",
                 encoded,
                 page.max(1)
@@ -211,11 +211,17 @@ impl TmdbMetadataProvider {
         let raw: TmdbListResponse = self.fetch_json(&endpoint).await?;
         let mut items = Vec::new();
         for r in raw.results {
+            if r.media_type
+                .as_deref()
+                .is_some_and(|mt| mt != "movie" && mt != "tv")
+            {
+                continue;
+            }
             let inferred_kind = match (kind, r.media_type.as_deref()) {
                 (Some(k), _) => k,
                 (None, Some("movie")) => MediaKind::Movie,
                 (None, Some("tv")) => MediaKind::Series,
-                (None, Some(_)) => continue, // skip person results
+                (None, Some(_)) => continue, // skip non-video results
                 (None, None) => {
                     if r.title.is_some() {
                         MediaKind::Movie
@@ -257,40 +263,25 @@ impl TmdbMetadataProvider {
             "/discover/tv"
         };
 
-        let mut genre_ids: Vec<u32> = Vec::new();
-        if let Some(m) = mood.and_then(find_mood) {
-            genre_ids.extend(if is_movie {
-                m.tmdb_movie_genre_ids
-            } else {
-                m.tmdb_tv_genre_ids
-            });
-        }
-        if let Some(g_name) = genre.map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some(gid) = lookup_tmdb_genre_id(g_name, is_movie) {
-                genre_ids.push(gid);
-            }
-        }
-        if kind == MediaKind::Anime && !genre_ids.contains(&16) {
-            genre_ids.push(16); // Animation genre
-        }
+        let (with_genres, post_filter_any_ids) = build_tmdb_browse_filter(kind, mood, genre);
 
         let mut endpoint = format!(
             "{}?include_adult=false&language=en-US&sort_by=popularity.desc&page={}",
             path_prefix,
             page.max(1)
         );
-        if !genre_ids.is_empty() {
-            let joined = genre_ids
-                .iter()
-                .map(|id| id.to_string())
-                .collect::<Vec<_>>()
-                .join("|");
+        if let Some(joined) = with_genres {
             endpoint.push_str(&format!("&with_genres={}", joined));
         }
 
         let raw: TmdbListResponse = self.fetch_json(&endpoint).await?;
         let mut items = Vec::new();
         for r in raw.results {
+            if let Some(ref any_ids) = post_filter_any_ids {
+                if !r.genre_ids.iter().any(|g| any_ids.contains(g)) {
+                    continue;
+                }
+            }
             if let Some(item) = self.normalize_and_upsert(r, kind)? {
                 items.push(item);
             }
@@ -314,12 +305,9 @@ impl TmdbMetadataProvider {
                 "Invalid TMDB media identifier".to_string(),
             ));
         }
-        let ns = if kind == MediaKind::Movie {
-            "movie"
-        } else {
-            "tv"
-        };
-        let endpoint = format!("/{}/{}?language=en-US", ns, clean_id);
+        let api_ns = tmdb_api_namespace(kind);
+        let ext_ns = tmdb_external_namespace(kind);
+        let endpoint = format!("/{}/{}?language=en-US", api_ns, clean_id);
         let raw: TmdbDetailResponse = self.fetch_json(&endpoint).await?;
         let title = raw
             .title
@@ -345,7 +333,7 @@ impl TmdbMetadataProvider {
                 .map(|p| format!("{}/w780{}", TMDB_IMAGE_BASE, p)),
             genres: raw.genres.into_iter().map(|g| g.name).collect(),
             origin: MediaOrigin::Tmdb,
-            external_ref: Some(("tmdb".to_string(), ns.to_string(), raw.id.to_string())),
+            external_ref: Some(("tmdb".to_string(), ext_ns.to_string(), raw.id.to_string())),
         };
         self.db.upsert_media_item(&new_item)
     }
@@ -359,7 +347,7 @@ impl TmdbMetadataProvider {
             return Ok(None);
         };
         let is_movie = kind == MediaKind::Movie;
-        let ns = if is_movie { "movie" } else { "tv" };
+        let ext_ns = tmdb_external_namespace(kind);
         let year = raw
             .release_date
             .or(raw.first_air_date)
@@ -392,9 +380,95 @@ impl TmdbMetadataProvider {
                 .map(|p| format!("{}/w780{}", TMDB_IMAGE_BASE, p)),
             genres,
             origin: MediaOrigin::Tmdb,
-            external_ref: Some(("tmdb".to_string(), ns.to_string(), raw.id.to_string())),
+            external_ref: Some(("tmdb".to_string(), ext_ns.to_string(), raw.id.to_string())),
         })?;
         Ok(Some(item))
+    }
+}
+
+fn tmdb_api_namespace(kind: MediaKind) -> &'static str {
+    if kind == MediaKind::Movie {
+        "movie"
+    } else {
+        "tv"
+    }
+}
+
+/// Separate `"tv_anime"` namespace prevents TMDB Anime browse/details from overwriting
+/// Series (`"tv"`) items while keeping `MediaKind::Anime` outside VidSrc streaming.
+fn tmdb_external_namespace(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Movie => "movie",
+        MediaKind::Series => "tv",
+        MediaKind::Anime => "tv_anime",
+        MediaKind::Manga => "manga",
+    }
+}
+
+fn build_tmdb_browse_filter(
+    kind: MediaKind,
+    mood: Option<&str>,
+    genre: Option<&str>,
+) -> (Option<String>, Option<Vec<u32>>) {
+    let is_movie = kind == MediaKind::Movie;
+    let mood_ids: Vec<u32> = mood
+        .and_then(find_mood)
+        .map(|m| {
+            if is_movie {
+                m.tmdb_movie_genre_ids
+            } else {
+                m.tmdb_tv_genre_ids
+            }
+        })
+        .unwrap_or_default();
+    let explicit_gid = genre
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|g_name| lookup_tmdb_genre_id(g_name, is_movie));
+
+    if kind == MediaKind::Anime {
+        let mut required = vec![16u32];
+        if let Some(gid) = explicit_gid {
+            if !required.contains(&gid) {
+                required.push(gid);
+            }
+        }
+        let mut post_filter = None;
+        if mood_ids.len() == 1 {
+            if !required.contains(&mood_ids[0]) {
+                required.push(mood_ids[0]);
+            }
+        } else if mood_ids.len() > 1 {
+            post_filter = Some(mood_ids);
+        }
+        let joined = required
+            .iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        return (Some(joined), post_filter);
+    }
+
+    match (explicit_gid, mood_ids.is_empty()) {
+        (Some(gid), false) => {
+            if mood_ids.contains(&gid) {
+                (Some(gid.to_string()), None)
+            } else if mood_ids.len() == 1 {
+                (Some(format!("{},{}", gid, mood_ids[0])), None)
+            } else {
+                (Some(gid.to_string()), Some(mood_ids))
+            }
+        }
+        (Some(gid), true) => (Some(gid.to_string()), None),
+        (None, false) => {
+            let joined = mood_ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join("|");
+            (Some(joined), None)
+        }
+        (None, true) => (None, None),
     }
 }
 
@@ -513,6 +587,83 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err_inj.code(), ErrorCode::InvalidInput);
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tmdb_anime_namespace_isolation_filter_and_search_type() {
+        assert_eq!(
+            build_tmdb_browse_filter(MediaKind::Anime, None, None),
+            (Some("16".to_string()), None)
+        );
+        assert_eq!(
+            build_tmdb_browse_filter(MediaKind::Anime, Some("exciting"), Some("Drama")),
+            (Some("16,18,10759".to_string()), None)
+        );
+        assert_eq!(
+            build_tmdb_browse_filter(MediaKind::Anime, Some("dark"), None),
+            (Some("16".to_string()), Some(vec![80, 9648]))
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                req.contains("GET /search/tv?"),
+                "Anime search must hit /search/tv, got: {}",
+                req
+            );
+            let body = r#"{"page":1,"total_pages":1,"total_results":2,"results":[{"id":1399,"media_type":"person","name":"Person Entry"},{"id":37854,"name":"One Piece Anime","first_air_date":"1999-10-20","genre_ids":[16,10759]}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let vault = Arc::new(MemoryTestVault::new());
+        let creds = Arc::new(CredentialService::new(vault, db.clone()));
+        creds
+            .set_credential("tmdb", "FAKE_TEST_KEY_0002".to_string())
+            .unwrap();
+
+        let provider =
+            TmdbMetadataProvider::with_base_url(creds, db.clone(), format!("http://{}", addr));
+
+        // Seed Series with TMDB TV ID 37854 first
+        let series_item = db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Series,
+                title: "One Piece Series".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2023),
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Tmdb,
+                external_ref: Some(("tmdb".into(), "tv".into(), "37854".into())),
+            })
+            .unwrap();
+
+        // Searching as Anime uses "tv_anime" external_ref namespace and skips "person" rows
+        let anime_page = provider
+            .search("One Piece", Some(MediaKind::Anime), 1)
+            .await
+            .unwrap();
+        assert_eq!(anime_page.items.len(), 1);
+        assert_eq!(anime_page.items[0].kind, MediaKind::Anime);
+        assert_ne!(anime_page.items[0].id, series_item.id);
+        assert!(db.prepare_stream(&series_item.id, Some(1), Some(1)).is_ok());
 
         server.await.unwrap();
     }

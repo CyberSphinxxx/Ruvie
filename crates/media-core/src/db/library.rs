@@ -89,8 +89,8 @@ impl Database {
                 ON CONFLICT(media_item_id) DO UPDATE SET
                     status = excluded.status,
                     is_favorite = excluded.is_favorite,
-                    user_rating = excluded.user_rating,
-                    notes = excluded.notes,
+                    user_rating = COALESCE(excluded.user_rating, library_entries.user_rating),
+                    notes = COALESCE(excluded.notes, library_entries.notes),
                     updated_at = excluded.updated_at
                 "#,
                 params![
@@ -107,15 +107,8 @@ impl Database {
 
         let _ = self.record_sync_change("library_entry", &req.media_item_id);
 
-        Ok(LibraryEntry {
-            media_item_id: req.media_item_id.clone(),
-            status: req.status,
-            is_favorite: req.is_favorite,
-            user_rating: req.user_rating,
-            notes: req.notes.clone(),
-            added_at,
-            updated_at: now,
-        })
+        self.get_library_entry(&req.media_item_id)?
+            .ok_or_else(|| CoreError::Internal("Failed to read saved library entry".to_string()))
     }
 
     pub fn get_library_entry(&self, media_item_id: &str) -> CoreResult<Option<LibraryEntry>> {

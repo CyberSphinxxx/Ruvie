@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::Database;
 use crate::domain::now_utc_iso;
 use crate::error::{CoreError, CoreResult};
+use crate::providers::url_guard::read_bounded_bytes;
 
 pub const VAULT_SERVICE_NAME: &str = "com.ruvie.app";
 pub const SUPPORTED_PROVIDERS: &[&str] = &["tmdb", "anilist"];
@@ -331,6 +332,7 @@ impl CredentialService {
         candidate_secret: Option<String>,
     ) -> CoreResult<CredentialTestResult> {
         let provider = Self::normalize_provider(provider)?;
+        let is_saved_secret = candidate_secret.is_none();
         let secret = match candidate_secret {
             Some(raw) => SecretString::new(raw)?,
             None => self.get_secret_internal(provider)?.ok_or_else(|| {
@@ -363,9 +365,11 @@ impl CredentialService {
 
                 let status = resp.status().as_u16();
                 if resp.status().is_success() {
-                    let mut meta = self.load_meta(provider);
-                    meta.last_validated_at = Some(checked_at.clone());
-                    let _ = self.save_meta(provider, &meta);
+                    if is_saved_secret {
+                        let mut meta = self.load_meta(provider);
+                        meta.last_validated_at = Some(checked_at.clone());
+                        let _ = self.save_meta(provider, &meta);
+                    }
                     Ok(CredentialTestResult {
                         provider: provider.to_string(),
                         valid: true,
@@ -409,9 +413,31 @@ impl CredentialService {
                     })?;
                 let status = resp.status().as_u16();
                 if resp.status().is_success() {
-                    let mut meta = self.load_meta(provider);
-                    meta.last_validated_at = Some(checked_at.clone());
-                    let _ = self.save_meta(provider, &meta);
+                    let bytes =
+                        read_bounded_bytes(resp, 64 * 1024, "AniList verification response")
+                            .await?;
+                    let json: serde_json::Value =
+                        serde_json::from_slice(&bytes).unwrap_or_default();
+                    let has_errors = json
+                        .get("errors")
+                        .and_then(|e| e.as_array())
+                        .is_some_and(|arr| !arr.is_empty());
+                    let viewer_id = json.pointer("/data/Viewer/id").and_then(|v| v.as_u64());
+                    if has_errors || viewer_id.is_none() {
+                        return Ok(CredentialTestResult {
+                            provider: provider.to_string(),
+                            valid: false,
+                            status_code: Some(status),
+                            message: "AniList did not recognize the personal access token."
+                                .to_string(),
+                            checked_at,
+                        });
+                    }
+                    if is_saved_secret {
+                        let mut meta = self.load_meta(provider);
+                        meta.last_validated_at = Some(checked_at.clone());
+                        let _ = self.save_meta(provider, &meta);
+                    }
                     Ok(CredentialTestResult {
                         provider: provider.to_string(),
                         valid: true,
@@ -616,6 +642,63 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(rl.code(), ErrorCode::RateLimit);
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn candidate_test_does_not_stamp_saved_meta_and_anilist_checks_viewer_json() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // 1. TMDB 200 OK
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut b1 = vec![0u8; 4096];
+            let _ = s1.read(&mut b1).await.unwrap();
+            s1.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\n\r\n{\"success\":true}",
+            )
+            .await
+            .unwrap();
+            drop(s1);
+
+            // 2. AniList HTTP 200 with GraphQL errors / null Viewer
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let mut b2 = vec![0u8; 4096];
+            let _ = s2.read(&mut b2).await.unwrap();
+            let gql_err = r#"{"data":{"Viewer":null},"errors":[{"message":"Invalid token"}]}"#;
+            let resp2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                gql_err.len(),
+                gql_err
+            );
+            s2.write_all(resp2.as_bytes()).await.unwrap();
+        });
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let vault = Arc::new(MemoryTestVault::new());
+        let base = format!("http://{}", addr);
+        let svc = CredentialService::with_endpoints(vault, db, base.clone(), base);
+
+        svc.set_credential("tmdb", "SAVED_TOKEN_1234".to_string())
+            .unwrap();
+        assert!(svc.get_status("tmdb").unwrap().last_validated_at.is_none());
+
+        // Testing a candidate secret must NOT mutate saved meta.last_validated_at
+        let cand_res = svc
+            .test_credential("tmdb", Some("UNSAVED_CANDIDATE".to_string()))
+            .await
+            .unwrap();
+        assert!(cand_res.valid);
+        assert!(svc.get_status("tmdb").unwrap().last_validated_at.is_none());
+
+        // AniList HTTP 200 with null Viewer / GraphQL errors must return valid = false
+        let al_res = svc
+            .test_credential("anilist", Some("BAD_AL_TOKEN".to_string()))
+            .await
+            .unwrap();
+        assert!(!al_res.valid);
 
         server.await.unwrap();
     }

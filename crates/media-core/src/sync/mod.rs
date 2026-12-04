@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -13,6 +13,25 @@ pub const SYNC_SCHEMA_VERSION: u32 = 1;
 const MAX_IMPORT_BYTES: usize = 10 * 1024 * 1024;
 const MAX_IMPORT_ITEMS: usize = 10_000;
 
+fn sanitize_portable_artwork_url(raw: Option<String>) -> Option<String> {
+    let url = raw?;
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 512
+        || trimmed.contains(['?', '#', '@'])
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    if trimmed.starts_with("https://image.tmdb.org/t/p/")
+        || trimmed.starts_with("https://s4.anilist.co/")
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
 /// Strictly allowlisted, portable, cloud-ready DTO for user-owned library state (R14).
 /// NEVER includes credentials, vault hints, local device file paths, signed URLs, or media bytes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,10 +41,16 @@ pub struct SyncEnvelopeV1 {
     pub exported_at: String,
     pub media_items: Vec<PortableMediaItemDto>,
     pub external_refs: Vec<ExternalRef>,
+    #[serde(default)]
+    pub episodes: Vec<PortableEpisodeDto>,
+    #[serde(default)]
+    pub chapters: Vec<PortableChapterDto>,
     pub library_entries: Vec<LibraryEntry>,
     pub playlists: Vec<PortablePlaylistDto>,
     pub watch_progress: Vec<WatchProgress>,
     pub read_progress: Vec<ReadProgress>,
+    #[serde(default)]
+    pub stream_sessions: Vec<PortableStreamSessionDto>,
     pub tombstones: Vec<SyncTombstoneDto>,
 }
 
@@ -39,10 +64,52 @@ pub struct PortableMediaItemDto {
     pub overview: Option<String>,
     pub release_year: Option<i32>,
     pub runtime_minutes: Option<i32>,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub backdrop_url: Option<String>,
     pub genres: Vec<String>,
     pub origin: MediaOrigin,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortableEpisodeDto {
+    pub id: String,
+    pub media_item_id: String,
+    pub season_number: Option<i32>,
+    pub episode_number: Option<i32>,
+    pub display_label: String,
+    pub title: Option<String>,
+    pub duration_seconds: Option<f64>,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortableChapterDto {
+    pub id: String,
+    pub media_item_id: String,
+    pub volume_label: Option<String>,
+    pub chapter_label: String,
+    pub title: Option<String>,
+    pub page_count: Option<i32>,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortableStreamSessionDto {
+    pub media_item_id: String,
+    pub episode_key: String,
+    pub season_number: Option<i32>,
+    pub episode_number: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,14 +159,16 @@ pub fn build_sync_envelope(db: &Database) -> CoreResult<SyncEnvelopeV1> {
     let media_items = {
         let mut stmt = conn.prepare(
             "SELECT id, kind, title, original_title, overview, release_year, runtime_minutes,
-                    genres_json, origin, created_at, updated_at
+                    poster_url, backdrop_url, genres_json, origin, created_at, updated_at
              FROM media_items ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
                 let kind_str: String = r.get(1)?;
-                let genres_raw: String = r.get(7)?;
-                let origin_str: String = r.get(8)?;
+                let poster_raw: Option<String> = r.get(7)?;
+                let backdrop_raw: Option<String> = r.get(8)?;
+                let genres_raw: String = r.get(9)?;
+                let origin_str: String = r.get(10)?;
                 Ok(PortableMediaItemDto {
                     id: r.get(0)?,
                     kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Movie),
@@ -108,10 +177,61 @@ pub fn build_sync_envelope(db: &Database) -> CoreResult<SyncEnvelopeV1> {
                     overview: r.get(4)?,
                     release_year: r.get(5)?,
                     runtime_minutes: r.get(6)?,
+                    poster_url: sanitize_portable_artwork_url(poster_raw),
+                    backdrop_url: sanitize_portable_artwork_url(backdrop_raw),
                     genres: serde_json::from_str(&genres_raw).unwrap_or_default(),
                     origin: MediaOrigin::parse(&origin_str),
-                    created_at: r.get(9)?,
-                    updated_at: r.get(10)?,
+                    created_at: r.get(11)?,
+                    updated_at: r.get(12)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+
+    let episodes = {
+        let mut stmt = conn.prepare(
+            "SELECT id, media_item_id, season_number, episode_number, display_label,
+                    title, duration_seconds, sort_order, created_at, updated_at
+             FROM episodes ORDER BY sort_order ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(PortableEpisodeDto {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    season_number: r.get(2)?,
+                    episode_number: r.get(3)?,
+                    display_label: r.get(4)?,
+                    title: r.get(5)?,
+                    duration_seconds: r.get(6)?,
+                    sort_order: r.get(7)?,
+                    created_at: r.get(8)?,
+                    updated_at: r.get(9)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+
+    let chapters = {
+        let mut stmt = conn.prepare(
+            "SELECT id, media_item_id, volume_label, chapter_label, title,
+                    page_count, sort_order, created_at, updated_at
+             FROM chapters ORDER BY sort_order ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(PortableChapterDto {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    volume_label: r.get(2)?,
+                    chapter_label: r.get(3)?,
+                    title: r.get(4)?,
+                    page_count: r.get(5)?,
+                    sort_order: r.get(6)?,
+                    created_at: r.get(7)?,
+                    updated_at: r.get(8)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -242,6 +362,23 @@ pub fn build_sync_envelope(db: &Database) -> CoreResult<SyncEnvelopeV1> {
         rows
     };
 
+    let stream_sessions = {
+        let mut stmt = conn.prepare(
+            "SELECT media_item_id, episode_key, season_number, episode_number FROM stream_sessions",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(PortableStreamSessionDto {
+                    media_item_id: r.get(0)?,
+                    episode_key: r.get(1)?,
+                    season_number: r.get(2)?,
+                    episode_number: r.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+
     let tombstones = {
         let mut stmt = conn.prepare(
             "SELECT entity_type, entity_id, mutation_id, deleted_at FROM sync_tombstones ORDER BY deleted_at ASC",
@@ -264,10 +401,13 @@ pub fn build_sync_envelope(db: &Database) -> CoreResult<SyncEnvelopeV1> {
         exported_at: now_utc_iso(),
         media_items,
         external_refs,
+        episodes,
+        chapters,
         library_entries,
         playlists,
         watch_progress,
         read_progress,
+        stream_sessions,
         tombstones,
     })
 }
@@ -294,7 +434,10 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             envelope.schema_version, SYNC_SCHEMA_VERSION
         )));
     }
-    if envelope.media_items.len() > MAX_IMPORT_ITEMS || envelope.playlists.len() > MAX_IMPORT_ITEMS
+    if envelope.media_items.len() > MAX_IMPORT_ITEMS
+        || envelope.episodes.len() > MAX_IMPORT_ITEMS
+        || envelope.chapters.len() > MAX_IMPORT_ITEMS
+        || envelope.playlists.len() > MAX_IMPORT_ITEMS
     {
         return Err(CoreError::InvalidInput(
             "Library export exceeds safety item count limits".to_string(),
@@ -311,15 +454,19 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             ));
         }
         let genres_json = serde_json::to_string(&m.genres).unwrap_or_else(|_| "[]".to_string());
+        let poster_url = sanitize_portable_artwork_url(m.poster_url.clone());
+        let backdrop_url = sanitize_portable_artwork_url(m.backdrop_url.clone());
         tx.execute(
             r#"
             INSERT INTO media_items (
                 id, kind, title, original_title, overview, release_year, runtime_minutes,
-                genres_json, origin, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                poster_url, backdrop_url, genres_json, origin, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 overview = COALESCE(excluded.overview, media_items.overview),
+                poster_url = COALESCE(excluded.poster_url, media_items.poster_url),
+                backdrop_url = COALESCE(excluded.backdrop_url, media_items.backdrop_url),
                 genres_json = excluded.genres_json,
                 updated_at = excluded.updated_at
             "#,
@@ -331,6 +478,8 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
                 m.overview,
                 m.release_year,
                 m.runtime_minutes,
+                poster_url,
+                backdrop_url,
                 genres_json,
                 m.origin.as_str(),
                 m.created_at,
@@ -344,6 +493,104 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
             "INSERT OR IGNORE INTO external_refs (id, media_item_id, provider, namespace, external_id)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![er.id, er.media_item_id, er.provider, er.namespace, er.external_id],
+        );
+    }
+
+    for ep in &envelope.episodes {
+        if ep.id.trim().is_empty() || ep.display_label.trim().is_empty() {
+            continue;
+        }
+        let parent_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE id = ?1",
+            params![ep.media_item_id],
+            |r| r.get(0),
+        )?;
+        if parent_exists == 0 {
+            continue;
+        }
+        tx.execute(
+            r#"
+            INSERT INTO episodes (
+                id, media_item_id, season_number, episode_number, display_label,
+                title, duration_seconds, sort_order, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(id) DO UPDATE SET
+                season_number = COALESCE(excluded.season_number, episodes.season_number),
+                episode_number = COALESCE(excluded.episode_number, episodes.episode_number),
+                display_label = excluded.display_label,
+                title = COALESCE(excluded.title, episodes.title),
+                duration_seconds = COALESCE(excluded.duration_seconds, episodes.duration_seconds),
+                sort_order = excluded.sort_order,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                ep.id,
+                ep.media_item_id,
+                ep.season_number,
+                ep.episode_number,
+                ep.display_label.trim(),
+                ep.title,
+                ep.duration_seconds,
+                ep.sort_order,
+                ep.created_at,
+                ep.updated_at,
+            ],
+        )?;
+    }
+
+    for ch in &envelope.chapters {
+        if ch.id.trim().is_empty() || ch.chapter_label.trim().is_empty() {
+            continue;
+        }
+        let parent_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE id = ?1",
+            params![ch.media_item_id],
+            |r| r.get(0),
+        )?;
+        if parent_exists == 0 {
+            continue;
+        }
+        tx.execute(
+            r#"
+            INSERT INTO chapters (
+                id, media_item_id, volume_label, chapter_label, title,
+                page_count, sort_order, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT(id) DO UPDATE SET
+                volume_label = COALESCE(excluded.volume_label, chapters.volume_label),
+                chapter_label = excluded.chapter_label,
+                title = COALESCE(excluded.title, chapters.title),
+                page_count = COALESCE(excluded.page_count, chapters.page_count),
+                sort_order = excluded.sort_order,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                ch.id,
+                ch.media_item_id,
+                ch.volume_label,
+                ch.chapter_label.trim(),
+                ch.title,
+                ch.page_count,
+                ch.sort_order,
+                ch.created_at,
+                ch.updated_at,
+            ],
+        )?;
+    }
+
+    for ss in &envelope.stream_sessions {
+        let parent_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE id = ?1",
+            params![ss.media_item_id],
+            |r| r.get(0),
+        )?;
+        if parent_exists == 0 {
+            continue;
+        }
+        let _ = tx.execute(
+            "INSERT OR IGNORE INTO stream_sessions (media_item_id, episode_key, season_number, episode_number)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![ss.media_item_id, ss.episode_key, ss.season_number, ss.episode_number],
         );
     }
 
@@ -434,41 +681,125 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
 
     let mut wp_imported = 0usize;
     for wp in &envelope.watch_progress {
-        if wp.episode_id.is_none()
-            && wp.position_seconds.is_finite()
-            && wp.position_seconds >= 0.0
-            && wp.duration_seconds.is_finite()
-            && wp.duration_seconds >= 0.0
+        if !wp.position_seconds.is_finite()
+            || wp.position_seconds < 0.0
+            || !wp.duration_seconds.is_finite()
+            || wp.duration_seconds < 0.0
         {
-            let parent_exists: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM media_items WHERE id = ?1",
-                params![wp.media_item_id],
+            continue;
+        }
+        let parent_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM media_items WHERE id = ?1",
+            params![wp.media_item_id],
+            |r| r.get(0),
+        )?;
+        if parent_exists == 0 {
+            continue;
+        }
+        if let Some(ref ep_id) = wp.episode_id {
+            let ep_exists: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM episodes WHERE id = ?1 AND media_item_id = ?2",
+                params![ep_id, wp.media_item_id],
                 |r| r.get(0),
             )?;
-            if parent_exists == 0 {
+            if ep_exists == 0 {
                 continue;
             }
-            tx.execute(
-                r#"
-                INSERT INTO watch_progress (id, media_item_id, episode_id, position_seconds, duration_seconds, completed, updated_at)
-                VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
-                ON CONFLICT(media_item_id, COALESCE(episode_id, '')) DO UPDATE SET
-                    position_seconds = excluded.position_seconds,
-                    duration_seconds = excluded.duration_seconds,
-                    completed = excluded.completed,
-                    updated_at = excluded.updated_at
-                "#,
-                params![
-                    if wp.id.is_empty() { Uuid::new_v4().to_string() } else { wp.id.clone() },
-                    wp.media_item_id,
-                    wp.position_seconds,
-                    wp.duration_seconds,
-                    if wp.completed { 1 } else { 0 },
-                    wp.updated_at,
-                ],
-            )?;
-            wp_imported += 1;
         }
+        let ep_key = wp.episode_id.as_deref().unwrap_or("");
+        let safe_id = if wp.id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            let conflict: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT media_item_id, episode_id FROM watch_progress WHERE id = ?1",
+                    params![wp.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match conflict {
+                Some((m_id, e_id))
+                    if m_id != wp.media_item_id || e_id.as_deref().unwrap_or("") != ep_key =>
+                {
+                    Uuid::new_v4().to_string()
+                }
+                _ => wp.id.clone(),
+            }
+        };
+        tx.execute(
+            r#"
+            INSERT INTO watch_progress (id, media_item_id, episode_id, position_seconds, duration_seconds, completed, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(media_item_id, COALESCE(episode_id, '')) DO UPDATE SET
+                position_seconds = excluded.position_seconds,
+                duration_seconds = excluded.duration_seconds,
+                completed = excluded.completed,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                safe_id,
+                wp.media_item_id,
+                wp.episode_id,
+                wp.position_seconds,
+                wp.duration_seconds,
+                if wp.completed { 1 } else { 0 },
+                wp.updated_at,
+            ],
+        )?;
+        wp_imported += 1;
+    }
+
+    let mut rp_imported = 0usize;
+    for rp in &envelope.read_progress {
+        if rp.page_index < 0 || rp.total_pages < 0 {
+            continue;
+        }
+        let ch_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM chapters WHERE id = ?1 AND media_item_id = ?2",
+            params![rp.chapter_id, rp.media_item_id],
+            |r| r.get(0),
+        )?;
+        if ch_exists == 0 {
+            continue;
+        }
+        let safe_id = if rp.id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            let conflict: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT media_item_id, chapter_id FROM read_progress WHERE id = ?1",
+                    params![rp.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match conflict {
+                Some((m_id, c_id)) if m_id != rp.media_item_id || c_id != rp.chapter_id => {
+                    Uuid::new_v4().to_string()
+                }
+                _ => rp.id.clone(),
+            }
+        };
+        tx.execute(
+            r#"
+            INSERT INTO read_progress (id, media_item_id, chapter_id, page_index, total_pages, completed, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(media_item_id, chapter_id) DO UPDATE SET
+                page_index = excluded.page_index,
+                total_pages = excluded.total_pages,
+                completed = excluded.completed,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                safe_id,
+                rp.media_item_id,
+                rp.chapter_id,
+                rp.page_index,
+                rp.total_pages,
+                if rp.completed { 1 } else { 0 },
+                rp.updated_at,
+            ],
+        )?;
+        rp_imported += 1;
     }
 
     tx.commit()?;
@@ -478,7 +809,7 @@ pub fn import_library_json(db: &Database, raw_json: &str) -> CoreResult<ImportSu
         library_entries_imported: le_imported,
         playlists_imported: pl_imported,
         watch_progress_imported: wp_imported,
-        read_progress_imported: 0,
+        read_progress_imported: rp_imported,
     })
 }
 
@@ -601,6 +932,124 @@ mod tests {
             import_library_json(&db2, "{not json").unwrap_err().code(),
             ErrorCode::InvalidInput
         );
+    }
+
+    #[test]
+    fn roundtrips_episodes_chapters_read_progress_and_handles_pk_collisions() {
+        let db1 = Database::open_in_memory().unwrap();
+        let show = db1
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Series,
+                title: "Portable Show".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2025),
+                runtime_minutes: None,
+                poster_url: Some("https://image.tmdb.org/t/p/w500/poster.jpg".to_string()),
+                backdrop_url: Some("https://evil.example/signed?token=leak".to_string()),
+                genres: vec!["Drama".to_string()],
+                origin: MediaOrigin::Tmdb,
+                external_ref: Some(("tmdb".into(), "tv".into(), "777".into())),
+            })
+            .unwrap();
+        let desc = db1.prepare_stream(&show.id, Some(1), Some(2)).unwrap();
+        let ep_id = desc.episode_id.unwrap();
+        db1.save_watch_progress(&show.id, Some(&ep_id), 333.0, 1200.0, Some(false))
+            .unwrap();
+
+        let manga = db1
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Manga,
+                title: "Portable Manga".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2024),
+                runtime_minutes: None,
+                poster_url: Some(
+                    "https://s4.anilist.co/file/anilistcdn/media/manga/cover.png".to_string(),
+                ),
+                backdrop_url: None,
+                genres: vec!["Fantasy".to_string()],
+                origin: MediaOrigin::Anilist,
+                external_ref: None,
+            })
+            .unwrap();
+        let ch1 = db1
+            .add_chapter(
+                &manga.id,
+                None,
+                "Ch. 1",
+                Some("Opening".to_string()),
+                Some(24),
+                1,
+            )
+            .unwrap();
+        db1.save_read_progress(&manga.id, &ch1.id, 11, 24, Some(false))
+            .unwrap();
+
+        let pl = db1.create_playlist("Mixed", None).unwrap();
+        db1.add_playlist_item(&pl.id, &show.id, Some(&ep_id), None)
+            .unwrap();
+
+        let json = export_library_json(&db1).unwrap();
+        assert!(!json.contains("evil.example"));
+        assert!(json.contains("https://image.tmdb.org/t/p/w500/poster.jpg"));
+        assert!(json.contains("https://s4.anilist.co/file/anilistcdn/media/manga/cover.png"));
+
+        let db2 = Database::open_in_memory().unwrap();
+        let summary = import_library_json(&db2, &json).unwrap();
+        assert_eq!(summary.media_items_imported, 2);
+        assert_eq!(summary.watch_progress_imported, 1);
+        assert_eq!(summary.read_progress_imported, 1);
+
+        let restored_show = db2.get_media_details(&show.id).unwrap();
+        assert_eq!(restored_show.episodes.len(), 1);
+        assert_eq!(
+            restored_show.item.poster_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w500/poster.jpg")
+        );
+        assert!(restored_show.item.backdrop_url.is_none());
+        assert_eq!(
+            db2.prepare_stream(&show.id, Some(1), Some(2))
+                .unwrap()
+                .resume_position_seconds,
+            333.0
+        );
+        let rp = db2.get_read_progress(&manga.id, &ch1.id).unwrap().unwrap();
+        assert_eq!(rp.page_index, 11);
+        assert_eq!(db2.get_playlist_items(&pl.id).unwrap().len(), 1);
+
+        // Simulate watch_progress PK id collision across two different media items on a fresh DB
+        let db3 = Database::open_in_memory().unwrap();
+        let colliding_movie = db3
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Movie,
+                title: "Existing Progress Movie".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: None,
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Local,
+                external_ref: None,
+            })
+            .unwrap();
+        let wp_id: String = db1
+            .conn()
+            .query_row("SELECT id FROM watch_progress LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        db3.conn()
+            .execute(
+                "INSERT INTO watch_progress (id, media_item_id, episode_id, position_seconds, duration_seconds, completed, updated_at)
+                 VALUES (?1, ?2, NULL, 10.0, 100.0, 0, '2026-01-01T00:00:00Z')",
+                params![wp_id, colliding_movie.id],
+            )
+            .unwrap();
+        // Importing envelope whose watch_progress carries that same `wp_id` must succeed cleanly
+        let reimport = import_library_json(&db3, &json).unwrap();
+        assert_eq!(reimport.watch_progress_imported, 1);
     }
 
     #[test]

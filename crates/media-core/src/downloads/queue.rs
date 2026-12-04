@@ -10,8 +10,7 @@ use uuid::Uuid;
 use crate::credentials::build_credential_safe_http_client;
 use crate::db::Database;
 use crate::domain::{
-    now_utc_iso, DownloadJob, DownloadJobKind, DownloadProgressEvent, DownloadState, MediaSource,
-    SourceKind,
+    now_utc_iso, DownloadJob, DownloadJobKind, DownloadProgressEvent, DownloadState, SourceKind,
 };
 use crate::downloads::hls::{download_clear_hls_vod, HlsDownloadExit};
 use crate::downloads::http::{download_direct_streaming, ControlSignal, DirectTransferExit};
@@ -87,7 +86,63 @@ pub struct DownloadManager {
     gate: Arc<ConcurrencyGate>,
     controls: Arc<Mutex<HashMap<String, watch::Sender<ControlSignal>>>>,
     running_jobs: Arc<Mutex<HashSet<String>>>,
+    worker_released: Arc<Notify>,
     progress_tx: broadcast::Sender<DownloadProgressEvent>,
+}
+
+struct RunningJobGuard {
+    job_id: String,
+    running_jobs: Arc<Mutex<HashSet<String>>>,
+    worker_released: Arc<Notify>,
+}
+
+impl Drop for RunningJobGuard {
+    fn drop(&mut self) {
+        self.running_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.job_id);
+        self.worker_released.notify_waiters();
+    }
+}
+
+enum ControlStep<T> {
+    Value(T),
+    Paused,
+    Cancelled,
+}
+
+async fn await_manga_with_control<T, Fut>(
+    fut: Fut,
+    ctrl_rx: &mut watch::Receiver<ControlSignal>,
+) -> CoreResult<ControlStep<T>>
+where
+    Fut: std::future::Future<Output = CoreResult<T>>,
+{
+    tokio::pin!(fut);
+    loop {
+        match *ctrl_rx.borrow() {
+            ControlSignal::Pause => return Ok(ControlStep::Paused),
+            ControlSignal::Cancel => return Ok(ControlStep::Cancelled),
+            ControlSignal::Run => {}
+        }
+        tokio::select! {
+            biased;
+            res = ctrl_rx.changed() => {
+                if res.is_err() {
+                    return Ok(ControlStep::Paused);
+                }
+                match *ctrl_rx.borrow() {
+                    ControlSignal::Pause => return Ok(ControlStep::Paused),
+                    ControlSignal::Cancel => return Ok(ControlStep::Cancelled),
+                    ControlSignal::Run => continue,
+                }
+            }
+            val = &mut fut => {
+                return Ok(ControlStep::Value(val?));
+            }
+        }
+    }
 }
 
 impl DownloadManager {
@@ -106,6 +161,7 @@ impl DownloadManager {
             gate: Arc::new(ConcurrencyGate::new(max_concurrent)),
             controls: Arc::new(Mutex::new(HashMap::new())),
             running_jobs: Arc::new(Mutex::new(HashSet::new())),
+            worker_released: Arc::new(Notify::new()),
             progress_tx,
         }
     }
@@ -390,17 +446,22 @@ impl DownloadManager {
 
         self.cleanup_managed_files_for_job(&job)?;
 
-        let conn = self.db.conn();
-        if let Some(ref rel) = job.managed_rel_path {
-            let native_full = self.resolve_managed_path(rel);
-            let native_str = native_full.to_string_lossy().to_string();
-            let raw_joined_str = self.downloads_root.join(rel).to_string_lossy().to_string();
-            conn.execute(
-                "DELETE FROM sources WHERE is_managed = 1 AND (locator = ?1 OR locator = ?2)",
-                params![native_str, raw_joined_str],
-            )?;
+        {
+            let conn = self.db.conn();
+            if let Some(ref rel) = job.managed_rel_path {
+                let native_full = self.resolve_managed_path(rel);
+                let native_str = native_full.to_string_lossy().to_string();
+                let raw_joined_str = self.downloads_root.join(rel).to_string_lossy().to_string();
+                conn.execute(
+                    "DELETE FROM sources WHERE is_managed = 1 AND (locator = ?1 OR locator = ?2)",
+                    params![native_str, raw_joined_str],
+                )?;
+            }
+            conn.execute("DELETE FROM downloads WHERE id = ?1", params![job_id])?;
         }
-        conn.execute("DELETE FROM downloads WHERE id = ?1", params![job_id])?;
+        let mut deleted_job = job;
+        deleted_job.state = DownloadState::Cancelled;
+        self.emit_job_state(&deleted_job, 0);
         Ok(true)
     }
 
@@ -443,56 +504,62 @@ impl DownloadManager {
         tokio::spawn(async move {
             let _permit = mgr.gate.acquire().await;
 
-            // Wait briefly if a previous worker for this same job_id is still closing file handles
-            for _ in 0..40 {
-                let acquired_job = {
+            // Event-driven wait if a previous worker for this same job_id is still closing handles.
+            let acquired_guard = loop {
+                let released = mgr.worker_released.notified();
+                let acquired = {
                     let mut running = mgr.running_jobs.lock().unwrap_or_else(|e| e.into_inner());
                     running.insert(job_id.clone())
                 };
-                if acquired_job {
-                    break;
+                if acquired {
+                    break Some(RunningJobGuard {
+                        job_id: job_id.clone(),
+                        running_jobs: Arc::clone(&mgr.running_jobs),
+                        worker_released: Arc::clone(&mgr.worker_released),
+                    });
                 }
                 if *ctrl_rx.borrow() != ControlSignal::Run {
-                    return;
+                    break None;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            if !mgr
-                .running_jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(&job_id)
-            {
-                return;
-            }
+                tokio::select! {
+                    biased;
+                    _ = ctrl_rx.changed() => {
+                        if *ctrl_rx.borrow() != ControlSignal::Run {
+                            break None;
+                        }
+                    }
+                    _ = released => {}
+                }
+            };
 
-            // Re-check state in case paused/cancelled while waiting in queue
-            if *ctrl_rx.borrow() == ControlSignal::Run {
-                if let Ok(Some(current)) = mgr.get_job(&job_id) {
-                    if current.state == DownloadState::Queued {
-                        let _ = mgr.run_job(&job_id, &mut ctrl_rx).await;
+            if let Some(_running_guard) = acquired_guard {
+                // Re-check state in case paused/cancelled while waiting in queue
+                if *ctrl_rx.borrow() == ControlSignal::Run {
+                    if let Ok(Some(current)) = mgr.get_job(&job_id) {
+                        if current.state == DownloadState::Queued {
+                            let _ = mgr.run_job(&job_id, &mut ctrl_rx).await;
+                        }
                     }
                 }
-            }
 
-            // If cancelled/deleted mid-flight, re-run cleanup after file handles are guaranteed dropped
-            if *ctrl_rx.borrow() == ControlSignal::Cancel {
-                if let Ok(Some(job)) = mgr.get_job(&job_id) {
-                    let _ = mgr.cleanup_managed_files_for_job(&job);
-                } else {
-                    for sub in ["videos", "manga"] {
-                        let candidate = mgr.downloads_root.join(sub).join(&job_id);
-                        if candidate.exists() {
-                            let _ = std::fs::remove_dir_all(&candidate);
+                // If cancelled/deleted mid-flight, re-run cleanup after file handles are guaranteed dropped
+                if *ctrl_rx.borrow() == ControlSignal::Cancel {
+                    if let Ok(Some(job)) = mgr.get_job(&job_id) {
+                        let _ = mgr.cleanup_managed_files_for_job(&job);
+                    } else {
+                        for sub in ["videos", "manga"] {
+                            let candidate = mgr.downloads_root.join(sub).join(&job_id);
+                            if candidate.exists() {
+                                let _ = std::fs::remove_dir_all(&candidate);
+                            }
                         }
                     }
                 }
             }
 
-            mgr.running_jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&job_id);
+            // Drop our watch::Receiver BEFORE checking tx.is_closed() so completed/paused/cancelled
+            // entries never accumulate in `controls`.
+            drop(ctrl_rx);
             let mut controls = mgr.controls.lock().unwrap_or_else(|e| e.into_inner());
             if controls.get(&job_id).is_some_and(|tx| tx.is_closed()) {
                 controls.remove(&job_id);
@@ -756,16 +823,36 @@ impl DownloadManager {
         ctrl_rx: &mut watch::Receiver<ControlSignal>,
     ) -> CoreResult<Option<(u64, u32)>> {
         tokio::fs::create_dir_all(dest_dir).await?;
-        let (base_url, resp) =
-            safe_get_with_redirects(&self.http, manifest_url, self.url_policy, &[]).await?;
-        if !resp.status().is_success() {
-            return Err(CoreError::SourceUnavailable(format!(
-                "Chapter manifest returned HTTP {}",
-                resp.status().as_u16()
-            )));
-        }
-        let manifest_bytes =
-            read_bounded_bytes(resp, MAX_CHAPTER_MANIFEST_BYTES, "Chapter manifest").await?;
+        let (base_url, manifest_bytes) = match await_manga_with_control(
+            async {
+                let (u, resp) =
+                    safe_get_with_redirects(&self.http, manifest_url, self.url_policy, &[]).await?;
+                if !resp.status().is_success() {
+                    return Err(CoreError::SourceUnavailable(format!(
+                        "Chapter manifest returned HTTP {}",
+                        resp.status().as_u16()
+                    )));
+                }
+                let bytes =
+                    read_bounded_bytes(resp, MAX_CHAPTER_MANIFEST_BYTES, "Chapter manifest")
+                        .await?;
+                Ok((u, bytes))
+            },
+            ctrl_rx,
+        )
+        .await?
+        {
+            ControlStep::Value(v) => v,
+            ControlStep::Paused => {
+                self.update_state(&job.id, DownloadState::Paused, None, None)?;
+                return Ok(None);
+            }
+            ControlStep::Cancelled => {
+                let _ = tokio::fs::remove_dir_all(dest_dir).await;
+                self.update_state(&job.id, DownloadState::Cancelled, None, None)?;
+                return Ok(None);
+            }
+        };
         let manifest_val: serde_json::Value =
             serde_json::from_slice(&manifest_bytes).map_err(|_| {
                 CoreError::UnsupportedFormat("Invalid chapter JSON manifest".to_string())
@@ -854,23 +941,44 @@ impl DownloadManager {
                 .join(page_str)
                 .map_err(|_| CoreError::InvalidInput("Invalid chapter page URL".to_string()))?;
 
-            let (_, page_resp) =
-                safe_get_with_redirects(&self.http, page_url.as_str(), self.url_policy, &[])
+            let bytes = match await_manga_with_control(
+                async {
+                    let (_, page_resp) = safe_get_with_redirects(
+                        &self.http,
+                        page_url.as_str(),
+                        self.url_policy,
+                        &[],
+                    )
                     .await?;
-            if !page_resp.status().is_success() {
-                return Err(CoreError::SourceUnavailable(format!(
-                    "Manga page {} failed with HTTP {}",
-                    idx + 1,
-                    page_resp.status().as_u16()
-                )));
-            }
-
-            let bytes = read_bounded_bytes(
-                page_resp,
-                MAX_CHAPTER_IMAGE_BYTES,
-                &format!("Manga page {}", idx + 1),
+                    if !page_resp.status().is_success() {
+                        return Err(CoreError::SourceUnavailable(format!(
+                            "Manga page {} failed with HTTP {}",
+                            idx + 1,
+                            page_resp.status().as_u16()
+                        )));
+                    }
+                    read_bounded_bytes(
+                        page_resp,
+                        MAX_CHAPTER_IMAGE_BYTES,
+                        &format!("Manga page {}", idx + 1),
+                    )
+                    .await
+                },
+                ctrl_rx,
             )
-            .await?;
+            .await?
+            {
+                ControlStep::Value(b) => b,
+                ControlStep::Paused => {
+                    self.update_state(&job.id, DownloadState::Paused, None, None)?;
+                    return Ok(None);
+                }
+                ControlStep::Cancelled => {
+                    let _ = tokio::fs::remove_dir_all(dest_dir).await;
+                    self.update_state(&job.id, DownloadState::Cancelled, None, None)?;
+                    return Ok(None);
+                }
+            };
             if bytes.is_empty() {
                 return Err(CoreError::InvalidInput(format!(
                     "Manga page {} is empty",
@@ -932,50 +1040,74 @@ impl DownloadManager {
         completed_units: u32,
         total_units: u32,
     ) -> CoreResult<()> {
-        // Guard against race where the user cancelled or deleted this job right before completion
-        let current = self.get_job(&job.id)?;
-        if !matches!(
-            current.as_ref().map(|j| j.state),
-            Some(DownloadState::Downloading | DownloadState::Verifying)
-        ) {
+        let now = now_utc_iso();
+        let locator = final_path.to_string_lossy().to_string();
+        let source_id = Uuid::new_v4().to_string();
+        let label = format!("Offline Copy — {}", job.title);
+
+        let committed = {
+            let mut conn = self.db.conn();
+            let tx = conn.transaction()?;
+            // Guard against race where the user cancelled or deleted this job right before completion.
+            let state_str: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM downloads WHERE id = ?1",
+                    params![job.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let current_state = state_str.as_deref().and_then(DownloadState::parse);
+            if !matches!(
+                current_state,
+                Some(DownloadState::Downloading | DownloadState::Verifying)
+            ) {
+                false
+            } else {
+                tx.execute(
+                    r#"
+                    INSERT INTO sources (
+                        id, media_item_id, episode_id, chapter_id, source_kind, provider_id,
+                        locator, mime_type, subtitle_locator, allow_play, allow_download,
+                        is_managed, file_missing, label, created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, 1, 0, 1, 0, ?9, ?10, ?11)
+                    "#,
+                    params![
+                        source_id,
+                        job.media_item_id,
+                        job.episode_id,
+                        job.chapter_id,
+                        source_kind.as_str(),
+                        "ruvie_managed_download",
+                        locator,
+                        mime_type,
+                        label,
+                        now,
+                        now,
+                    ],
+                )?;
+                tx.execute(
+                    "UPDATE media_items SET updated_at = ?1 WHERE id = ?2",
+                    params![now, job.media_item_id],
+                )?;
+                tx.execute(
+                    "UPDATE downloads SET state = 'completed', received_bytes = ?1, total_bytes = ?2, completed_units = ?3, total_units = ?4, error_code = NULL, error_message = NULL, updated_at = ?5 WHERE id = ?6",
+                    params![
+                        total_bytes as i64,
+                        total_bytes as i64,
+                        completed_units as i64,
+                        total_units as i64,
+                        now,
+                        job.id,
+                    ],
+                )?;
+                tx.commit()?;
+                true
+            }
+        };
+
+        if !committed {
             let _ = self.cleanup_managed_files_for_job(job);
             return Ok(());
-        }
-
-        let now = now_utc_iso();
-        let offline_source = MediaSource {
-            id: Uuid::new_v4().to_string(),
-            media_item_id: job.media_item_id.clone(),
-            episode_id: job.episode_id.clone(),
-            chapter_id: job.chapter_id.clone(),
-            source_kind,
-            provider_id: "ruvie_managed_download".to_string(),
-            locator: final_path.to_string_lossy().to_string(),
-            mime_type,
-            subtitle_locator: None,
-            allow_play: true,
-            allow_download: false,
-            is_managed: true,
-            file_missing: false,
-            label: Some(format!("Offline Copy — {}", job.title)),
-            created_at: now.clone(),
-            updated_at: now.clone(),
-        };
-        self.db.insert_source(&offline_source)?;
-
-        {
-            let conn = self.db.conn();
-            conn.execute(
-                "UPDATE downloads SET state = 'completed', received_bytes = ?1, total_bytes = ?2, completed_units = ?3, total_units = ?4, error_code = NULL, error_message = NULL, updated_at = ?5 WHERE id = ?6",
-                params![
-                    total_bytes as i64,
-                    total_bytes as i64,
-                    completed_units as i64,
-                    total_units as i64,
-                    now,
-                    job.id,
-                ],
-            )?;
         }
 
         if let Ok(Some(completed)) = self.get_job(&job.id) {
@@ -1084,7 +1216,7 @@ fn row_to_download_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJob> {
 mod tests {
     use super::*;
     use crate::db::catalog::NewMediaItem;
-    use crate::domain::{MediaKind, MediaOrigin};
+    use crate::domain::{MediaKind, MediaOrigin, MediaSource};
     use crate::error::ErrorCode;
     use sha2::{Digest, Sha256};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1476,6 +1608,18 @@ mod tests {
         assert!(sources_before
             .iter()
             .any(|s| s.is_managed && s.source_kind == SourceKind::LocalHls));
+
+        // Worker cleanup should remove the job from `controls` once finished
+        for _ in 0..20 {
+            if mgr.controls.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            mgr.controls.lock().unwrap().is_empty(),
+            "controls map must not leak entries after job finishes"
+        );
 
         // Delete download -> MUST remove BOTH the disk folder AND the managed LocalHls row
         assert!(mgr.delete(&job.id).unwrap());

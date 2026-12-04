@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use uuid::Uuid;
 
 use crate::error::{CoreError, CoreResult};
 
-#[derive(Debug, Clone)]
+const MAX_SCOPED_ENTRIES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopedTarget {
     SingleFile {
         path: PathBuf,
@@ -19,16 +22,59 @@ pub enum ScopedTarget {
     },
 }
 
+#[derive(Debug)]
+struct RegistryEntry {
+    target: ScopedTarget,
+    last_used: AtomicU64,
+}
+
+impl RegistryEntry {
+    fn new(target: ScopedTarget, tick: u64) -> Self {
+        Self {
+            target,
+            last_used: AtomicU64::new(tick),
+        }
+    }
+}
+
 /// Maps opaque runtime tokens to strictly verified local files or directories.
 /// Never accepts arbitrary filesystem paths from the WebView.
 #[derive(Clone, Default)]
 pub struct ScopedMediaRegistry {
-    entries: Arc<RwLock<HashMap<String, ScopedTarget>>>,
+    entries: Arc<RwLock<HashMap<String, RegistryEntry>>>,
+    counter: Arc<AtomicU64>,
 }
 
 impl ScopedMediaRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn next_tick(&self) -> u64 {
+        self.counter.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn insert_or_reuse(&self, target: ScopedTarget) -> String {
+        let tick = self.next_tick();
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        if let Some((existing_token, entry)) = guard.iter().find(|(_, e)| e.target == target) {
+            entry.last_used.store(tick, Ordering::Relaxed);
+            return existing_token.clone();
+        }
+        while guard.len() >= MAX_SCOPED_ENTRIES {
+            if let Some(evict_key) = guard
+                .iter()
+                .min_by_key(|(_, e)| e.last_used.load(Ordering::Relaxed))
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&evict_key);
+            } else {
+                break;
+            }
+        }
+        let token = Uuid::new_v4().to_string();
+        guard.insert(token.clone(), RegistryEntry::new(target, tick));
+        token
     }
 
     pub fn register_file(&self, path: &Path) -> CoreResult<(String, String)> {
@@ -41,15 +87,10 @@ impl ScopedMediaRegistry {
             ));
         }
         let mime = detect_allowed_mime(&canonical)?;
-        let token = Uuid::new_v4().to_string();
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        guard.insert(
-            token.clone(),
-            ScopedTarget::SingleFile {
-                path: canonical,
-                mime_type: mime.clone(),
-            },
-        );
+        let token = self.insert_or_reuse(ScopedTarget::SingleFile {
+            path: canonical,
+            mime_type: mime.clone(),
+        });
         Ok((token, mime))
     }
 
@@ -62,22 +103,19 @@ impl ScopedMediaRegistry {
                 "Selected path is not a directory".to_string(),
             ));
         }
-        let token = Uuid::new_v4().to_string();
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        guard.insert(
-            token.clone(),
-            ScopedTarget::Directory {
-                root: canonical,
-                entry_file,
-            },
-        );
-        Ok(token)
+        Ok(self.insert_or_reuse(ScopedTarget::Directory {
+            root: canonical,
+            entry_file,
+        }))
     }
 
     pub fn resolve(&self, token: &str, sub_path: Option<&str>) -> CoreResult<(PathBuf, String)> {
         let target = {
             let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
-            guard.get(token).cloned()
+            guard.get(token).map(|entry| {
+                entry.last_used.store(self.next_tick(), Ordering::Relaxed);
+                entry.target.clone()
+            })
         }
         .ok_or_else(|| {
             CoreError::SourceUnavailable("Invalid or expired media token".to_string())
@@ -202,5 +240,24 @@ mod tests {
         assert!(reg.resolve(&token, Some("../secret.txt")).is_err());
         assert!(reg.resolve("unknown-token", None).is_err());
         assert!(reg.register_file(&tmp.path().join("secret.txt")).is_err());
+    }
+
+    #[test]
+    fn scoped_registry_deduplicates_and_bounds_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = ScopedMediaRegistry::new();
+        let first_file = tmp.path().join("file_0.mp4");
+        std::fs::write(&first_file, b"0").unwrap();
+        let (tok_a, _) = reg.register_file(&first_file).unwrap();
+        let (tok_b, _) = reg.register_file(&first_file).unwrap();
+        assert_eq!(tok_a, tok_b);
+
+        for i in 1..=(MAX_SCOPED_ENTRIES + 10) {
+            let p = tmp.path().join(format!("file_{}.mp4", i));
+            std::fs::write(&p, b"x").unwrap();
+            let _ = reg.register_file(&p).unwrap();
+        }
+        let guard = reg.entries.read().unwrap();
+        assert_eq!(guard.len(), MAX_SCOPED_ENTRIES);
     }
 }

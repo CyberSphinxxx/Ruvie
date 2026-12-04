@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use url::Url;
 
@@ -43,6 +43,10 @@ fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || ip.is_unspecified()
         || ip.is_documentation()
+        // IETF Protocol Assignments 192.0.0.0/24
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        // Benchmarking 198.18.0.0/15
+        || (o[0] == 198 && (o[1] & 0xfe) == 18)
         // CGNAT 100.64.0.0/10
         || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
         // Reserved 0.0.0.0/8 & 240.0.0.0/4
@@ -79,6 +83,18 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
             return true;
         }
     }
+    // 6to4 prefix 2002::/16 embedding an IPv4 address
+    if segs[0] == 0x2002 {
+        let embedded = Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            (segs[1] & 0xff) as u8,
+            (segs[2] >> 8) as u8,
+            (segs[2] & 0xff) as u8,
+        );
+        if is_forbidden_ipv4(embedded) {
+            return true;
+        }
+    }
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
@@ -86,10 +102,20 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         || (segs[0] & 0xfe00) == 0xfc00
         // Link-local fe80::/10
         || (segs[0] & 0xffc0) == 0xfe80
+        // Deprecated site-local fec0::/10
+        || (segs[0] & 0xffc0) == 0xfec0
+        // Documentation 2001:db8::/32
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+        // Discard prefix 100::/64
+        || (segs[0] == 0x0100 && segs[1] == 0 && segs[2] == 0 && segs[3] == 0)
 }
 
-/// Validates URL syntax, scheme, embedded credentials, literal IP hosts, and resolved DNS IPs.
-pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url> {
+/// Validates URL syntax, scheme, embedded credentials, literal IP hosts, and resolved DNS IPs,
+/// returning the validated socket addresses so callers can pin DNS resolution against TOCTOU rebinding.
+pub async fn validate_and_resolve_remote_url(
+    raw: &str,
+    policy: UrlPolicy,
+) -> CoreResult<(Url, Vec<SocketAddr>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err(CoreError::InvalidInput(
@@ -127,6 +153,7 @@ pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url
         }
     }
 
+    let mut resolved_addrs = Vec::new();
     if !policy.allow_loopback_http {
         let normalized_host = host_str.trim_end_matches('.').to_ascii_lowercase();
         if normalized_host == "localhost"
@@ -146,7 +173,7 @@ pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url
                     "Private, loopback, or link-local IP addresses are rejected".to_string(),
                 ));
             }
-            return Ok(parsed);
+            return Ok((parsed, resolved_addrs));
         }
 
         let port = parsed.port_or_known_default().unwrap_or(443);
@@ -156,38 +183,70 @@ pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url
                 CoreError::Offline(format!("Unable to resolve remote host '{}'", clean_host))
             })?;
 
-        let mut resolved_any = false;
         for sock_addr in addrs {
-            resolved_any = true;
             if is_forbidden_ip(sock_addr.ip()) {
                 return Err(CoreError::InvalidInput(
                     "Remote host resolved to a forbidden private/loopback IP".to_string(),
                 ));
             }
+            resolved_addrs.push(sock_addr);
         }
-        if !resolved_any {
+        if resolved_addrs.is_empty() {
             return Err(CoreError::Offline(
                 "Remote host returned no DNS addresses".to_string(),
             ));
         }
     }
 
-    Ok(parsed)
+    Ok((parsed, resolved_addrs))
+}
+
+/// Validates URL syntax, scheme, embedded credentials, literal IP hosts, and resolved DNS IPs.
+pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url> {
+    validate_and_resolve_remote_url(raw, policy)
+        .await
+        .map(|(url, _)| url)
+}
+
+fn build_pinned_hop_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(format!("Ruvie/{}", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, addrs)
+        .build()
+        .ok()
 }
 
 /// Performs an HTTP GET with manual redirect following so every redirect hop
-/// is re-validated against `UrlPolicy` and sensitive headers are stripped on cross-origin hops.
+/// is re-validated against `UrlPolicy`, pinned against DNS rebinding, and sensitive headers are stripped on cross-origin hops.
 pub async fn safe_get_with_redirects(
     client: &reqwest::Client,
     initial_url: &str,
     policy: UrlPolicy,
     extra_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
 ) -> CoreResult<(Url, reqwest::Response)> {
-    let mut current = validate_remote_url(initial_url, policy).await?;
+    let (mut current, mut resolved_addrs) =
+        validate_and_resolve_remote_url(initial_url, policy).await?;
     let initial_origin = current.origin();
 
     for hop in 0..=MAX_REDIRECT_HOPS {
-        let mut req = client.get(current.clone());
+        let pinned_client = if !policy.allow_loopback_http && !resolved_addrs.is_empty() {
+            current
+                .host_str()
+                .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
+                .and_then(|clean_host| {
+                    if clean_host.parse::<IpAddr>().is_err() {
+                        build_pinned_hop_client(clean_host, &resolved_addrs)
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
+        let active_client = pinned_client.as_ref().unwrap_or(client);
+        let mut req = active_client.get(current.clone());
         let same_origin = current.origin() == initial_origin;
         for (name, val) in extra_headers {
             let is_sensitive = name == reqwest::header::AUTHORIZATION
@@ -218,7 +277,10 @@ pub async fn safe_get_with_redirects(
             let next_url = current
                 .join(loc)
                 .map_err(|_| CoreError::InvalidInput("Invalid redirect URL".to_string()))?;
-            current = validate_remote_url(next_url.as_str(), policy).await?;
+            let (next_validated, next_addrs) =
+                validate_and_resolve_remote_url(next_url.as_str(), policy).await?;
+            current = next_validated;
+            resolved_addrs = next_addrs;
             continue;
         }
 
@@ -292,6 +354,12 @@ mod tests {
             "https://[::1]/video.mp4",
             "https://[::ffff:127.0.0.1]/video.mp4",
             "https://[64:ff9b::127.0.0.1]/video.mp4",
+            "https://192.0.0.1/video.mp4",
+            "https://198.18.0.1/video.mp4",
+            "https://[fec0::1]/video.mp4",
+            "https://[2001:db8::1]/video.mp4",
+            "https://[100::1]/video.mp4",
+            "https://[2002:7f00:0001::1]/video.mp4",
         ] {
             let err = validate_remote_url(bad, policy).await.unwrap_err();
             assert_eq!(

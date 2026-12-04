@@ -177,16 +177,34 @@ impl SourceService {
         {
             let existing_eps = self.db.get_media_details(&media_item.id)?.episodes;
             let (parsed_season, parsed_ep) = parse_season_episode_from_label(ep_label);
-            let ep_number = parsed_ep.unwrap_or((existing_eps.len() + 1) as i32);
-            let ep = self.db.add_episode(
-                &media_item.id,
-                parsed_season.or(Some(1)),
-                Some(ep_number),
-                ep_label,
-                req.episode_title,
-                (existing_eps.len() + 1) as i32,
-            )?;
-            Some(ep.id)
+            let matched_ep = parsed_ep.and_then(|ep_num| {
+                let target_season = parsed_season.or(Some(1));
+                existing_eps.iter().find(|ep| {
+                    ep.season_number == target_season && ep.episode_number == Some(ep_num)
+                })
+            });
+            if let Some(ep) = matched_ep {
+                if ep.id.starts_with("stream:") || req.episode_title.is_some() {
+                    self.db
+                        .update_episode_metadata(&ep.id, ep_label, req.episode_title.clone())?;
+                }
+                Some(ep.id.clone())
+            } else {
+                let ep_number = parsed_ep.unwrap_or((existing_eps.len() + 1) as i32);
+                let sort_order = match parsed_season {
+                    Some(s) => s * 10000 + ep_number,
+                    None => (existing_eps.len() + 1) as i32,
+                };
+                let ep = self.db.add_episode(
+                    &media_item.id,
+                    parsed_season.or(Some(1)),
+                    Some(ep_number),
+                    ep_label,
+                    req.episode_title,
+                    sort_order,
+                )?;
+                Some(ep.id)
+            }
         } else {
             None
         };
@@ -552,7 +570,8 @@ impl SourceService {
     }
 }
 
-/// Extracts `(season, episode)` numbers from labels like `S01E12`, `E12`, `EP 12`, or `Episode 12`.
+/// Extracts `(season, episode)` numbers from labels like `S01E12`, `S00E01`,
+/// `Season 2 Episode 5`, `E12`, `EP 12`, or `Episode 12`, without mis-parsing titles like `The 100`.
 pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>) {
     let bytes = label.as_bytes();
     let mut season: Option<i32> = None;
@@ -560,29 +579,64 @@ pub fn parse_season_episode_from_label(label: &str) -> (Option<i32>, Option<i32>
 
     for i in 0..bytes.len() {
         let ch = bytes[i].to_ascii_lowercase();
-        if ch == b's' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() && season.is_none() {
-            let digits: String = label[i + 1..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(n) = digits.parse::<i32>() {
-                if n > 0 {
-                    season = Some(n);
+        let word_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+
+        if ch == b's' && word_boundary && season.is_none() {
+            let mut rest = &label[i + 1..];
+            if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("eason") {
+                let after = &rest[5..];
+                if after.starts_with(|c: char| c.is_whitespace() || c == ':' || c == '-') {
+                    rest = after
+                        .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '-');
+                } else {
+                    rest = "";
+                }
+            }
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                if let Ok(n) = digits.parse::<i32>() {
+                    if (0..=999).contains(&n) {
+                        season = Some(n);
+                    }
                 }
             }
         }
+
         if ch == b'e' && episode.is_none() {
-            let mut rest = label[i + 1..].trim_start();
-            if rest.to_ascii_lowercase().starts_with("pisode") {
-                rest = rest[6..].trim_start();
-            } else if let Some(after_p) = rest.strip_prefix('p').or_else(|| rest.strip_prefix('P'))
+            let mut rest_slice: Option<&str> = None;
+            let raw_after = &label[i + 1..];
+            let trimmed_after = raw_after.trim_start();
+
+            if word_boundary
+                && trimmed_after.len() >= 6
+                && trimmed_after[..6].eq_ignore_ascii_case("pisode")
+                && trimmed_after[6..]
+                    .starts_with(|c: char| c.is_whitespace() || c == ':' || c == '#')
             {
-                rest = after_p.trim_start();
+                rest_slice = Some(
+                    trimmed_after[6..]
+                        .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '#'),
+                );
+            } else if word_boundary
+                && (trimmed_after.starts_with('p') || trimmed_after.starts_with('P'))
+                && trimmed_after[1..]
+                    .starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit() || c == '.')
+            {
+                rest_slice = Some(
+                    trimmed_after[1..].trim_start_matches(|c: char| c.is_whitespace() || c == '.'),
+                );
+            } else if (i == 0 || !bytes[i - 1].is_ascii_alphabetic())
+                && raw_after.starts_with(|c: char| c.is_ascii_digit())
+            {
+                rest_slice = Some(raw_after);
             }
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(n) = digits.parse::<i32>() {
-                if n > 0 {
-                    episode = Some(n);
+
+            if let Some(rest) = rest_slice {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(n) = digits.parse::<i32>() {
+                    if n > 0 {
+                        episode = Some(n);
+                    }
                 }
             }
         }
@@ -780,10 +834,19 @@ mod tests {
             (Some(1), Some(12))
         );
         assert_eq!(
+            parse_season_episode_from_label("S00E01"),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            parse_season_episode_from_label("Season 2 Episode 5"),
+            (Some(2), Some(5))
+        );
+        assert_eq!(
             parse_season_episode_from_label("Episode 12"),
             (None, Some(12))
         );
         assert_eq!(parse_season_episode_from_label("EP 04"), (None, Some(4)));
+        assert_eq!(parse_season_episode_from_label("The 100"), (None, None));
 
         // Accept valid authorized MP4
         let ok = svc
@@ -827,5 +890,55 @@ mod tests {
         assert_eq!(enc_err.code(), ErrorCode::DownloadNotAllowed);
 
         server.await.unwrap();
+    }
+
+    #[test]
+    fn importing_local_episode_reuses_existing_stream_episode_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ep_file = tmp.path().join("s02e03.mp4");
+        std::fs::write(&ep_file, b"synthetic-episode-bytes").unwrap();
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let svc = SourceService::new(db.clone());
+        let series = db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Series,
+                title: "Streamed Show".to_string(),
+                original_title: None,
+                overview: None,
+                release_year: Some(2024),
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Tmdb,
+                external_ref: Some(("tmdb".into(), "tv".into(), "4242".into())),
+            })
+            .unwrap();
+
+        let stream_desc = db.prepare_stream(&series.id, Some(2), Some(3)).unwrap();
+        let stream_ep_id = stream_desc.episode_id.unwrap();
+
+        let imported = svc
+            .import_local_video(ImportVideoRequest {
+                file_path: ep_file.to_string_lossy().to_string(),
+                media_item_id: Some(series.id.clone()),
+                title: None,
+                kind: Some(MediaKind::Series),
+                genres: None,
+                release_year: None,
+                episode_label: Some("S02E03".to_string()),
+                episode_title: Some("Local Upgrade".to_string()),
+                subtitle_path: None,
+            })
+            .unwrap();
+
+        assert_eq!(
+            imported.source.episode_id.as_deref(),
+            Some(stream_ep_id.as_str())
+        );
+        let details = db.get_media_details(&series.id).unwrap();
+        assert_eq!(details.episodes.len(), 1);
+        assert_eq!(details.episodes[0].title.as_deref(), Some("Local Upgrade"));
     }
 }

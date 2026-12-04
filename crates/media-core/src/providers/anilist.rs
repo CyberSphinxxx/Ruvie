@@ -7,6 +7,7 @@ use crate::db::catalog::NewMediaItem;
 use crate::db::Database;
 use crate::domain::{MediaKind, MediaOrigin};
 use crate::error::{CoreError, CoreResult};
+use crate::providers::moods::find_mood;
 use crate::providers::tmdb::CatalogPage;
 use crate::providers::url_guard::read_bounded_bytes;
 
@@ -94,6 +95,8 @@ impl AniListMetadataProvider {
         query: Option<&str>,
         kind: MediaKind,
         page: u32,
+        genre: Option<&str>,
+        mood: Option<&str>,
     ) -> CoreResult<CatalogPage> {
         let settings = self.db.get_settings()?;
         if !settings.anilist_enabled {
@@ -109,11 +112,18 @@ impl AniListMetadataProvider {
             "ANIME"
         };
         let clean_search = query.map(str::trim).filter(|s| !s.is_empty());
+        let clean_genre = genre.map(str::trim).filter(|s| !s.is_empty());
+        let mood_genres: Option<Vec<String>> = mood.and_then(find_mood).map(|m| m.genres);
+        let genre_in: Option<Vec<String>> = if let Some(g) = clean_genre {
+            Some(vec![g.to_string()])
+        } else {
+            mood_genres.clone()
+        };
         let gql = r#"
-            query ($search: String, $type: MediaType, $page: Int) {
+            query ($search: String, $type: MediaType, $page: Int, $genreIn: [String]) {
               Page(page: $page, perPage: 20) {
                 pageInfo { currentPage lastPage total }
-                media(search: $search, type: $type, isAdult: false, sort: POPULARITY_DESC) {
+                media(search: $search, type: $type, genre_in: $genreIn, isAdult: false, sort: POPULARITY_DESC) {
                   id
                   idMal
                   title { english romaji native }
@@ -132,7 +142,8 @@ impl AniListMetadataProvider {
             "variables": {
                 "search": clean_search,
                 "type": media_type,
-                "page": page.max(1)
+                "page": page.max(1),
+                "genreIn": genre_in,
             }
         }));
 
@@ -178,6 +189,19 @@ impl AniListMetadataProvider {
             let lp = p.page_info.as_ref().and_then(|i| i.last_page).unwrap_or(1);
             let tot = p.page_info.as_ref().and_then(|i| i.total).unwrap_or(0);
             for m in p.media {
+                if clean_genre.is_some() {
+                    if let Some(ref allowed) = mood_genres {
+                        let allowed_lower: Vec<String> =
+                            allowed.iter().map(|s| s.to_ascii_lowercase()).collect();
+                        if !m
+                            .genres
+                            .iter()
+                            .any(|g| allowed_lower.contains(&g.to_ascii_lowercase()))
+                        {
+                            continue;
+                        }
+                    }
+                }
                 let title = m
                     .title
                     .as_ref()
