@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
   Captions,
+  ChevronDown,
   Download,
   Film,
   FolderSearch,
@@ -13,47 +14,53 @@ import {
   ListPlus,
   Play,
   Plus,
-} from 'lucide-react';
-import { ICON_STROKE } from '../../components/Icons';
-import { Select } from '../../components/Select';
+} from "lucide-react";
+import { ICON_STROKE } from "../../components/Icons";
+import { catalogStreamTarget } from "../streaming/providers";
+import { wideArtwork } from "../../components/Artwork";
+import { MediaCard } from "../../components/MediaCard";
+import { MediaRail } from "../../components/MediaRail";
+import { Select } from "../../components/Select";
 import {
   formatLibraryStatus,
   formatMediaKind,
   formatOrigin,
   formatSourceFormat,
   humanizeError,
-} from '../../lib/humanize';
+} from "../../lib/humanize";
 import {
   type LibraryEntry,
   type LibraryStatus,
   type MediaDetails,
+  type MediaItem,
   type MediaSource,
   type Playlist,
   getPlatform,
-} from '../../platform';
+} from "../../platform";
 import {
   AddAuthorizedSourceModal,
   ImportMangaModal,
   ImportVideoModal,
-} from '../discover/ImportModals';
+} from "../discover/ImportModals";
 
 const STATUS_OPTIONS = [
-  { value: '', label: 'Add to list…' },
-  { value: 'watching', label: 'Watching' },
-  { value: 'reading', label: 'Reading' },
-  { value: 'planned', label: 'Plan to watch' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'on_hold', label: 'On hold' },
-  { value: 'dropped', label: 'Dropped' },
+  { value: "", label: "Add to list…" },
+  { value: "watching", label: "Watching" },
+  { value: "reading", label: "Reading" },
+  { value: "planned", label: "Plan to watch" },
+  { value: "completed", label: "Completed" },
+  { value: "on_hold", label: "On hold" },
+  { value: "dropped", label: "Dropped" },
 ];
 
 export const DetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const platform = getPlatform();
   const [details, setDetails] = useState<MediaDetails | null>(null);
+  const [related, setRelated] = useState<MediaItem[]>([]);
   const [libraryEntry, setLibraryEntry] = useState<LibraryEntry | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -75,7 +82,7 @@ export const DetailsPage: React.FC = () => {
       setLibraryEntry(entry);
       setPlaylists(pls);
       setSelectedPlaylistId((prev) =>
-        prev && pls.some((p) => p.id === prev) ? prev : (pls[0]?.id ?? ''),
+        prev && pls.some((p) => p.id === prev) ? prev : (pls[0]?.id ?? ""),
       );
     } catch (err) {
       setError(humanizeError(err).message);
@@ -88,15 +95,40 @@ export const DetailsPage: React.FC = () => {
     void loadDetails();
   }, [loadDetails]);
 
+  useEffect(() => {
+    let active = true;
+    if (details?.item.origin === "tmdb") {
+      void platform
+        .browseCatalog(
+          {
+            kind: details.item.kind,
+            genre: details.item.genres[0],
+            pageSize: 12,
+          },
+          "tmdb",
+        )
+        .then((result) => {
+          if (active)
+            setRelated(
+              result.items.filter((item) => item.id !== details.item.id),
+            );
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [details, platform]);
+
   const handleRelink = async (source: MediaSource) => {
     try {
       const picked = await platform.pickLocalFile({
-        title: `Locate ${source.label ?? 'file'}`,
-        directory: source.sourceKind === 'local_manga_dir',
+        title: `Locate ${source.label ?? "file"}`,
+        directory: source.sourceKind === "local_manga_dir",
       });
       if (!picked) return;
       await platform.relinkSource(source.id, picked);
-      setNotice('File reconnected');
+      setNotice("File reconnected");
       await loadDetails();
     } catch (err) {
       setError(humanizeError(err).message);
@@ -106,12 +138,14 @@ export const DetailsPage: React.FC = () => {
   const handleAttachSub = async (source: MediaSource) => {
     try {
       const picked = await platform.pickLocalFile({
-        title: 'Choose a subtitles file',
-        filters: [{ name: 'Subtitles', extensions: ['vtt', 'srt', 'ass', 'ssa'] }],
+        title: "Choose a subtitles file",
+        filters: [
+          { name: "Subtitles", extensions: ["vtt", "srt", "ass", "ssa"] },
+        ],
       });
       if (!picked) return;
       await platform.attachSubtitle(source.id, picked);
-      setNotice('Subtitles added');
+      setNotice("Subtitles added");
       await loadDetails();
     } catch (err) {
       setError(humanizeError(err).message);
@@ -136,8 +170,12 @@ export const DetailsPage: React.FC = () => {
           </Link>
         </div>
         <div className="notice-bar tone-danger" role="alert">
-          <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-          <div className="notice-bar-body">{error ?? 'Title not found'}</div>
+          <AlertTriangle
+            size={16}
+            strokeWidth={ICON_STROKE}
+            aria-hidden="true"
+          />
+          <div className="notice-bar-body">{error ?? "Title not found"}</div>
         </div>
       </section>
     );
@@ -146,14 +184,21 @@ export const DetailsPage: React.FC = () => {
   const { item, sources, episodes, chapters } = details;
   const primaryPlayable =
     sources.find(
-      (s) => s.allowPlay && !s.fileMissing && s.sourceKind !== 'authorized_https_chapter',
+      (s) =>
+        s.allowPlay &&
+        !s.fileMissing &&
+        s.sourceKind !== "authorized_https_chapter",
     ) ?? null;
-  const isManga = item.kind === 'manga';
+  const isManga = item.kind === "manga";
+  const streamTarget = catalogStreamTarget(details);
 
   return (
-    <section>
+    <section className="title-details-page">
       <div className="back-row">
-        <Link to={`/${item.kind === 'movie' ? 'movies' : item.kind}`} className="btn btn-ghost btn-sm">
+        <Link
+          to={`/${item.kind === "movie" ? "movies" : item.kind}`}
+          className="btn btn-ghost btn-sm"
+        >
           <ArrowLeft size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
           Back to {formatMediaKind(item.kind)}
         </Link>
@@ -161,7 +206,11 @@ export const DetailsPage: React.FC = () => {
 
       {error && (
         <div className="notice-bar tone-danger" role="alert">
-          <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+          <AlertTriangle
+            size={16}
+            strokeWidth={ICON_STROKE}
+            aria-hidden="true"
+          />
           <div className="notice-bar-body">{error}</div>
         </div>
       )}
@@ -176,7 +225,7 @@ export const DetailsPage: React.FC = () => {
       <div className="details-hero-stage">
         {(item.backdropUrl || item.posterUrl) && (
           <div className="details-hero-backdrop" aria-hidden="true">
-            <img src={item.backdropUrl ?? item.posterUrl ?? ''} alt="" />
+            <img src={wideArtwork(item.backdropUrl ?? item.posterUrl)} alt="" />
           </div>
         )}
         <div className="details-hero-scrim" aria-hidden="true" />
@@ -198,7 +247,9 @@ export const DetailsPage: React.FC = () => {
                 <div className="media-card-plate-monogram">
                   {item.title.slice(0, 2).toUpperCase()}
                 </div>
-                <div className="media-card-plate-foot">{formatOrigin(item.origin)}</div>
+                <div className="media-card-plate-foot">
+                  {formatOrigin(item.origin)}
+                </div>
               </div>
             )}
           </div>
@@ -223,19 +274,27 @@ export const DetailsPage: React.FC = () => {
               ) : item.hasPlayableSource ? (
                 <span className="status-label tone-accent">
                   <span className="status-dot" aria-hidden="true" />
-                  {isManga ? 'Ready to read' : 'Ready to play'}
+                  {isManga ? "Ready to read" : "Ready to play"}
                 </span>
               ) : (
-                <span className="status-label tone-warning">
+                <span
+                  className={`status-label ${streamTarget ? "tone-accent" : "tone-warning"}`}
+                >
                   <span className="status-dot" aria-hidden="true" />
-                  Info only — no file attached yet
+                  {streamTarget
+                    ? "Online player"
+                    : "Info only — no file attached yet"}
                 </span>
               )}
             </div>
 
-            <h1 className="page-title" style={{ fontSize: 32 }}>
-              {item.title}
-            </h1>
+            <h1 className="page-title detail-title">{item.title}</h1>
+            {item.runtimeMinutes && (
+              <p className="detail-runtime">
+                {Math.floor(item.runtimeMinutes / 60)}h{" "}
+                {item.runtimeMinutes % 60}m
+              </p>
+            )}
             {item.originalTitle && item.originalTitle !== item.title && (
               <p className="muted-copy" style={{ marginTop: -4 }}>
                 {item.originalTitle}
@@ -243,7 +302,7 @@ export const DetailsPage: React.FC = () => {
             )}
 
             <p className="details-overview">
-              {item.overview || 'No summary has been added for this title yet.'}
+              {item.overview || "No summary has been added for this title yet."}
             </p>
 
             {item.genres.length > 0 && (
@@ -257,39 +316,64 @@ export const DetailsPage: React.FC = () => {
             )}
 
             <div className="details-toolbar">
+              {streamTarget && (
+                <Link to={`/stream/${item.id}`} className="btn btn-primary">
+                  <Play
+                    size={15}
+                    strokeWidth={ICON_STROKE}
+                    aria-hidden="true"
+                  />
+                  Stream on VidSrc
+                </Link>
+              )}
               {primaryPlayable && (
                 <Link
                   to={
-                    primaryPlayable.sourceKind === 'local_cbz' ||
-                    primaryPlayable.sourceKind === 'local_manga_dir' ||
-                    primaryPlayable.sourceKind === 'authorized_https_chapter'
+                    primaryPlayable.sourceKind === "local_cbz" ||
+                    primaryPlayable.sourceKind === "local_manga_dir" ||
+                    primaryPlayable.sourceKind === "authorized_https_chapter"
                       ? `/reader/${primaryPlayable.id}`
                       : `/player/${primaryPlayable.id}`
                   }
                   className="btn btn-primary"
                 >
                   {isManga ? (
-                    <BookOpen size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    <BookOpen
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <Play size={15} strokeWidth={ICON_STROKE} fill="currentColor" aria-hidden="true" />
+                    <Play
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      fill="currentColor"
+                      aria-hidden="true"
+                    />
                   )}
-                  {isManga ? 'Start reading' : 'Play now'}
+                  {isManga ? "Start reading" : "Play now"}
                 </Link>
               )}
 
               <button
                 type="button"
-                className={`btn${libraryEntry?.isFavorite ? ' btn-accent' : ''}`}
+                className={`btn${libraryEntry?.isFavorite ? " btn-accent" : ""}`}
                 aria-pressed={Boolean(libraryEntry?.isFavorite)}
                 onClick={async () => {
                   try {
                     const saved = await platform.upsertLibraryEntry({
                       mediaItemId: item.id,
-                      status: libraryEntry?.status ?? (isManga ? 'reading' : 'watching'),
+                      status:
+                        libraryEntry?.status ??
+                        (isManga ? "reading" : "watching"),
                       isFavorite: !(libraryEntry?.isFavorite ?? false),
                     });
                     setLibraryEntry(saved);
-                    setNotice(saved.isFavorite ? 'Added to favorites' : 'Removed from favorites');
+                    setNotice(
+                      saved.isFavorite
+                        ? "Added to favorites"
+                        : "Removed from favorites",
+                    );
                   } catch (err) {
                     setError(humanizeError(err).message);
                   }
@@ -298,23 +382,25 @@ export const DetailsPage: React.FC = () => {
                 <Heart
                   size={15}
                   strokeWidth={ICON_STROKE}
-                  fill={libraryEntry?.isFavorite ? 'currentColor' : 'none'}
+                  fill={libraryEntry?.isFavorite ? "currentColor" : "none"}
                   aria-hidden="true"
                 />
-                {libraryEntry?.isFavorite ? 'Favorited' : 'Favorite'}
+                {libraryEntry?.isFavorite ? "Favorited" : "Favorite"}
               </button>
 
               <Select
                 ariaLabel="Library status"
-                value={libraryEntry?.status ?? ''}
+                value={libraryEntry?.status ?? ""}
                 options={STATUS_OPTIONS}
                 onChange={async (val) => {
-                  const status = val as LibraryStatus | '';
+                  const status = val as LibraryStatus | "";
                   try {
                     if (!status) {
                       await platform.removeLibraryEntry(item.id);
                       setLibraryEntry(null);
-                      setNotice('Removed from your list (files kept on your device)');
+                      setNotice(
+                        "Removed from your list (files kept on your device)",
+                      );
                     } else {
                       const saved = await platform.upsertLibraryEntry({
                         mediaItemId: item.id,
@@ -322,7 +408,9 @@ export const DetailsPage: React.FC = () => {
                         isFavorite: libraryEntry?.isFavorite ?? false,
                       });
                       setLibraryEntry(saved);
-                      setNotice(`Marked as ${formatLibraryStatus(status).toLowerCase()}`);
+                      setNotice(
+                        `Marked as ${formatLibraryStatus(status).toLowerCase()}`,
+                      );
                     }
                   } catch (err) {
                     setError(humanizeError(err).message);
@@ -335,7 +423,10 @@ export const DetailsPage: React.FC = () => {
                   <Select
                     ariaLabel="Choose playlist"
                     value={selectedPlaylistId}
-                    options={playlists.map((pl) => ({ value: pl.id, label: pl.name }))}
+                    options={playlists.map((pl) => ({
+                      value: pl.id,
+                      label: pl.name,
+                    }))}
                     onChange={setSelectedPlaylistId}
                   />
                   <button
@@ -344,24 +435,31 @@ export const DetailsPage: React.FC = () => {
                     onClick={async () => {
                       if (!selectedPlaylistId) return;
                       try {
-                        await platform.addPlaylistItem(selectedPlaylistId, item.id);
-                        setNotice('Added to playlist');
+                        await platform.addPlaylistItem(
+                          selectedPlaylistId,
+                          item.id,
+                        );
+                        setNotice("Added to playlist");
                       } catch (err) {
                         setError(humanizeError(err).message);
                       }
                     }}
                   >
-                    <ListPlus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    <ListPlus
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      aria-hidden="true"
+                    />
                     Add
                   </button>
                 </div>
               )}
             </div>
 
-            {item.origin === 'tmdb' && (
+            {item.origin === "tmdb" && (
               <p className="attribution-footer" style={{ marginTop: 8 }}>
-                Info provided by The Movie Database (TMDB). This product uses the TMDB API but is
-                not endorsed or certified by TMDB.
+                Info provided by The Movie Database (TMDB). This product uses
+                the TMDB API but is not endorsed or certified by TMDB.
               </p>
             )}
           </div>
@@ -369,158 +467,214 @@ export const DetailsPage: React.FC = () => {
       </div>
 
       {/* Sources Section */}
-      <div style={{ marginBottom: 32 }}>
-        <div className="section-header">
-          <div>
-            <h2 className="section-title">Files &amp; links</h2>
-            <p className="muted-copy">
-              Play files from your device or attach a web link you have permission to view
-            </p>
-          </div>
-          <div className="header-actions">
-            {isManga ? (
+      <details
+        className="details-source-section"
+        open={sources.length > 0 || !streamTarget}
+        style={{ marginBottom: 32 }}
+      >
+        <summary>
+          <span>Files &amp; links</span>
+          <small>Your local files and personal sources</small>
+          <ChevronDown size={18} aria-hidden="true" />
+        </summary>
+        <div className="details-source-content">
+          <div className="section-header">
+            <div>
+              <h2 className="section-title">Attach a source</h2>
+              <p className="muted-copy">
+                Play files from your device or attach a web link you have
+                permission to view
+              </p>
+            </div>
+            <div className="header-actions">
+              {isManga ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowImportManga(true)}
+                >
+                  <Plus
+                    size={14}
+                    strokeWidth={ICON_STROKE}
+                    aria-hidden="true"
+                  />
+                  Attach chapter
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setShowImport(true)}
+                >
+                  <Plus
+                    size={14}
+                    strokeWidth={ICON_STROKE}
+                    aria-hidden="true"
+                  />
+                  Attach video
+                </button>
+              )}
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => setShowImportManga(true)}
+                className="btn btn-sm"
+                onClick={() => setShowAuthUrl(true)}
               >
-                <Plus size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Attach chapter
+                <Link2 size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Add web link
               </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => setShowImport(true)}
-              >
-                <Plus size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Attach video
-              </button>
-            )}
-            <button type="button" className="btn btn-sm" onClick={() => setShowAuthUrl(true)}>
-              <Link2 size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              Add web link
-            </button>
+            </div>
           </div>
-        </div>
 
-        {sources.length === 0 ? (
-          <div className="empty-block">
-            <h2>No file attached yet</h2>
-            <p>
-              Catalog info only includes details and artwork. Attach a file from your computer or
-              paste a media link you own above to start watching or reading.
-            </p>
-          </div>
-        ) : (
-          <ul className="hairline-list">
-            {sources.map((src) => (
-              <li key={src.id} className="hairline-row">
-                <div className="hairline-row-main">
-                  <div className="hairline-row-title">
-                    <span>{src.label || formatSourceFormat(src.mimeType, src.sourceKind)}</span>
-                    {src.fileMissing ? (
-                      <span className="status-label tone-danger">
-                        <span className="status-dot" aria-hidden="true" />
-                        File moved or missing
+          {sources.length === 0 ? (
+            <div className="empty-block">
+              <h2>No file attached yet</h2>
+              <p>
+                {streamTarget
+                  ? "Use Stream on VidSrc to watch online, or attach a local file for offline playback."
+                  : "Attach a file from your computer or paste a media link you own above to start watching or reading."}
+              </p>
+            </div>
+          ) : (
+            <ul className="hairline-list">
+              {sources.map((src) => (
+                <li key={src.id} className="hairline-row">
+                  <div className="hairline-row-main">
+                    <div className="hairline-row-title">
+                      <span>
+                        {src.label ||
+                          formatSourceFormat(src.mimeType, src.sourceKind)}
                       </span>
-                    ) : src.allowDownload ? (
-                      <span className="status-label tone-positive">
-                        <span className="status-dot" aria-hidden="true" />
-                        Offline download available
+                      {src.fileMissing ? (
+                        <span className="status-label tone-danger">
+                          <span className="status-dot" aria-hidden="true" />
+                          File moved or missing
+                        </span>
+                      ) : src.allowDownload ? (
+                        <span className="status-label tone-positive">
+                          <span className="status-dot" aria-hidden="true" />
+                          Offline download available
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="meta-line" style={{ fontSize: 12 }}>
+                      <span>
+                        {formatSourceFormat(src.mimeType, src.sourceKind)}
                       </span>
-                    ) : null}
-                  </div>
-                  <div className="meta-line" style={{ fontSize: 12 }}>
-                    <span>{formatSourceFormat(src.mimeType, src.sourceKind)}</span>
-                    {src.subtitleLocator && (
-                      <>
-                        <span className="meta-sep">·</span>
-                        <span>Subtitles attached</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div className="header-actions">
-                  {src.fileMissing ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleRelink(src)}
-                    >
-                      <FolderSearch size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                      Locate file
-                    </button>
-                  ) : src.sourceKind === 'authorized_https_chapter' ? null : src.allowPlay ? (
-                    <Link
-                      to={
-                        src.sourceKind === 'local_cbz' || src.sourceKind === 'local_manga_dir'
-                          ? `/reader/${src.id}`
-                          : `/player/${src.id}`
-                      }
-                      className="btn btn-primary btn-sm"
-                    >
-                      {src.sourceKind === 'local_cbz' || src.sourceKind === 'local_manga_dir' ? (
+                      {src.subtitleLocator && (
                         <>
-                          <BookOpen size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                          Read
-                        </>
-                      ) : (
-                        <>
-                          <Play size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                          Play
+                          <span className="meta-sep">·</span>
+                          <span>Subtitles attached</span>
                         </>
                       )}
-                    </Link>
-                  ) : null}
+                    </div>
+                  </div>
 
-                  {(src.sourceKind === 'local_video' || src.sourceKind === 'local_hls') && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-label="Add subtitles"
-                      onClick={() => void handleAttachSub(src)}
-                    >
-                      <Captions size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                      Subtitles
-                    </button>
-                  )}
-
-                  {src.allowDownload && (
-                    <button
-                      type="button"
-                      className={
-                        src.sourceKind === 'authorized_https_chapter'
-                          ? 'btn btn-primary btn-sm'
-                          : 'btn btn-sm'
-                      }
-                      onClick={async () => {
-                        setError(null);
-                        try {
-                          await platform.enqueueDownload(src.id);
-                          setNotice('Added to Downloads');
-                        } catch (err) {
-                          setError(humanizeError(err).message);
+                  <div className="header-actions">
+                    {src.fileMissing ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void handleRelink(src)}
+                      >
+                        <FolderSearch
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
+                        Locate file
+                      </button>
+                    ) : src.sourceKind ===
+                      "authorized_https_chapter" ? null : src.allowPlay ? (
+                      <Link
+                        to={
+                          src.sourceKind === "local_cbz" ||
+                          src.sourceKind === "local_manga_dir"
+                            ? `/reader/${src.id}`
+                            : `/player/${src.id}`
                         }
-                      }}
-                    >
-                      <Download size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                      Save offline
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                        className="btn btn-primary btn-sm"
+                      >
+                        {src.sourceKind === "local_cbz" ||
+                        src.sourceKind === "local_manga_dir" ? (
+                          <>
+                            <BookOpen
+                              size={14}
+                              strokeWidth={ICON_STROKE}
+                              aria-hidden="true"
+                            />
+                            Read
+                          </>
+                        ) : (
+                          <>
+                            <Play
+                              size={14}
+                              strokeWidth={ICON_STROKE}
+                              aria-hidden="true"
+                            />
+                            Play
+                          </>
+                        )}
+                      </Link>
+                    ) : null}
+
+                    {(src.sourceKind === "local_video" ||
+                      src.sourceKind === "local_hls") && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-label="Add subtitles"
+                        onClick={() => void handleAttachSub(src)}
+                      >
+                        <Captions
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
+                        Subtitles
+                      </button>
+                    )}
+
+                    {src.allowDownload && (
+                      <button
+                        type="button"
+                        className={
+                          src.sourceKind === "authorized_https_chapter"
+                            ? "btn btn-primary btn-sm"
+                            : "btn btn-sm"
+                        }
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            await platform.enqueueDownload(src.id);
+                            setNotice("Added to Downloads");
+                          } catch (err) {
+                            setError(humanizeError(err).message);
+                          }
+                        }}
+                      >
+                        <Download
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
+                        Save offline
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
 
       {episodes.length > 0 && (
         <div style={{ marginBottom: 32 }}>
           <div className="section-header">
             <h2 className="section-title">Episodes</h2>
-            <span className="section-meta tabular">{episodes.length} total</span>
+            <span className="section-meta tabular">
+              {episodes.length} in library
+            </span>
           </div>
           <ul className="hairline-list">
             {episodes.map((ep) => {
@@ -541,8 +695,26 @@ export const DetailsPage: React.FC = () => {
                   </div>
                   {epSrc ? (
                     <Link to={`/player/${epSrc.id}`} className="btn btn-sm">
-                      <Play size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      <Play
+                        size={14}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
                       Play
+                    </Link>
+                  ) : streamTarget?.mediaType === "tv" &&
+                    ep.seasonNumber != null &&
+                    ep.episodeNumber != null ? (
+                    <Link
+                      to={`/stream/${item.id}?season=${ep.seasonNumber}&episode=${ep.episodeNumber}`}
+                      className="btn btn-sm"
+                    >
+                      <Play
+                        size={14}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
+                      Stream on VidSrc
                     </Link>
                   ) : (
                     <span className="caption-copy">No file attached</span>
@@ -558,7 +730,9 @@ export const DetailsPage: React.FC = () => {
         <div>
           <div className="section-header">
             <h2 className="section-title">Chapters</h2>
-            <span className="section-meta tabular">{chapters.length} total</span>
+            <span className="section-meta tabular">
+              {chapters.length} total
+            </span>
           </div>
           <ul className="hairline-list">
             {chapters.map((ch) => {
@@ -579,7 +753,11 @@ export const DetailsPage: React.FC = () => {
                   </div>
                   {chSrc ? (
                     <Link to={`/reader/${chSrc.id}`} className="btn btn-sm">
-                      <BookOpen size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      <BookOpen
+                        size={14}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
                       Read
                     </Link>
                   ) : (
@@ -590,6 +768,22 @@ export const DetailsPage: React.FC = () => {
             })}
           </ul>
         </div>
+      )}
+
+      {related.length > 0 && (
+        <section className="discovery-shelf details-related">
+          <div className="shelf-heading">
+            <div>
+              <p className="eyebrow">KEEP EXPLORING</p>
+              <h2>More to discover</h2>
+            </div>
+          </div>
+          <MediaRail label="More to discover">
+            {related.map((entry) => (
+              <MediaCard key={entry.id} item={entry} />
+            ))}
+          </MediaRail>
+        </section>
       )}
 
       {showImport && (

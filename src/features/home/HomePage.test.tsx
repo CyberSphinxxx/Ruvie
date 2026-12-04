@@ -10,7 +10,10 @@ afterEach(() => {
 });
 
 describe('HomePage Cinema Billboard consistency (Deep Audit)', () => {
-  it('aligns Billboard metadata and More Info link with the active continue-watching title', async () => {
+  it.each([
+    { preferredSourceId: 'src-resume', streamPath: null, destination: '/player/src-resume' },
+    { preferredSourceId: null, streamPath: '/stream/m-resume', destination: '/stream/m-resume' },
+  ])('aligns the billboard and resume destination $destination with the active title', async ({preferredSourceId, streamPath, destination}) => {
     const mockAdapter: PlatformAdapter = {
       ...browserPlatformAdapter,
       runtime: 'tauri',
@@ -31,7 +34,8 @@ describe('HomePage Cinema Billboard consistency (Deep Audit)', () => {
           posterUrl: null,
           episodeLabel: null,
           episodeTitle: null,
-          preferredSourceId: 'src-resume',
+          preferredSourceId,
+          streamPath,
         },
       ]),
       listContinueReading: vi.fn().mockResolvedValue([]),
@@ -89,12 +93,13 @@ describe('HomePage Cinema Billboard consistency (Deep Audit)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Midnight Train' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Midnight Train' })).toBeInTheDocument();
     expect(screen.getByText('Quiet late-night journey across northern rails.')).toBeInTheDocument();
     expect(screen.queryByText('Wrong overview if shown for Midnight Train')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /More info/i })).toHaveAttribute(
       'href',
       '/details/m-resume',
     );
+    expect(screen.getByRole('link', { name: 'Resume' })).toHaveAttribute('href', destination);
   });
 });

@@ -147,7 +147,7 @@ describe('GitHub Releases Auto-Updater (useAutoUpdater + SettingsPage)', () => {
     await waitFor(() => expect(restartForUpdate).toHaveBeenCalledTimes(1));
   });
 
-  it('defers automatic restart while user is actively watching video or reading manga', async () => {
+  it.each(['/reader/src-chapter-1', '/stream', '/stream/catalog-title'])('defers automatic restart during playback or reading at %s', async (path) => {
     const restartForUpdate = vi.fn().mockResolvedValue(undefined);
     const installUpdate = vi.fn().mockResolvedValue(true);
     const checkForUpdates = vi.fn().mockResolvedValue({
@@ -178,7 +178,7 @@ describe('GitHub Releases Auto-Updater (useAutoUpdater + SettingsPage)', () => {
     };
     setPlatformAdapterForTesting(mockAdapter);
 
-    window.history.pushState({}, '', '/reader/src-chapter-1');
+    window.history.pushState({}, '', path);
     try {
       const { useAutoUpdater } = await import('./useAutoUpdater');
       const Harness = () => {

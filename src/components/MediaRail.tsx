@@ -38,7 +38,8 @@ export const MediaRail: React.FC<MediaRailProps> = ({
     const el = trackRef.current;
     if (!el) return;
     const distance = Math.max(280, Math.round(el.clientWidth * 0.78));
-    el.scrollBy({ left: dir * distance, behavior: 'smooth' });
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.reducedMotion === 'true';
+    el.scrollBy({ left: dir * distance, behavior: reduced ? 'auto' : 'smooth' });
   };
 
   return (

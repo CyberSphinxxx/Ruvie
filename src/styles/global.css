@@ -486,6 +486,7 @@ textarea {
 
 .ruvie-search-form {
   flex: 1;
+  min-width: 0;
   max-width: 440px;
   position: relative;
   display: flex;
@@ -501,6 +502,7 @@ textarea {
 
 .ruvie-search-input {
   width: 100%;
+  min-width: 0;
   height: 36px;
   background: var(--bg-input);
   border: 1px solid var(--border-control);
@@ -3015,6 +3017,8 @@ textarea {
 }
 
 @media (max-width: 560px) {
+  .ruvie-search-kbd { display: none; }
+  .ruvie-search-input { padding-inline-end: 12px; }
   .theme-gallery,
   .shelf-grid,
   .mood-cards-grid {

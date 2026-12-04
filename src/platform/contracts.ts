@@ -65,7 +65,7 @@ export interface AppInfo {
   downloadsDir: string;
 }
 
-export type ThemeName = 'obsidian' | 'paper' | 'nordic' | 'sepia' | 'velvet' | 'contrast' | 'dark' | 'light';
+export type ThemeName = import('../styles/themes').ThemeId | 'dark' | 'light';
 
 export type ReaderMode = 'paged' | 'vertical' | 'double' | 'webtoon' | 'webtoon_gaps';
 export type ReaderFitMode = 'fit_screen' | 'fit_width' | 'fit_height' | 'original' | 'smart';
@@ -326,6 +326,17 @@ export interface PlaybackDescriptor {
   durationSeconds: number;
 }
 
+export interface StreamDescriptor {
+  mediaItemId: string;
+  title: string;
+  mediaType: 'movie' | 'tv';
+  tmdbId: string;
+  season: number | null;
+  episode: number | null;
+  episodeId: string | null;
+  resumePositionSeconds: number;
+}
+
 export interface WatchProgress {
   id: string;
   mediaItemId: string;
@@ -337,6 +348,7 @@ export interface WatchProgress {
 }
 
 export interface ContinueWatchingItem {
+  streamPath?: string | null;
   progress: WatchProgress;
   mediaTitle: string;
   mediaKind: MediaKind;
@@ -601,6 +613,7 @@ export interface PlatformAdapter {
     page?: number,
   ): Promise<CatalogPage>;
   getMediaDetails(mediaItemId: string): Promise<MediaDetails>;
+  prepareStream(mediaItemId: string, season?: number, episode?: number): Promise<StreamDescriptor>;
 
   // Sources & Import
   pickLocalFile(options: {

@@ -8,6 +8,8 @@ import {
   type PlatformAdapter,
   PlatformError,
 } from '../contracts';
+import { getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
+  previewGetEntry, previewRemoveEntry, previewPrepareStream, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
 
 function unsupported(feature: string): never {
   throw new PlatformError({
@@ -80,7 +82,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return [
       {
         provider: 'tmdb',
-        configured: false,
+        configured: Boolean(await getPreviewCatalog()),
         maskedHint: null,
         lastValidatedAt: null,
         vaultBackend: 'unavailable-in-browser',
@@ -107,7 +109,8 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async listMoods(): Promise<MoodDefinition[]> {
     return STATIC_MOODS;
   },
-  async browseCatalog(): Promise<CatalogPage> {
+  async browseCatalog(query, provider): Promise<CatalogPage> {
+    if (await getPreviewCatalog()) return previewCatalog(query,provider);
     return {
       items: [],
       page: 1,
@@ -119,7 +122,8 @@ export const browserPlatformAdapter: PlatformAdapter = {
         'You are viewing Ruvie in a browser preview. Open the Ruvie desktop app to add local videos, read manga, and save downloads.',
     };
   },
-  async searchCatalog(): Promise<CatalogPage> {
+  async searchCatalog(query,kind,provider,page): Promise<CatalogPage> {
+    if (await getPreviewCatalog()) return previewCatalog({query,kind,page},provider);
     return {
       items: [],
       page: 1,
@@ -130,8 +134,13 @@ export const browserPlatformAdapter: PlatformAdapter = {
       notice: 'Open the Ruvie desktop app to search your local library.',
     };
   },
-  async getMediaDetails() {
+  async getMediaDetails(id) {
+    if (await getPreviewCatalog()) return previewDetails(id);
     unsupported('Local catalog details');
+  },
+  async prepareStream(id,season,episode) {
+    if (await getPreviewCatalog()) return previewPrepareStream(id,season,episode);
+    unsupported('Catalog streaming history');
   },
   async pickLocalFile() {
     unsupported('Native file selection');
@@ -154,13 +163,16 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async getPlaybackDescriptor() {
     unsupported('Scoped local video playback');
   },
-  async saveWatchProgress() {
+  async saveWatchProgress(params) {
+    if (await getPreviewCatalog()) return previewSaveProgress(params);
     unsupported('SQLite watch progress persistence');
   },
-  async getWatchProgress() {
+  async getWatchProgress(id,episodeId) {
+    if (await getPreviewCatalog()) return previewGetProgress(id,episodeId);
     return null;
   },
-  async listContinueWatching() {
+  async listContinueWatching(limit) {
+    if (await getPreviewCatalog()) return previewContinueWatching(limit);
     return [];
   },
   async listVideoBookmarks() {
@@ -241,16 +253,20 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async setMangaCover() {
     unsupported('Cover update');
   },
-  async upsertLibraryEntry() {
+  async upsertLibraryEntry(request) {
+    if (await getPreviewCatalog()) return previewSaveEntry(request);
     unsupported('Local SQLite library persistence');
   },
-  async getLibraryEntry() {
+  async getLibraryEntry(id) {
+    if (await getPreviewCatalog()) return previewGetEntry(id);
     return null;
   },
-  async listLibraryEntries() {
+  async listLibraryEntries(options) {
+    if (await getPreviewCatalog()) return previewLibrary(options);
     return [];
   },
-  async removeLibraryEntry() {
+  async removeLibraryEntry(id) {
+    if (await getPreviewCatalog()) return previewRemoveEntry(id);
     unsupported('Local SQLite library removal');
   },
   async createPlaylist() {

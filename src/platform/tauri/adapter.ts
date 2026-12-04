@@ -28,6 +28,7 @@ import {
   type ReaderSeriesPrefs,
   type SkipSegment,
   type StorageSummary,
+  type StreamDescriptor,
   type UpdateCheckResult,
   type UpdateProgressEvent,
   type UpdaterConfigStatus,
@@ -75,6 +76,10 @@ export const tauriPlatformAdapter: PlatformAdapter = {
     }),
   getMediaDetails: (mediaItemId) =>
     callCommand<MediaDetails>('catalog_details', { mediaItemId }),
+  prepareStream: (mediaItemId, season, episode) =>
+    callCommand<StreamDescriptor>('streaming_prepare', {
+      mediaItemId, season: season ?? null, episode: episode ?? null,
+    }),
 
   async pickLocalFile(options) {
     const selected = await open({

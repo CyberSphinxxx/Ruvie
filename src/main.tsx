@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/global.css';
+import './styles/cinema.css';
 import { App } from './app/App';
 import { maybeRunNativeSmokeChecks } from './app/smokeRunner';
 

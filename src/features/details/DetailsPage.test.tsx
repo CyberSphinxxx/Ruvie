@@ -14,6 +14,25 @@ afterEach(() => {
 });
 
 describe('DetailsPage resilience and playlist dropdown stability (Deep Audit)', () => {
+  it('offers a named online streaming action for catalog movies without implying a local file exists', async () => {
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter,
+      getMediaDetails: vi.fn().mockResolvedValue({
+        item: { id: 'catalog-film', kind: 'movie', title: 'Catalog Film', genres: [], origin: 'tmdb',
+          hasPlayableSource: false, hasOfflineCopy: false },
+        externalRefs: [{ provider: 'tmdb', namespace: 'movie', externalId: '603' }],
+        sources: [], episodes: [], chapters: [],
+      }),
+      getLibraryEntry: vi.fn().mockResolvedValue(null),
+      listPlaylists: vi.fn().mockResolvedValue([]),
+    });
+    render(<MemoryRouter initialEntries={['/details/catalog-film']}><Routes>
+      <Route path="/details/:id" element={<DetailsPage />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Stream on VidSrc' })).toHaveAttribute('href', '/stream/catalog-film');
+    expect(screen.queryByRole('link', { name: 'Play now' })).not.toBeInTheDocument();
+    expect(screen.getByText('No file attached yet')).toBeInTheDocument();
+  });
+
   it('switches playlists without reloading details and preserves view on inline action errors', async () => {
     const getMediaDetails = vi.fn().mockResolvedValue({
       item: {

@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react-swc';
+import { catalogPreviewPlugin } from './scripts/catalog-preview-plugin';
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), catalogPreviewPlugin()],
   clearScreen: false,
   server: {
     port: 5173,
@@ -18,7 +19,7 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ['**/src-tauri/**', '**/crates/**', '**/.toolchains/**'],
+      ignored: ['**/src-tauri/**', '**/crates/**', '**/.toolchains/**', '**/target/**'],
     },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_'],

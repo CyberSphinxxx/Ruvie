@@ -1,0 +1,295 @@
+import {
+  PlatformError,
+  type CatalogPage,
+  type CatalogQuery,
+  type MediaDetails,
+  type MediaItem,
+  type MediaKind,
+  type LibraryEntry,
+  type WatchProgress,
+  type Episode,
+} from "../contracts";
+
+interface TmdbTitle {
+  id: number;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  overview?: string;
+  release_date?: string;
+  first_air_date?: string;
+  runtime?: number;
+  poster_path?: string;
+  backdrop_path?: string;
+  genre_ids?: number[];
+  genres?: { id: number; name: string }[];
+}
+interface PreviewCatalog {
+  generatedAt: string;
+  lists: Record<"movie" | "series" | "anime", TmdbTitle[]>;
+  details: Record<string, TmdbTitle>;
+}
+const GENRES: Record<number, string> = {
+  28: "Action",
+  12: "Adventure",
+  16: "Animation",
+  35: "Comedy",
+  80: "Crime",
+  99: "Documentary",
+  18: "Drama",
+  10751: "Family",
+  14: "Fantasy",
+  36: "History",
+  27: "Horror",
+  10402: "Music",
+  9648: "Mystery",
+  10749: "Romance",
+  878: "Sci-Fi",
+  10770: "TV Movie",
+  53: "Thriller",
+  10752: "War",
+  37: "Western",
+  10759: "Action & Adventure",
+  10765: "Sci-Fi & Fantasy",
+};
+let pending: Promise<PreviewCatalog | null> | null = null;
+export function getPreviewCatalog(): Promise<PreviewCatalog | null> {
+  if (!import.meta.env.DEV || import.meta.env.MODE === "test")
+    return Promise.resolve(null);
+  pending ??= fetch("/__ruvie/catalog")
+    .then((r) => (r.ok ? (r.json() as Promise<PreviewCatalog>) : null))
+    .catch(() => null);
+  return pending;
+}
+function normalize(raw: TmdbTitle, kind: MediaKind): MediaItem {
+  const date = raw.release_date ?? raw.first_air_date;
+  return {
+    id: `tmdb:${kind}:${raw.id}`,
+    kind,
+    title: raw.title ?? raw.name ?? "Untitled",
+    originalTitle: raw.original_title ?? raw.original_name ?? null,
+    overview: raw.overview ?? null,
+    releaseYear: date ? Number(date.slice(0, 4)) : null,
+    runtimeMinutes: raw.runtime ?? null,
+    posterUrl: raw.poster_path
+      ? `https://image.tmdb.org/t/p/w500${raw.poster_path}`
+      : null,
+    backdropUrl: raw.backdrop_path
+      ? `https://image.tmdb.org/t/p/w1280${raw.backdrop_path}`
+      : null,
+    genres:
+      raw.genres?.map((g) => g.name) ??
+      (raw.genre_ids ?? []).map((id) => GENRES[id]).filter(Boolean),
+    origin: "tmdb",
+    hasPlayableSource: false,
+    hasOfflineCopy: false,
+    createdAt: "",
+    updatedAt: "",
+  };
+}
+async function allItems(): Promise<MediaItem[]> {
+  const catalog = await getPreviewCatalog();
+  if (!catalog) return [];
+  return Object.entries(catalog.lists).flatMap(([kind, items]) =>
+    items.map((raw) =>
+      normalize(
+        catalog.details[`${kind === "movie" ? "movie" : "tv"}:${raw.id}`] ??
+          raw,
+        kind as MediaKind,
+      ),
+    ),
+  );
+}
+const entries = new Map<string, LibraryEntry>();
+const progress = new Map<string, WatchProgress>();
+const episodes = new Map<string, Episode>();
+const timestamp = () => new Date().toISOString();
+const key = (media: string, episode?: string | null) =>
+  `${media}|${episode ?? ""}`;
+
+export async function previewCatalog(
+  query: CatalogQuery = {},
+  provider = "local",
+): Promise<CatalogPage> {
+  let items = await allItems();
+  if (provider === "local")
+    items = items.filter((item) => entries.has(item.id));
+  if (query.kind) items = items.filter((item) => item.kind === query.kind);
+  if (query.query) {
+    const term = query.query.toLowerCase();
+    items = items.filter((item) =>
+      `${item.title} ${item.genres.join(" ")}`.toLowerCase().includes(term),
+    );
+  }
+  if (query.genre)
+    items = items.filter((item) => item.genres.includes(query.genre!));
+  const moods: Record<string, string[]> = {
+    exciting: ["Action", "Adventure", "Action & Adventure"],
+    cozy: ["Comedy", "Family", "Animation"],
+    dark: ["Thriller", "Crime", "Mystery"],
+    thoughtful: ["Drama", "Sci-Fi", "Documentary", "Sci-Fi & Fantasy"],
+  };
+  if (query.mood && moods[query.mood])
+    items = items.filter((item) =>
+      item.genres.some((g) => moods[query.mood!].includes(g)),
+    );
+  if (query.availability === "playable" || query.availability === "offline")
+    items = [];
+  if (query.sort === "title")
+    items.sort((a, b) => a.title.localeCompare(b.title));
+  if (query.sort === "year")
+    items.sort((a, b) => (b.releaseYear ?? 0) - (a.releaseYear ?? 0));
+  const size = query.pageSize ?? 20;
+  const page = query.page ?? 1;
+  return {
+    items: items.slice((page - 1) * size, page * size),
+    page,
+    totalPages: Math.max(1, Math.ceil(items.length / size)),
+    totalResults: items.length,
+    provider,
+    attribution:
+      provider === "tmdb"
+        ? "This product uses the TMDB API but is not endorsed or certified by TMDB."
+        : null,
+    notice: null,
+  };
+}
+export async function previewDetails(id: string): Promise<MediaDetails> {
+  const item = (await allItems()).find((item) => item.id === id);
+  if (!item)
+    throw new PlatformError({
+      code: "SOURCE_UNAVAILABLE",
+      message: "This title is unavailable in the browser preview.",
+      retryable: false,
+    });
+  return {
+    item,
+    externalRefs: [
+      {
+        id: `ref:${id}`,
+        mediaItemId: id,
+        provider: "tmdb",
+        namespace: item.kind === "movie" ? "movie" : "tv",
+        externalId: id.split(":")[2],
+      },
+    ],
+    episodes: [...episodes.values()].filter((ep) => ep.mediaItemId === id),
+    chapters: [],
+    sources: [],
+  };
+}
+export async function previewSaveEntry(request: {
+  mediaItemId: string;
+  status: LibraryEntry["status"];
+  isFavorite: boolean;
+  userRating?: number | null;
+  notes?: string | null;
+}) {
+  await previewDetails(request.mediaItemId);
+  const entry: LibraryEntry = {
+    ...request,
+    userRating: request.userRating ?? null,
+    notes: request.notes ?? null,
+    addedAt: entries.get(request.mediaItemId)?.addedAt ?? timestamp(),
+    updatedAt: timestamp(),
+  };
+  entries.set(request.mediaItemId, entry);
+  return entry;
+}
+export async function previewLibrary(options?: {
+  status?: LibraryEntry["status"];
+  favoritesOnly?: boolean;
+}) {
+  return (await allItems()).flatMap((item) => {
+    const entry = entries.get(item.id);
+    return entry &&
+      (!options?.status || entry.status === options.status) &&
+      (!options?.favoritesOnly || entry.isFavorite)
+      ? [{ item, entry }]
+      : [];
+  });
+}
+export const previewGetEntry = async (id: string) => entries.get(id) ?? null;
+export const previewRemoveEntry = async (id: string) => entries.delete(id);
+export async function previewPrepareStream(
+  id: string,
+  season?: number,
+  episode?: number,
+) {
+  const { item, externalRefs } = await previewDetails(id);
+  const tv = item.kind === "series";
+  if (item.kind !== "movie" && !tv)
+    throw new Error("Choose a movie or TV series to stream.");
+  const episodeId = tv ? `${id}:s${season ?? 1}:e${episode ?? 1}` : null;
+  if (episodeId)
+    episodes.set(episodeId, {
+      id: episodeId,
+      mediaItemId: id,
+      seasonNumber: season ?? 1,
+      episodeNumber: episode ?? 1,
+      displayLabel: `S${season ?? 1} E${episode ?? 1}`,
+      title: null,
+      durationSeconds: null,
+      sortOrder: 0,
+      createdAt: timestamp(),
+      updatedAt: timestamp(),
+    });
+  const saved = progress.get(key(id, episodeId));
+  return {
+    mediaItemId: id,
+    title: item.title,
+    mediaType: tv ? ("tv" as const) : ("movie" as const),
+    tmdbId: externalRefs[0].externalId,
+    season: tv ? (season ?? 1) : null,
+    episode: tv ? (episode ?? 1) : null,
+    episodeId,
+    resumePositionSeconds:
+      saved && !saved.completed ? saved.positionSeconds : 0,
+  };
+}
+export async function previewSaveProgress(params: {
+  mediaItemId: string;
+  episodeId?: string | null;
+  positionSeconds: number;
+  durationSeconds: number;
+  completed?: boolean;
+}) {
+  const id = key(params.mediaItemId, params.episodeId);
+  const saved: WatchProgress = {
+    ...params,
+    id,
+    episodeId: params.episodeId ?? null,
+    completed: params.completed ?? false,
+    updatedAt: timestamp(),
+  };
+  progress.set(id, saved);
+  return saved;
+}
+export const previewGetProgress = async (
+  id: string,
+  episodeId?: string | null,
+) => progress.get(key(id, episodeId)) ?? null;
+export async function previewContinueWatching(limit = 20) {
+  const items = await allItems();
+  return [...progress.values()]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, limit)
+    .flatMap((p) => {
+      const item = items.find((item) => item.id === p.mediaItemId);
+      if (!item) return [];
+      const ep = p.episodeId ? episodes.get(p.episodeId) : null;
+      return [
+        {
+          progress: p,
+          mediaTitle: item.title,
+          mediaKind: item.kind,
+          posterUrl: item.posterUrl,
+          episodeLabel: ep?.displayLabel ?? null,
+          episodeTitle: null,
+          preferredSourceId: null,
+          streamPath: `/stream/${item.id}${ep ? `?season=${ep.seasonNumber}&episode=${ep.episodeNumber}` : ""}`,
+        },
+      ];
+    });
+}

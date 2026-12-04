@@ -1,0 +1,35 @@
+import React, { useState } from "react";
+import { Film } from "lucide-react";
+export function wideArtwork(
+  url: string | null,
+  width = "w1280",
+): string | undefined {
+  return url?.startsWith("https://image.tmdb.org/t/p/")
+    ? url.replace(/\/t\/p\/[^/]+\//, `/t/p/${width}/`)
+    : (url ?? undefined);
+}
+export const Artwork: React.FC<{
+  src: string | null;
+  title: string;
+  eager?: boolean;
+  className?: string;
+}> = ({ src, title, eager, className = "" }) => {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className={`artwork ${className}`}>
+      <div className="artwork-fallback" aria-hidden="true">
+        <Film size={28} />
+        <span>{title.slice(0, 2).toUpperCase()}</span>
+      </div>
+      {src && !failed && (
+        <img
+          src={src}
+          alt=""
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+};

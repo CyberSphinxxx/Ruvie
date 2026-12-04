@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { type AppSettings, DEFAULT_APP_SETTINGS, getPlatform } from '../platform';
-import { type ThemeId, resolveThemeId } from '../styles/themes';
+import { applyTheme, type ThemeId, resolveThemeId } from '../styles/themes';
 import { HomePage } from '../features/home/HomePage';
 import { DiscoverPage } from '../features/discover/DiscoverPage';
 import { DetailsPage } from '../features/details/DetailsPage';
 import { DownloadsPage } from '../features/downloads/DownloadsPage';
 import { LibraryPage } from '../features/library/LibraryPage';
 import { PlayerPage } from '../features/player/PlayerPage';
+import { StreamPage } from '../features/streaming/StreamPage';
 import { ReaderPage } from '../features/reader/ReaderPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
 import { useAutoUpdater } from '../features/updates/useAutoUpdater';
@@ -31,7 +32,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = resolveThemeId(settings.theme);
+    applyTheme(settings.theme);
     document.documentElement.dataset.reducedMotion = String(settings.reducedMotionOverride);
   }, [settings]);
 
@@ -114,6 +115,8 @@ export const App: React.FC = () => {
             }
           />
           <Route path="/details/:id" element={<DetailsPage />} />
+          <Route path="/stream" element={<StreamPage />} />
+          <Route path="/stream/:id" element={<StreamPage />} />
           <Route path="/player/:sourceId" element={<PlayerPage settings={settings} />} />
           <Route path="/reader/:sourceId" element={<ReaderPage settings={settings} />} />
           <Route path="/library" element={<LibraryPage />} />

@@ -1,439 +1,415 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, BookOpen, Film, Info, Play, Plus, Tv } from 'lucide-react';
-import { AnimeCelIcon, ICON_STROKE, ScreeningRoomIllustration } from '../../components/Icons';
-import { MediaCard } from '../../components/MediaCard';
-import { MediaRail } from '../../components/MediaRail';
-import { formatMediaKind } from '../../lib/humanize';
+import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { BookOpen, Film, Play, Plus, Tv } from "lucide-react";
+import { AnimeCelIcon } from "../../components/Icons";
+import { MediaCard } from "../../components/MediaCard";
+import { MediaRail } from "../../components/MediaRail";
+import { FeaturedHero } from "../../components/FeaturedHero";
+import { Artwork } from "../../components/Artwork";
+import { formatMediaKind } from "../../lib/humanize";
 import {
   type ContinueReadingItem,
   type ContinueWatchingItem,
-  type LibraryEntryWithMedia,
   type MediaItem,
-  type MoodDefinition,
   getPlatform,
-} from '../../platform';
-import { ImportMangaModal, ImportVideoModal } from '../discover/ImportModals';
+} from "../../platform";
+import { ImportMangaModal, ImportVideoModal } from "../discover/ImportModals";
 
-const COLLECTION_SHELVES = [
+const CATEGORIES = [
   {
-    to: '/movies',
-    title: 'Movies',
-    description: 'Feature films, short films, and subtitles',
+    to: "/movies",
+    name: "Movies",
+    caption: "A night at the movies",
     icon: Film,
   },
+  { to: "/series", name: "Series", caption: "One more episode", icon: Tv },
   {
-    to: '/series',
-    title: 'Series',
-    description: 'Multi-episode shows with resume tracking',
-    icon: Tv,
-  },
-  {
-    to: '/anime',
-    title: 'Anime',
-    description: 'Local episodes and optional AniList lookup',
+    to: "/anime",
+    name: "Anime",
+    caption: "A world beyond ordinary",
     icon: AnimeCelIcon,
   },
   {
-    to: '/manga',
-    title: 'Manga',
-    description: 'Comic archives and image folders for offline reading',
+    to: "/manga",
+    name: "Manga",
+    caption: "Stories worth getting lost in",
     icon: BookOpen,
   },
-] as const;
+];
+function PosterShelf({
+  title,
+  kicker,
+  items,
+  to,
+}: {
+  title: string;
+  kicker?: string;
+  items: MediaItem[];
+  to: string;
+}) {
+  if (!items.length) return null;
+  return (
+    <section className="discovery-shelf">
+      <div className="shelf-heading">
+        <div>
+          {kicker && <p className="eyebrow">{kicker}</p>}
+          <h2>{title}</h2>
+        </div>
+        <Link to={to} className="text-link">
+          View all
+        </Link>
+      </div>
+      <MediaRail label={title}>
+        {items.map((item) => (
+          <MediaCard key={item.id} item={item} />
+        ))}
+      </MediaRail>
+    </section>
+  );
+}
 
 export const HomePage: React.FC = () => {
   const platform = getPlatform();
-  const navigate = useNavigate();
-
-  const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([]);
-  const [continueReading, setContinueReading] = useState<ContinueReadingItem[]>([]);
-  const [favorites, setFavorites] = useState<LibraryEntryWithMedia[]>([]);
-  const [recentItems, setRecentItems] = useState<MediaItem[]>([]);
-  const [moods, setMoods] = useState<MoodDefinition[]>([]);
-  const [showImportVideo, setShowImportVideo] = useState(false);
-  const [showImportManga, setShowImportManga] = useState(false);
-
-  const loadHome = async () => {
-    const [cw, cr, favs, catalog, moodList] = await Promise.all([
+  const [watching, setWatching] = useState<ContinueWatchingItem[]>([]);
+  const [reading, setReading] = useState<ContinueReadingItem[]>([]);
+  const [recent, setRecent] = useState<MediaItem[]>([]);
+  const [favorites, setFavorites] = useState<MediaItem[]>([]);
+  const [movies, setMovies] = useState<MediaItem[]>([]);
+  const [series, setSeries] = useState<MediaItem[]>([]);
+  const [anime, setAnime] = useState<MediaItem[]>([]);
+  const [resumeItem, setResumeItem] = useState<MediaItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [onlineError, setOnlineError] = useState(false);
+  const [showImport, setShowImport] = useState<"video" | "manga" | null>(null);
+  const load = useCallback(async () => {
+    const [cw, cr, favs, local, credentials] = await Promise.all([
       platform.listContinueWatching(10).catch(() => []),
       platform.listContinueReading(10).catch(() => []),
       platform.listLibraryEntries({ favoritesOnly: true }).catch(() => []),
-      platform.browseCatalog({ sort: 'updated', pageSize: 16 }, 'local').catch(() => null),
-      platform.listMoods().catch(() => []),
+      platform
+        .browseCatalog({ sort: "updated", pageSize: 16 }, "local")
+        .catch(() => null),
+      platform.listCredentials().catch(() => []),
     ]);
-    setContinueWatching(cw);
-    setContinueReading(cr);
-    setFavorites(favs);
-    setRecentItems(catalog?.items ?? []);
-    setMoods(moodList);
-  };
-
+    setWatching(cw);
+    setReading(cr);
+    setFavorites(favs.map((x) => x.item));
+    setRecent(local?.items ?? []);
+    if (cw[0]) {
+      const known = local?.items.find(
+        (item) => item.id === cw[0].progress.mediaItemId,
+      );
+      setResumeItem(
+        known ??
+          (
+            await platform
+              .getMediaDetails(cw[0].progress.mediaItemId)
+              .catch(() => null)
+          )?.item ??
+          null,
+      );
+    }
+    if (credentials.some((c) => c.provider === "tmdb" && c.configured)) {
+      const results = await Promise.allSettled(
+        ["movie", "series", "anime"].map((kind) =>
+          platform.browseCatalog(
+            { kind: kind as "movie" | "series" | "anime", pageSize: 20 },
+            "tmdb",
+          ),
+        ),
+      );
+      const lists = results.map((result) =>
+        result.status === "fulfilled" ? result.value.items : [],
+      );
+      setMovies(lists[0]);
+      setSeries(lists[1]);
+      setAnime(lists[2]);
+      setOnlineError(results.some((r) => r.status === "rejected"));
+    }
+    setLoading(false);
+  }, [platform]);
   useEffect(() => {
-    void loadHome();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const isEmpty =
-    continueWatching.length === 0 &&
-    continueReading.length === 0 &&
-    recentItems.length === 0;
-
-  const spotlightItem = recentItems[0] ?? null;
-  const activeResume = continueWatching[0] ?? null;
-  const billboardItem = activeResume
-    ? (recentItems.find((i) => i.id === activeResume.progress.mediaItemId) ?? null)
-    : spotlightItem;
-  const billboardBackdrop =
-    billboardItem?.backdropUrl ?? billboardItem?.posterUrl ?? activeResume?.posterUrl ?? null;
-  const billboardTitle = activeResume ? activeResume.mediaTitle : (spotlightItem?.title ?? 'Home');
-  const billboardDetailsId = activeResume
-    ? activeResume.progress.mediaItemId
-    : (spotlightItem?.id ?? null);
-  const billboardKind = activeResume ? activeResume.mediaKind : (spotlightItem?.kind ?? null);
+    void load();
+  }, [load]);
+  const featured = resumeItem
+    ? [resumeItem]
+    : movies.length
+      ? movies.filter((item) => item.backdropUrl).slice(0, 4)
+      : recent.slice(0, 4);
+  const connected = movies.length + series.length + anime.length > 0;
 
   return (
-    <section className="home-stack">
-      {/* Netflix / Apple TV+ Theatrical Cinema Billboard */}
-      {isEmpty ? (
-        <div className="cinema-billboard">
-          <div className="cinema-billboard-scrim" aria-hidden="true" />
-          <div className="cinema-billboard-content">
-            <span className="billboard-kicker">
-              <span className="status-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />
-              Personal screening room
-            </span>
-            <h1 className="billboard-title">Your quiet screening room and reading desk</h1>
-            <p className="billboard-lead">
-              Watch your own movies, shows, and anime or read manga chapters right on this computer.
-              No account or internet connection required.
+    <div className="discovery-home">
+      <div className="discovery-heading">
+        <div>
+          <p className="eyebrow">YOUR NEXT GREAT STORY</p>
+          <h1>Discover</h1>
+        </div>
+        <p className="discovery-heading-note">
+          A little escape. A great story.
+        </p>
+      </div>
+      <nav className="discovery-tabs" aria-label="Discover categories">
+        <span className="is-active" aria-current="page">
+          For you
+        </span>
+        <Link to="/movies?catalog=tmdb">Movies</Link>
+        <Link to="/series?catalog=tmdb">Series</Link>
+        <Link to="/anime?catalog=tmdb">Anime</Link>
+        <Link to="/library">My list</Link>
+      </nav>
+      {loading ? (
+        <div
+          className="feature-skeleton skeleton-card"
+          aria-label="Loading your screening room"
+          aria-busy="true"
+        />
+      ) : featured.length ? (
+        <FeaturedHero
+          key={featured.map((item) => item.id).join(",")}
+          items={featured}
+          resume={watching[0]}
+          label={connected ? "Tonight’s spotlight" : "From your library"}
+        />
+      ) : (
+        <section className="welcome-cinema">
+          <div className="welcome-copy">
+            <p className="eyebrow">THIS IS YOUR SCREENING ROOM</p>
+            <h2>
+              Make room for
+              <br />a good story.
+            </h2>
+            <p>
+              Films to fall into. Series to stay up for. Your favorite stories,
+              all in one place.
             </p>
-            <div className="billboard-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                onClick={() => setShowImportVideo(true)}
-              >
-                <Plus size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Add a video
-              </button>
+            <div className="feature-actions">
+              <Link to="/settings" className="btn btn-primary btn-lg">
+                Connect your catalog
+              </Link>
               <button
                 type="button"
                 className="btn btn-lg"
-                onClick={() => setShowImportManga(true)}
+                onClick={() => setShowImport("video")}
               >
-                <BookOpen size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Add manga
+                <Plus size={18} />
+                Add a video
               </button>
             </div>
-            <p className="billboard-footnote">
-              Want artwork and descriptions from online catalogs?{' '}
-              <Link to="/settings">Connect a catalog</Link>
-            </p>
           </div>
-
-          <div className="cinema-billboard-visual">
-            <ScreeningRoomIllustration />
+          <div className="welcome-ticket" aria-hidden="true">
+            <Film size={48} />
+            <span>RUVIE</span>
+            <small>YOUR PERSONAL CINEMA</small>
           </div>
-        </div>
-      ) : (
-        <div className="cinema-billboard">
-          {billboardBackdrop && (
-            <div className="cinema-billboard-backdrop" aria-hidden="true">
-              <img src={billboardBackdrop} alt="" />
-            </div>
-          )}
-          <div className="cinema-billboard-scrim" aria-hidden="true" />
-
-          <div className="cinema-billboard-content">
-            <span className="billboard-kicker">
-              <span className="status-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />
-              {activeResume ? 'Jump back in' : 'Featured in your library'}
-            </span>
-            <h1 className="billboard-title">{billboardTitle}</h1>
-            {billboardKind && (
-              <div className="meta-line">
-                <span>{formatMediaKind(billboardKind)}</span>
-                {activeResume?.episodeLabel && (
-                  <>
-                    <span className="meta-sep">·</span>
-                    <span>
-                      {activeResume.episodeLabel}
-                      {activeResume.episodeTitle ? ` · ${activeResume.episodeTitle}` : ''}
-                    </span>
-                  </>
-                )}
-                {billboardItem?.releaseYear && (
-                  <>
-                    <span className="meta-sep">·</span>
-                    <span className="tabular">{billboardItem.releaseYear}</span>
-                  </>
-                )}
-                {billboardItem && billboardItem.genres.length > 0 && (
-                  <>
-                    <span className="meta-sep">·</span>
-                    <span>{billboardItem.genres.slice(0, 3).join(', ')}</span>
-                  </>
-                )}
-              </div>
-            )}
-            <p className="billboard-lead">
-              {billboardItem?.overview ||
-                'Ready to play directly from your personal library with automatic resume and offline support.'}
-            </p>
-            <div className="billboard-actions">
-              <Link
-                to={
-                  activeResume?.preferredSourceId
-                    ? `/player/${activeResume.preferredSourceId}`
-                    : billboardDetailsId
-                      ? `/details/${billboardDetailsId}`
-                      : '/movies'
-                }
-                className="btn btn-primary btn-lg"
-              >
-                <Play size={16} strokeWidth={ICON_STROKE} fill="currentColor" aria-hidden="true" />
-                {activeResume ? 'Resume' : 'Play'}
-              </Link>
-              {billboardDetailsId && (
-                <Link to={`/details/${billboardDetailsId}`} className="btn btn-lg">
-                  <Info size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                  More info
-                </Link>
-              )}
-            </div>
-          </div>
-
-          <div className="cinema-billboard-visual">
-            {billboardBackdrop ? (
-              <div className="cinema-billboard-frame">
-                <img src={billboardBackdrop} alt="" />
-              </div>
-            ) : (
-              <ScreeningRoomIllustration />
-            )}
-          </div>
-        </div>
+        </section>
       )}
 
-      {/* Continue Watching Horizontal Cinema Rail */}
-      {continueWatching.length > 0 && (
-        <div className="home-section">
-          <div className="section-header">
-            <h2 className="section-title">Continue watching</h2>
-            <span className="section-meta tabular">{continueWatching.length} in progress</span>
+      <div className="category-ribbon">
+        {CATEGORIES.map(({ to, name, caption, icon: Icon }) => (
+          <Link to={to} key={to}>
+            <span className="category-icon">
+              <Icon size={22} />
+            </span>
+            <span>
+              <strong>{name}</strong>
+              <small>{caption}</small>
+            </span>
+          </Link>
+        ))}
+      </div>
+
+      {watching.length > 0 && (
+        <section className="discovery-shelf">
+          <div className="shelf-heading">
+            <div>
+              <p className="eyebrow">RIGHT WHERE YOU LEFT OFF</p>
+              <h2>Continue watching</h2>
+            </div>
+            <Link className="text-link" to="/library">
+              Your library
+            </Link>
           </div>
           <MediaRail label="Continue watching" variant="landscape">
-            {continueWatching.map((cw) => {
-              const pct =
-                cw.progress.durationSeconds > 0
-                  ? Math.min(
-                      100,
-                      Math.round(
-                        (cw.progress.positionSeconds / cw.progress.durationSeconds) * 100,
-                      ),
-                    )
-                  : 0;
+            {watching.map((cw) => {
+              const percent = Math.min(
+                100,
+                cw.progress.durationSeconds
+                  ? (cw.progress.positionSeconds /
+                      cw.progress.durationSeconds) *
+                      100
+                  : 0,
+              );
               return (
                 <Link
                   key={cw.progress.id}
+                  className="resume-card"
                   to={
                     cw.preferredSourceId
                       ? `/player/${cw.preferredSourceId}`
-                      : `/details/${cw.progress.mediaItemId}`
+                      : (cw.streamPath ?? `/details/${cw.progress.mediaItemId}`)
                   }
-                  className="continue-tile"
                 >
-                  <div className="continue-thumb">
-                    {cw.posterUrl ? (
-                      <img src={cw.posterUrl} alt="" loading="lazy" />
-                    ) : (
-                      <div className="continue-thumb-fallback" aria-hidden="true">
-                        <Film size={24} strokeWidth={ICON_STROKE} />
-                      </div>
-                    )}
-                    <span className="continue-play-badge" aria-hidden="true">
-                      <Play size={14} strokeWidth={ICON_STROKE} fill="currentColor" />
+                  <div className="resume-art">
+                    <Artwork src={cw.posterUrl} title={cw.mediaTitle} />
+                    <span className="resume-play">
+                      <Play size={22} fill="currentColor" />
                     </span>
-                    <div className="hairline-progress" aria-hidden="true">
-                      <div className="hairline-progress-fill" style={{ width: `${pct}%` }} />
+                    <div className="resume-progress">
+                      <span style={{ width: `${percent}%` }} />
                     </div>
                   </div>
-                  <div className="continue-body">
-                    <div className="continue-title">{cw.mediaTitle}</div>
-                    <div className="continue-sub">
-                      <span>
-                        {cw.episodeLabel
-                          ? `${cw.episodeLabel}${cw.episodeTitle ? ` · ${cw.episodeTitle}` : ''}`
-                          : formatMediaKind(cw.mediaKind)}
-                      </span>
-                      <span className="tabular">
-                        {cw.progress.completed ? 'Finished' : `${pct}%`}
-                      </span>
-                    </div>
-                  </div>
+                  <h3>{cw.mediaTitle}</h3>
+                  <p>
+                    <span>
+                      {cw.episodeLabel ?? formatMediaKind(cw.mediaKind)}
+                    </span>
+                    <span>
+                      {cw.progress.completed
+                        ? "Finished"
+                        : `${Math.round(percent)}% watched`}
+                    </span>
+                  </p>
                 </Link>
               );
             })}
           </MediaRail>
-        </div>
+        </section>
       )}
 
-      {/* Continue Reading Horizontal Cinema Rail */}
-      {continueReading.length > 0 && (
-        <div className="home-section">
-          <div className="section-header">
-            <h2 className="section-title">Continue reading</h2>
-            <span className="section-meta tabular">{continueReading.length} chapters</span>
+      <PosterShelf
+        title="Movies for your watchlist"
+        kicker="FIND YOUR NEXT FAVORITE"
+        items={movies}
+        to="/movies?catalog=tmdb"
+      />
+      <PosterShelf
+        title="Your next binge"
+        kicker="SETTLE IN FOR A WHILE"
+        items={series}
+        to="/series?catalog=tmdb"
+      />
+      <PosterShelf
+        title="Anime & animation"
+        kicker="BEYOND THE EVERYDAY"
+        items={anime}
+        to="/anime?catalog=tmdb"
+      />
+      {onlineError && (
+        <div className="notice-bar tone-warning" role="status">
+          Some catalog shelves could not load.
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void load()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      <PosterShelf title="Your favorites" items={favorites} to="/library" />
+      <PosterShelf title="Recently added" items={recent} to="/library" />
+      {reading.length > 0 && (
+        <section className="discovery-shelf">
+          <div className="shelf-heading">
+            <h2>Continue reading</h2>
+            <Link to="/manga" className="text-link">
+              Browse manga
+            </Link>
           </div>
           <MediaRail label="Continue reading" variant="landscape">
-            {continueReading.map((cr) => {
-              const total = Math.max(1, cr.progress.totalPages);
-              const pct = Math.min(100, Math.round(((cr.progress.pageIndex + 1) / total) * 100));
-              return (
-                <Link
-                  key={cr.progress.id}
-                  to={
-                    cr.preferredSourceId
-                      ? `/reader/${cr.preferredSourceId}`
-                      : `/details/${cr.progress.mediaItemId}`
-                  }
-                  className="continue-tile"
-                >
-                  <div className="continue-thumb">
-                    {cr.posterUrl ? (
-                      <img src={cr.posterUrl} alt="" loading="lazy" />
-                    ) : (
-                      <div className="continue-thumb-fallback" aria-hidden="true">
-                        <BookOpen size={24} strokeWidth={ICON_STROKE} />
-                      </div>
-                    )}
-                    <span className="continue-play-badge" aria-hidden="true">
-                      <BookOpen size={14} strokeWidth={ICON_STROKE} />
-                    </span>
-                    <div className="hairline-progress" aria-hidden="true">
-                      <div className="hairline-progress-fill" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                  <div className="continue-body">
-                    <div className="continue-title">{cr.mediaTitle}</div>
-                    <div className="continue-sub">
-                      <span>{cr.chapterLabel}</span>
-                      <span className="tabular">
-                        Page {cr.progress.pageIndex + 1} of {total}
-                      </span>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </MediaRail>
-        </div>
-      )}
-
-      {/* Favorites Horizontal Poster Rail */}
-      {favorites.length > 0 && (
-        <div className="home-section">
-          <div className="section-header">
-            <h2 className="section-title">My favorites</h2>
-            <Link to="/library" className="section-meta-link">
-              View all <ArrowRight size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
-            </Link>
-          </div>
-          <MediaRail label="My favorites" variant="poster">
-            {favorites.slice(0, 12).map(({ item }) => (
-              <MediaCard key={item.id} item={item} />
+            {reading.map((entry) => (
+              <Link
+                className="resume-card"
+                key={entry.progress.id}
+                to={
+                  entry.preferredSourceId
+                    ? `/reader/${entry.preferredSourceId}`
+                    : `/details/${entry.progress.mediaItemId}`
+                }
+              >
+                <div className="resume-art">
+                  <Artwork src={entry.posterUrl} title={entry.mediaTitle} />
+                  <span className="resume-play">
+                    <BookOpen size={22} />
+                  </span>
+                </div>
+                <h3>{entry.mediaTitle}</h3>
+                <p>
+                  {entry.chapterLabel} · Page {entry.progress.pageIndex + 1} of{" "}
+                  {entry.progress.totalPages}
+                </p>
+              </Link>
             ))}
           </MediaRail>
-        </div>
+        </section>
       )}
-
-      {/* Recently Added Horizontal Poster Rail */}
-      {recentItems.length > 0 && (
-        <div className="home-section">
-          <div className="section-header">
-            <h2 className="section-title">Recently added</h2>
-            <span className="section-meta tabular">{recentItems.length} titles</span>
-          </div>
-          <MediaRail label="Recently added" variant="poster">
-            {recentItems.map((item) => (
-              <MediaCard key={item.id} item={item} />
-            ))}
-          </MediaRail>
+      <div className="personal-library-callout">
+        <div>
+          <p className="eyebrow">MAKE IT YOURS</p>
+          <h2>Your collection. Your kind of cinema.</h2>
+          <p>
+            Bring your own films, keep a watchlist, or pick up a manga chapter.
+            There’s room for every story.
+          </p>
         </div>
-      )}
-
-      {/* Explore by Shelf (Movies / Series / Anime / Manga) */}
-      <div className="home-section">
-        <div className="section-header">
-          <h2 className="section-title">Explore your shelves</h2>
-          <span className="section-meta">Watch or read offline</span>
-        </div>
-        <div className="shelf-grid">
-          {COLLECTION_SHELVES.map(({ to, title, description, icon: Icon }) => (
-            <Link key={to} to={to} className="shelf-tile">
-              <div className="shelf-tile-top">
-                <Icon size={20} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                <ArrowRight
-                  size={15}
-                  strokeWidth={ICON_STROKE}
-                  className="shelf-tile-arrow"
-                  aria-hidden="true"
-                />
-              </div>
-              <div>
-                <div className="shelf-tile-title">{title}</div>
-                <div className="shelf-tile-desc">{description}</div>
-              </div>
-            </Link>
-          ))}
+        <div className="header-actions">
+          <button
+            className="btn"
+            type="button"
+            onClick={() => setShowImport("video")}
+          >
+            <Plus size={17} />
+            Add a video
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => setShowImport("manga")}
+          >
+            <BookOpen size={17} />
+            Add manga
+          </button>
         </div>
       </div>
-
-      {/* Browse by Mood Cards */}
-      {moods.length > 0 && (
-        <div className="home-section">
-          <div className="section-header">
-            <h2 className="section-title">Browse by mood</h2>
-            <span className="section-meta">Quick genre shortcuts</span>
-          </div>
-          <div className="mood-cards-grid" role="group" aria-label="Browse by mood">
-            {moods.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="mood-card"
-                onClick={() => navigate(`/movies?mood=${encodeURIComponent(m.id)}`)}
-              >
-                <span className="mood-card-title">{m.label}</span>
-                <span className="mood-card-sub">
-                  {m.description.replace(/^Filtered by\s+/i, '').replace(/\s+genres$/i, '')}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
+      {connected && (
+        <footer className="catalog-attribution">
+          <img
+            className="tmdb-wordmark"
+            src="/branding/tmdb.svg"
+            alt="TMDB"
+            width="80"
+            height="11"
+          />
+          <p>
+            This product uses the TMDB API but is not endorsed or certified by
+            TMDB.
+          </p>
+          {platform.runtime === "browser" && (
+            <span>
+              Browser preview · saved lists and progress last for this session
+            </span>
+          )}
+        </footer>
       )}
-
-      {showImportVideo && (
+      {showImport === "video" && (
         <ImportVideoModal
-          onClose={() => setShowImportVideo(false)}
+          onClose={() => setShowImport(null)}
           onImported={() => {
-            setShowImportVideo(false);
-            void loadHome();
+            setShowImport(null);
+            void load();
           }}
         />
       )}
-
-      {showImportManga && (
+      {showImport === "manga" && (
         <ImportMangaModal
-          onClose={() => setShowImportManga(false)}
+          onClose={() => setShowImport(null)}
           onImported={() => {
-            setShowImportManga(false);
-            void loadHome();
+            setShowImport(null);
+            void load();
           }}
         />
       )}
-    </section>
+    </div>
   );
 };

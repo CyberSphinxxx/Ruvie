@@ -1,98 +1,106 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, BookOpen, Film, Play, Tv } from 'lucide-react';
-import { AnimeCelIcon, ICON_STROKE } from './Icons';
-import { formatMediaKind } from '../lib/humanize';
-import type { MediaItem } from '../platform';
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Bookmark, Check, Play } from "lucide-react";
+import { Artwork } from "./Artwork";
+import { formatMediaKind } from "../lib/humanize";
+import { getPlatform, type MediaItem } from "../platform";
 
-interface MediaCardProps {
-  item: MediaItem;
-}
-
-const KIND_ICON = {
-  movie: Film,
-  series: Tv,
-  anime: AnimeCelIcon,
-  manga: BookOpen,
-} as const;
-
-function titleMonogram(title: string): string {
-  const words = title
-    .trim()
-    .split(/\s+/)
-    .filter((w) => /[A-Za-z0-9]/.test(w));
-  if (words.length === 0) return 'R';
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
-}
-
-export const MediaCard: React.FC<MediaCardProps> = ({ item }) => {
-  const Icon = KIND_ICON[item.kind] ?? Film;
-  const kindLabel = formatMediaKind(item.kind);
-  const metaParts: string[] = [];
-  if (item.releaseYear) metaParts.push(String(item.releaseYear));
-  metaParts.push(kindLabel);
-  if (item.genres[0]) metaParts.push(item.genres[0]);
-
+export const MediaCard: React.FC<{ item: MediaItem }> = ({ item }) => {
+  const platform = getPlatform();
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    let active = true;
+    void platform
+      .getLibraryEntry(item.id)
+      .then((entry) => {
+        if (active) setSaved(Boolean(entry));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [item.id, platform]);
+  const toggleSave = async () => {
+    setBusy(true);
+    setNotice("");
+    try {
+      if (saved) await platform.removeLibraryEntry(item.id);
+      else
+        await platform.upsertLibraryEntry({
+          mediaItemId: item.id,
+          status: "planned",
+          isFavorite: false,
+        });
+      setSaved(!saved);
+      setNotice(saved ? "Removed from your list" : "Saved to your list");
+    } catch {
+      setNotice("Open the desktop app to save this title.");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <Link to={`/details/${item.id}`} className="media-card">
-      <div className="media-card-poster">
-        {item.posterUrl ? (
-          <img src={item.posterUrl} alt="" loading="lazy" />
-        ) : (
-          <div className="media-card-plate" aria-hidden="true">
-            <div className="media-card-plate-top">
-              <Icon size={16} strokeWidth={ICON_STROKE} />
-              <span>{item.releaseYear ?? kindLabel}</span>
-            </div>
-            <div className="media-card-plate-monogram">{titleMonogram(item.title)}</div>
-            <div className="media-card-plate-foot">
-              {item.genres.slice(0, 2).join(' · ') || kindLabel}
-            </div>
-          </div>
-        )}
-
-        <div className="media-card-hover-scrim" aria-hidden="true">
-          <span className="media-card-hover-cta">
-            {item.hasPlayableSource || item.hasOfflineCopy ? (
-              item.kind === 'manga' ? (
-                <BookOpen size={15} strokeWidth={ICON_STROKE} />
-              ) : (
-                <Play size={15} strokeWidth={ICON_STROKE} fill="currentColor" />
-              )
-            ) : (
-              <ArrowUpRight size={15} strokeWidth={ICON_STROKE} />
-            )}
-          </span>
-        </div>
-      </div>
-
-      <div className="media-card-body">
-        <h3 className="media-card-title" title={item.title}>
-          {item.title}
-        </h3>
-        <div className="media-card-meta">
-          <span>{metaParts.join(' · ')}</span>
-        </div>
-        <div className="media-card-status">
-          {item.hasOfflineCopy ? (
-            <span className="status-label tone-positive">
-              <span className="status-dot" aria-hidden="true" />
-              Ready offline
+    <article className="title-card">
+      <Link
+        to={`/details/${item.id}`}
+        className="title-card-link"
+        aria-label={`View ${item.title}`}
+      >
+        <div className="title-card-poster">
+          <Artwork
+            key={item.posterUrl ?? item.id}
+            src={item.posterUrl}
+            title={item.title}
+          />
+          <span className="title-card-kind">{formatMediaKind(item.kind)}</span>
+          <div className="title-card-reveal" aria-hidden="true">
+            <span className="title-card-play">
+              <Play size={22} fill="currentColor" />
             </span>
+            <span>View title</span>
+          </div>
+        </div>
+        <div className="title-card-body">
+          <h3 className="title-card-title" title={item.title}>
+            {item.title}
+          </h3>
+          <p className="title-card-meta">
+            <span>{item.releaseYear ?? "Year unavailable"}</span>
+            {item.genres[0] && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{item.genres[0]}</span>
+              </>
+            )}
+          </p>
+          {item.hasOfflineCopy ? (
+            <span className="status-label tone-positive">Ready offline</span>
           ) : item.hasPlayableSource ? (
             <span className="status-label tone-accent">
-              <span className="status-dot" aria-hidden="true" />
-              {item.kind === 'manga' ? 'Ready to read' : 'Ready to play'}
+              {item.kind === "manga" ? "Ready to read" : "Ready to play"}
             </span>
           ) : (
-            <span className="status-label">
-              <span className="status-dot" aria-hidden="true" />
-              Info only
-            </span>
+            <span className="status-label card-provenance">Info only</span>
           )}
         </div>
-      </div>
-    </Link>
+      </Link>
+      <button
+        type="button"
+        className={`title-card-save${saved ? " is-saved" : ""}`}
+        aria-label={`${saved ? "Remove" : "Save"} ${item.title}${saved ? " from" : " to"} your list`}
+        aria-pressed={saved}
+        disabled={busy}
+        onClick={() => void toggleSave()}
+      >
+        {saved ? <Check size={17} /> : <Bookmark size={17} />}
+      </button>
+      {notice && (
+        <span className="title-card-notice" role="status">
+          {notice}
+        </span>
+      )}
+    </article>
   );
 };

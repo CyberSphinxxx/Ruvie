@@ -1,5 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   BookOpen,
@@ -9,18 +15,23 @@ import {
   Link2,
   Plus,
   Settings,
-} from 'lucide-react';
-import { ICON_STROKE } from '../../components/Icons';
-import { MediaCard } from '../../components/MediaCard';
-import { Select, type SelectOption } from '../../components/Select';
-import { humanizeError } from '../../lib/humanize';
+} from "lucide-react";
+import { ICON_STROKE } from "../../components/Icons";
+import { MediaCard } from "../../components/MediaCard";
+import { FeaturedHero } from "../../components/FeaturedHero";
+import { Select, type SelectOption } from "../../components/Select";
+import { humanizeError } from "../../lib/humanize";
 import {
   type CatalogPage,
   type MediaKind,
   type MoodDefinition,
   getPlatform,
-} from '../../platform';
-import { AddAuthorizedSourceModal, ImportMangaModal, ImportVideoModal } from './ImportModals';
+} from "../../platform";
+import {
+  AddAuthorizedSourceModal,
+  ImportMangaModal,
+  ImportVideoModal,
+} from "./ImportModals";
 
 interface DiscoverPageProps {
   kind?: MediaKind;
@@ -30,27 +41,27 @@ interface DiscoverPageProps {
 }
 
 const GENRE_OPTIONS: SelectOption[] = [
-  { value: '', label: 'All genres' },
-  { value: 'Action', label: 'Action' },
-  { value: 'Adventure', label: 'Adventure' },
-  { value: 'Animation', label: 'Animation' },
-  { value: 'Comedy', label: 'Comedy' },
-  { value: 'Crime', label: 'Crime' },
-  { value: 'Documentary', label: 'Documentary' },
-  { value: 'Drama', label: 'Drama' },
-  { value: 'Family', label: 'Family' },
-  { value: 'Fantasy', label: 'Fantasy' },
-  { value: 'Horror', label: 'Horror' },
-  { value: 'Mystery', label: 'Mystery' },
-  { value: 'Romance', label: 'Romance' },
-  { value: 'Sci-Fi', label: 'Sci-Fi' },
-  { value: 'Thriller', label: 'Thriller' },
+  { value: "", label: "All genres" },
+  { value: "Action", label: "Action" },
+  { value: "Adventure", label: "Adventure" },
+  { value: "Animation", label: "Animation" },
+  { value: "Comedy", label: "Comedy" },
+  { value: "Crime", label: "Crime" },
+  { value: "Documentary", label: "Documentary" },
+  { value: "Drama", label: "Drama" },
+  { value: "Family", label: "Family" },
+  { value: "Fantasy", label: "Fantasy" },
+  { value: "Horror", label: "Horror" },
+  { value: "Mystery", label: "Mystery" },
+  { value: "Romance", label: "Romance" },
+  { value: "Sci-Fi", label: "Sci-Fi" },
+  { value: "Thriller", label: "Thriller" },
 ];
 
 const SORT_OPTIONS: SelectOption[] = [
-  { value: 'updated', label: 'Recently added' },
-  { value: 'title', label: 'Title (A–Z)' },
-  { value: 'year', label: 'Release year' },
+  { value: "updated", label: "Recently added" },
+  { value: "title", label: "Title (A–Z)" },
+  { value: "year", label: "Release year" },
 ];
 
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({
@@ -61,17 +72,23 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 }) => {
   const platform = getPlatform();
   const [searchParams] = useSearchParams();
-  const urlQuery = searchParams.get('q') || '';
-  const urlMood = searchParams.get('mood') || '';
+  const urlQuery = searchParams.get("q") || "";
+  const urlMood = searchParams.get("mood") || "";
 
-  const [provider, setProvider] = useState<'local' | 'tmdb' | 'anilist'>('local');
+  const [provider, setProvider] = useState<"local" | "tmdb" | "anilist">(
+    searchParams.get("catalog") === "tmdb" && kind !== "manga"
+      ? "tmdb"
+      : "local",
+  );
+  const providerChosen = useRef(false);
+  const loadVersion = useRef(0);
   const [moods, setMoods] = useState<MoodDefinition[]>([]);
   const [selectedMood, setSelectedMood] = useState<string>(urlMood);
-  const [selectedGenre, setSelectedGenre] = useState<string>('');
-  const [availability, setAvailability] = useState<'all' | 'playable' | 'offline' | 'metadata_only'>(
-    'all',
-  );
-  const [sort, setSort] = useState<'updated' | 'title' | 'year'>('updated');
+  const [selectedGenre, setSelectedGenre] = useState<string>("");
+  const [availability, setAvailability] = useState<
+    "all" | "playable" | "offline" | "metadata_only"
+  >("all");
+  const [sort, setSort] = useState<"updated" | "title" | "year">("updated");
   const [page, setPage] = useState<number>(1);
   const [catalog, setCatalog] = useState<CatalogPage | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -85,20 +102,24 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [showAuthUrlModal, setShowAuthUrlModal] = useState(false);
 
   const providerOptions = useMemo<SelectOption[]>(() => {
-    const opts: SelectOption[] = [{ value: 'local', label: 'My Library' }];
-    if (kind !== 'manga') opts.push({ value: 'tmdb', label: 'The Movie Database' });
-    if (kind === 'anime' || kind === 'manga' || !kind) {
-      opts.push({ value: 'anilist', label: 'AniList' });
+    const opts: SelectOption[] = [{ value: "local", label: "My Library" }];
+    if (kind !== "manga")
+      opts.push({ value: "tmdb", label: "The Movie Database" });
+    if (kind === "anime" || kind === "manga" || !kind) {
+      opts.push({ value: "anilist", label: "AniList" });
     }
     return opts;
   }, [kind]);
 
   const statusOptions = useMemo<SelectOption[]>(
     () => [
-      { value: 'all', label: 'Everything' },
-      { value: 'playable', label: kind === 'manga' ? 'Ready to read' : 'Ready to play' },
-      { value: 'offline', label: 'Saved on this device' },
-      { value: 'metadata_only', label: 'Info only' },
+      { value: "all", label: "Everything" },
+      {
+        value: "playable",
+        label: kind === "manga" ? "Ready to read" : "Ready to play",
+      },
+      { value: "offline", label: "Saved on this device" },
+      { value: "metadata_only", label: "Info only" },
     ],
     [kind],
   );
@@ -113,6 +134,28 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   }, [urlQuery]);
 
   useEffect(() => {
+    let active = true;
+    if (kind !== "manga" && !searchParams.get("catalog")) {
+      void platform
+        .listCredentials()
+        .then((credentials) => {
+          if (
+            active &&
+            !providerChosen.current &&
+            credentials.some(
+              (item) => item.provider === "tmdb" && item.configured,
+            )
+          )
+            setProvider("tmdb");
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [kind, platform, searchParams]);
+
+  useEffect(() => {
     platform
       .listMoods()
       .then(setMoods)
@@ -121,6 +164,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   }, []);
 
   const loadCatalog = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
     try {
@@ -139,25 +183,45 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               },
               provider,
             );
-      setCatalog(res);
+      if (version === loadVersion.current) setCatalog(res);
     } catch (err) {
-      setError(humanizeError(err));
-      setCatalog(null);
+      if (version === loadVersion.current) {
+        setError(humanizeError(err));
+        setCatalog(null);
+      }
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, [platform, isSearchPage, urlQuery, kind, provider, selectedMood, selectedGenre, availability, sort, page]);
+  }, [
+    platform,
+    isSearchPage,
+    urlQuery,
+    kind,
+    provider,
+    selectedMood,
+    selectedGenre,
+    availability,
+    sort,
+    page,
+  ]);
 
   useEffect(() => {
+    const requests = loadVersion;
     void loadCatalog();
+    return () => {
+      requests.current++;
+    };
   }, [loadCatalog]);
 
   const activeMoodObj = moods.find((m) => m.id === selectedMood);
 
   return (
-    <section>
+    <section className="catalog-page">
       <div className="page-header">
         <div>
+          <p className="eyebrow">
+            {isSearchPage ? "FIND YOUR NEXT STORY" : "THE RUVIE COLLECTION"}
+          </p>
           <h1 className="page-title">
             {isSearchPage && urlQuery ? `Results for “${urlQuery}”` : title}
           </h1>
@@ -165,13 +229,17 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         </div>
 
         <div className="header-actions">
-          {kind === 'manga' ? (
+          {kind === "manga" ? (
             <button
               type="button"
               className="btn btn-primary"
               onClick={() => setShowMangaModal(true)}
             >
-              <BookOpen size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <BookOpen
+                size={15}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               Add manga
             </button>
           ) : (
@@ -184,20 +252,58 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               Add video
             </button>
           )}
-          <button type="button" className="btn" onClick={() => setShowAuthUrlModal(true)}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowAuthUrlModal(true)}
+          >
             <Link2 size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
             Add web link
           </button>
         </div>
       </div>
 
+      {!loading &&
+        !urlQuery &&
+        !selectedMood &&
+        !selectedGenre &&
+        page === 1 &&
+        provider === "tmdb" &&
+        Boolean(catalog?.items.length) && (
+          <FeaturedHero
+            key={kind ?? "all"}
+            items={catalog!.items
+              .filter((item) => item.backdropUrl)
+              .slice(0, 3)}
+            compact
+            label={
+              kind === "anime"
+                ? "Animation in the spotlight"
+                : "In the spotlight"
+            }
+          />
+        )}
+
+      <div className="catalog-section-heading">
+        <h2>
+          {isSearchPage ? "Search results" : `Browse ${title.toLowerCase()}`}
+        </h2>
+        {catalog && <span>{catalog.totalResults.toLocaleString()} titles</span>}
+      </div>
+
       {moods.length > 0 && (
-        <div className="tab-bar" role="group" aria-label="Filter by mood" style={{ marginBottom: 16 }}>
+        <div
+          className="tab-bar"
+          role="group"
+          aria-label="Filter by mood"
+          style={{ marginBottom: 16 }}
+        >
           <button
             type="button"
-            className={`tab-btn${selectedMood === '' ? ' active' : ''}`}
+            className={`tab-btn${selectedMood === "" ? " active" : ""}`}
+            aria-pressed={selectedMood === ""}
             onClick={() => {
-              setSelectedMood('');
+              setSelectedMood("");
               setPage(1);
             }}
           >
@@ -207,10 +313,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <button
               key={m.id}
               type="button"
-              className={`tab-btn${selectedMood === m.id ? ' active' : ''}`}
+              className={`tab-btn${selectedMood === m.id ? " active" : ""}`}
+              aria-pressed={selectedMood === m.id}
               title={m.description}
               onClick={() => {
-                setSelectedMood(selectedMood === m.id ? '' : m.id);
+                setSelectedMood(selectedMood === m.id ? "" : m.id);
                 setPage(1);
               }}
             >
@@ -230,7 +337,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               value={provider}
               options={providerOptions}
               onChange={(val) => {
-                setProvider(val as 'local' | 'tmdb' | 'anilist');
+                providerChosen.current = true;
+                setProvider(val as "local" | "tmdb" | "anilist");
                 setPage(1);
               }}
             />
@@ -250,7 +358,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             />
           </div>
 
-          {provider === 'local' && (
+          {provider === "local" && (
             <>
               <div className="filter-inline">
                 <span>Status</span>
@@ -260,7 +368,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                   value={availability}
                   options={statusOptions}
                   onChange={(val) => {
-                    setAvailability(val as 'all' | 'playable' | 'offline' | 'metadata_only');
+                    setAvailability(
+                      val as "all" | "playable" | "offline" | "metadata_only",
+                    );
                     setPage(1);
                   }}
                 />
@@ -273,7 +383,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                   ariaLabel="Sort order"
                   value={sort}
                   options={SORT_OPTIONS}
-                  onChange={(val) => setSort(val as 'updated' | 'title' | 'year')}
+                  onChange={(val) =>
+                    setSort(val as "updated" | "title" | "year")
+                  }
                 />
               </div>
             </>
@@ -282,8 +394,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
         {activeMoodObj && (
           <span className="caption-copy">
-            Showing{' '}
-            {activeMoodObj.description.replace(/^Filtered by\s+/i, '').replace(/\s+genres$/i, '')}
+            Showing{" "}
+            {activeMoodObj.description
+              .replace(/^Filtered by\s+/i, "")
+              .replace(/\s+genres$/i, "")}
           </span>
         )}
       </div>
@@ -296,14 +410,22 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
       {error && (
         <div className="notice-bar tone-danger" role="alert">
-          <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+          <AlertTriangle
+            size={16}
+            strokeWidth={ICON_STROKE}
+            aria-hidden="true"
+          />
           <div className="notice-bar-body">
             <div className="notice-bar-title">{error.title}</div>
             <div className="notice-bar-text">{error.message}</div>
           </div>
           {error.needsSettings && (
             <Link to="/settings" className="btn btn-sm">
-              <Settings size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <Settings
+                size={14}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               Open Settings
             </Link>
           )}
@@ -311,9 +433,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       )}
 
       {loading ? (
-        <div className="media-grid" aria-busy="true" aria-label="Loading titles">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="skeleton-card" />
+        <div
+          className="media-grid"
+          aria-busy="true"
+          aria-label="Loading titles"
+        >
+          {Array.from({ length: 10 }).map((_, i) => (
+            <div key={i} className="skeleton-card catalog-skeleton" />
           ))}
         </div>
       ) : catalog && catalog.items.length > 0 ? (
@@ -332,7 +458,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                <ChevronLeft size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                <ChevronLeft
+                  size={15}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
                 Previous
               </button>
               <span className="caption-copy tabular">
@@ -345,17 +475,23 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                 onClick={() => setPage((p) => p + 1)}
               >
                 Next
-                <ChevronRight size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                <ChevronRight
+                  size={15}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
               </button>
             </div>
           )}
 
-          {catalog.attribution && <p className="attribution-footer">{catalog.attribution}</p>}
+          {catalog.attribution && (
+            <p className="attribution-footer">{catalog.attribution}</p>
+          )}
         </>
       ) : !error ? (
         <div className="empty-block">
           <div className="empty-block-icon" aria-hidden="true">
-            {kind === 'manga' ? (
+            {kind === "manga" ? (
               <BookOpen size={18} strokeWidth={ICON_STROKE} />
             ) : (
               <Film size={18} strokeWidth={ICON_STROKE} />
@@ -363,20 +499,24 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           </div>
           <h2>Nothing here yet</h2>
           <p>
-            {provider === 'local'
-              ? kind === 'manga'
-                ? 'Add a manga archive or image folder from your computer to start reading offline.'
-                : 'Add a video from your computer, paste a stream link, or choose an online catalog above.'
-              : 'No titles matched your current search or filters.'}
+            {provider === "local"
+              ? kind === "manga"
+                ? "Add a manga archive or image folder from your computer to start reading offline."
+                : "Add a video from your computer, paste a stream link, or choose an online catalog above."
+              : "No titles matched your current search or filters."}
           </p>
           <div className="header-actions" style={{ marginTop: 6 }}>
-            {kind === 'manga' ? (
+            {kind === "manga" ? (
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setShowMangaModal(true)}
               >
-                <BookOpen size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                <BookOpen
+                  size={15}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
                 Add manga
               </button>
             ) : (
@@ -389,8 +529,12 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                 Add video
               </button>
             )}
-            {provider !== 'local' && (
-              <button type="button" className="btn" onClick={() => setProvider('local')}>
+            {provider !== "local" && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setProvider("local")}
+              >
                 Back to My Library
               </button>
             )}
@@ -400,11 +544,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
       {showImportModal && (
         <ImportVideoModal
-          defaultKind={kind && kind !== 'manga' ? kind : 'movie'}
+          defaultKind={kind && kind !== "manga" ? kind : "movie"}
           onClose={() => setShowImportModal(false)}
           onImported={() => {
             setShowImportModal(false);
-            setProvider('local');
+            setProvider("local");
             void loadCatalog();
           }}
         />
@@ -415,7 +559,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           onClose={() => setShowMangaModal(false)}
           onImported={() => {
             setShowMangaModal(false);
-            setProvider('local');
+            setProvider("local");
             void loadCatalog();
           }}
         />
@@ -423,11 +567,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
       {showAuthUrlModal && (
         <AddAuthorizedSourceModal
-          defaultKind={kind ?? 'movie'}
+          defaultKind={kind ?? "movie"}
           onClose={() => setShowAuthUrlModal(false)}
           onAdded={() => {
             setShowAuthUrlModal(false);
-            setProvider('local');
+            setProvider("local");
             void loadCatalog();
           }}
         />

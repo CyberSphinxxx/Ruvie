@@ -1,6 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
   Bookmark,
@@ -10,6 +10,7 @@ import {
   Film,
   Home,
   Link2,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -17,16 +18,16 @@ import {
   Tv,
   WifiOff,
   X,
-} from 'lucide-react';
-import { AnimeCelIcon, ICON_STROKE, RuvieMark } from '../components/Icons';
+} from "lucide-react";
+import { AnimeCelIcon, ICON_STROKE } from "../components/Icons";
 import {
   AddAuthorizedSourceModal,
   ImportMangaModal,
   ImportVideoModal,
-} from '../features/discover/ImportModals';
-import type { AutoUpdaterController } from '../features/updates/useAutoUpdater';
-import { getPlatform } from '../platform';
-import { THEMES, type ThemeId, getThemeDefinition } from '../styles/themes';
+} from "../features/discover/ImportModals";
+import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
+import { getPlatform } from "../platform";
+import { THEMES, type ThemeId, getThemeDefinition } from "../styles/themes";
 
 interface AppShellProps {
   currentTheme: ThemeId;
@@ -35,34 +36,46 @@ interface AppShellProps {
 }
 
 const BROWSE_ITEMS = [
-  { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/movies', label: 'Movies', icon: Film },
-  { to: '/series', label: 'Series', icon: Tv },
-  { to: '/anime', label: 'Anime', icon: AnimeCelIcon },
-  { to: '/manga', label: 'Manga', icon: BookOpen },
+  { to: "/", label: "Home", icon: Home, end: true },
+  { to: "/movies", label: "Movies", icon: Film },
+  { to: "/series", label: "Series", icon: Tv },
+  { to: "/stream", label: "Stream", icon: Play },
+  { to: "/anime", label: "Anime", icon: AnimeCelIcon },
+  { to: "/manga", label: "Manga", icon: BookOpen },
 ];
 
 const COLLECTION_ITEMS = [
-  { to: '/library', label: 'Library', icon: Bookmark },
-  { to: '/downloads', label: 'Downloads', icon: Download },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: "/library", label: "Library", icon: Bookmark },
+  { to: "/downloads", label: "Downloads", icon: Download },
+  { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange, updater }) => {
+export const AppShell: React.FC<AppShellProps> = ({
+  currentTheme,
+  onThemeChange,
+  updater,
+}) => {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState("");
   const [activeDownloads, setActiveDownloads] = useState(0);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
-  const [themeCoords, setThemeCoords] = useState<{ left: number; bottom: number; width: number } | null>(
-    null,
-  );
+  const [themeCoords, setThemeCoords] = useState<{
+    left: number;
+    bottom: number;
+    width: number;
+  } | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [addCoords, setAddCoords] = useState<{ top: number; right: number } | null>(null);
-  const [quickModal, setQuickModal] = useState<'video' | 'manga' | 'link' | null>(null);
+  const [addCoords, setAddCoords] = useState<{
+    top: number;
+    right: number;
+  } | null>(null);
+  const [quickModal, setQuickModal] = useState<
+    "video" | "manga" | "link" | null
+  >(null);
 
   const [isOffline, setIsOffline] = useState(
-    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +85,18 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
   const addPopRef = useRef<HTMLDivElement>(null);
   const platform = getPlatform();
   const activeTheme = getThemeDefinition(currentTheme);
+  const viewing =
+    pathname.startsWith("/stream") ||
+    pathname.startsWith("/player") ||
+    pathname.startsWith("/reader");
+  const currentSection =
+    pathname === "/"
+      ? "Discover"
+      : pathname.startsWith("/details")
+        ? "Title details"
+        : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
+            (item) => item.to !== "/" && pathname.startsWith(item.to),
+          )?.label ?? "Your cinema");
 
   useEffect(() => {
     let active = true;
@@ -81,7 +106,10 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
         .then((jobs) => {
           if (!active) return;
           const count = jobs.filter(
-            (j) => j.state === 'queued' || j.state === 'downloading' || j.state === 'verifying',
+            (j) =>
+              j.state === "queued" ||
+              j.state === "downloading" ||
+              j.state === "verifying",
           ).length;
           setActiveDownloads(count);
         })
@@ -107,8 +135,8 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
 
   // Keep search input synchronized with `/search?q=...` URL navigation
   useEffect(() => {
-    if (pathname === '/search') {
-      const q = new URLSearchParams(search).get('q') ?? '';
+    if (pathname === "/search") {
+      const q = new URLSearchParams(search).get("q") ?? "";
       setSearchQuery(q);
     }
   }, [pathname, search]);
@@ -141,14 +169,14 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape' && !e.defaultPrevented) {
+      } else if (e.key === "Escape" && !e.defaultPrevented) {
         if (themeMenuOpen) setThemeMenuOpen(false);
         if (addMenuOpen) setAddMenuOpen(false);
       }
@@ -175,27 +203,27 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
       if (addMenuOpen) setAddMenuOpen(false);
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('resize', onResize);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("resize", onResize);
 
     return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("resize", onResize);
     };
   }, [themeMenuOpen, addMenuOpen]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim();
-    navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+    navigate(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
   };
 
   return (
-    <div className="ruvie-shell">
+    <div className={`ruvie-shell${viewing ? " is-viewing" : ""}`}>
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
@@ -203,14 +231,16 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
       <aside className="ruvie-sidebar" aria-label="Primary navigation">
         <div className="ruvie-brand">
           <span className="ruvie-brand-icon">
-            <RuvieMark size={28} />
+            <span className="ruvie-symbol" aria-hidden="true">
+              R<span />
+            </span>
           </span>
           <span className="ruvie-brand-name">Ruvie</span>
         </div>
 
         <nav className="ruvie-nav">
           <div className="ruvie-nav-group">
-            <span className="ruvie-nav-heading">Browse</span>
+            <span className="ruvie-nav-heading">Explore</span>
             {BROWSE_ITEMS.map(({ to, label, icon: Icon, end }) => (
               <NavLink
                 key={to}
@@ -218,10 +248,16 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
                 end={end}
                 title={label}
                 aria-label={label}
-                className={({ isActive }) => `ruvie-nav-link${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `ruvie-nav-link${isActive ? " active" : ""}`
+                }
               >
                 <span className="ruvie-nav-icon">
-                  <Icon size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                  <Icon
+                    size={17}
+                    strokeWidth={ICON_STROKE}
+                    aria-hidden="true"
+                  />
                 </span>
                 <span className="ruvie-nav-label">{label}</span>
               </NavLink>
@@ -236,13 +272,19 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
                 to={to}
                 title={label}
                 aria-label={label}
-                className={({ isActive }) => `ruvie-nav-link${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `ruvie-nav-link${isActive ? " active" : ""}`
+                }
               >
                 <span className="ruvie-nav-icon">
-                  <Icon size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                  <Icon
+                    size={17}
+                    strokeWidth={ICON_STROKE}
+                    aria-hidden="true"
+                  />
                 </span>
                 <span className="ruvie-nav-label">{label}</span>
-                {to === '/downloads' && activeDownloads > 0 && (
+                {to === "/downloads" && activeDownloads > 0 && (
                   <span
                     className="ruvie-nav-count"
                     aria-label={`${activeDownloads} active downloads`}
@@ -256,6 +298,15 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
         </nav>
 
         <div className="ruvie-sidebar-footer">
+          <div className="sidebar-personal">
+            <span className="sidebar-personal-mark">
+              <Play size={14} fill="currentColor" />
+            </span>
+            <div>
+              <strong>Your cinema</strong>
+              <small>A space for your stories</small>
+            </div>
+          </div>
           <button
             ref={themeBtnRef}
             type="button"
@@ -282,7 +333,16 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
 
       <div className="ruvie-main-column">
         <header className="ruvie-topbar">
-          <form className="ruvie-search-form" onSubmit={handleSearchSubmit} role="search">
+          <div className="topbar-context">
+            <span>Your cinema</span>
+            <span aria-hidden="true">/</span>
+            <strong>{currentSection}</strong>
+          </div>
+          <form
+            className="ruvie-search-form"
+            onSubmit={handleSearchSubmit}
+            role="search"
+          >
             <Search
               size={15}
               strokeWidth={ICON_STROKE}
@@ -294,7 +354,7 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
               type="search"
               className="ruvie-search-input"
               aria-label="Search titles and genres"
-              placeholder="Search titles or genres"
+              placeholder="Find your next favorite"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -306,7 +366,11 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
           <div className="ruvie-topbar-actions">
             {isOffline && (
               <span className="status-label tone-warning" role="status">
-                <WifiOff size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                <WifiOff
+                  size={14}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
                 Offline
               </span>
             )}
@@ -320,7 +384,11 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
             >
               <Plus size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
               Add media
-              <ChevronDown size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <ChevronDown
+                size={13}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
             </button>
           </div>
         </header>
@@ -329,25 +397,33 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
           {updater &&
             updater.state.availableVersion &&
             updater.state.dismissedVersion !== updater.state.availableVersion &&
-            (updater.state.phase === 'available' ||
-              updater.state.phase === 'downloading' ||
-              updater.state.phase === 'installing' ||
-              updater.state.phase === 'ready') && (
+            (updater.state.phase === "available" ||
+              updater.state.phase === "downloading" ||
+              updater.state.phase === "installing" ||
+              updater.state.phase === "ready") && (
               <div className="update-banner" role="status" aria-live="polite">
                 <div className="update-banner-main">
-                  <span className="status-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />
+                  <span
+                    className="status-dot"
+                    style={{ background: "var(--accent)" }}
+                    aria-hidden="true"
+                  />
                   <span>
-                    {updater.state.phase === 'downloading' ? (
+                    {updater.state.phase === "downloading" ? (
                       <>
                         Downloading Ruvie {updater.state.availableVersion}
-                        {updater.state.totalBytes && updater.state.totalBytes > 0
+                        {updater.state.totalBytes &&
+                        updater.state.totalBytes > 0
                           ? ` (${Math.min(100, Math.round((updater.state.downloadedBytes / updater.state.totalBytes) * 100))}%)`
-                          : '…'}
+                          : "…"}
                       </>
-                    ) : updater.state.phase === 'installing' ? (
+                    ) : updater.state.phase === "installing" ? (
                       <>Installing Ruvie {updater.state.availableVersion}…</>
-                    ) : updater.state.phase === 'ready' ? (
-                      <>Ruvie {updater.state.availableVersion} is ready to launch.</>
+                    ) : updater.state.phase === "ready" ? (
+                      <>
+                        Ruvie {updater.state.availableVersion} is ready to
+                        launch.
+                      </>
                     ) : (
                       <>Ruvie {updater.state.availableVersion} is available.</>
                     )}
@@ -355,27 +431,38 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
                 </div>
 
                 <div className="header-actions">
-                  {updater.state.phase === 'available' && (
+                  {updater.state.phase === "available" && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => void updater.installNow({ autoRestart: true })}
+                      onClick={() =>
+                        void updater.installNow({ autoRestart: true })
+                      }
                     >
-                      <RefreshCw size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      <RefreshCw
+                        size={13}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
                       Update now
                     </button>
                   )}
-                  {updater.state.phase === 'ready' && (
+                  {updater.state.phase === "ready" && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => void updater.restartNow()}
                     >
-                      <RefreshCw size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      <RefreshCw
+                        size={13}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
                       Restart to finish
                     </button>
                   )}
-                  {(updater.state.phase === 'available' || updater.state.phase === 'ready') && (
+                  {(updater.state.phase === "available" ||
+                    updater.state.phase === "ready") && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon"
@@ -402,7 +489,7 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
             role="group"
             aria-label="Choose appearance theme"
             style={{
-              position: 'fixed',
+              position: "fixed",
               left: themeCoords.left,
               bottom: themeCoords.bottom,
               width: themeCoords.width,
@@ -460,7 +547,7 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
             role="menu"
             aria-label="Add media options"
             style={{
-              position: 'fixed',
+              position: "fixed",
               top: addCoords.top,
               right: addCoords.right,
               width: 236,
@@ -473,13 +560,15 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
               className="floating-popover-item"
               onClick={() => {
                 setAddMenuOpen(false);
-                setQuickModal('video');
+                setQuickModal("video");
               }}
             >
               <Film size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
               <span className="floating-popover-item-meta">
                 <span>Add a video file</span>
-                <span className="floating-popover-item-sub">MP4, WebM, or local playlist</span>
+                <span className="floating-popover-item-sub">
+                  MP4, WebM, or local playlist
+                </span>
               </span>
             </button>
             <button
@@ -488,13 +577,19 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
               className="floating-popover-item"
               onClick={() => {
                 setAddMenuOpen(false);
-                setQuickModal('manga');
+                setQuickModal("manga");
               }}
             >
-              <BookOpen size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <BookOpen
+                size={16}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               <span className="floating-popover-item-meta">
                 <span>Add manga</span>
-                <span className="floating-popover-item-sub">Comic archive or image folder</span>
+                <span className="floating-popover-item-sub">
+                  Comic archive or image folder
+                </span>
               </span>
             </button>
             <button
@@ -503,20 +598,22 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
               className="floating-popover-item"
               onClick={() => {
                 setAddMenuOpen(false);
-                setQuickModal('link');
+                setQuickModal("link");
               }}
             >
               <Link2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
               <span className="floating-popover-item-meta">
                 <span>Add a web link</span>
-                <span className="floating-popover-item-sub">Permitted video or chapter link</span>
+                <span className="floating-popover-item-sub">
+                  Permitted video or chapter link
+                </span>
               </span>
             </button>
           </div>,
           document.body,
         )}
 
-      {quickModal === 'video' && (
+      {quickModal === "video" && (
         <ImportVideoModal
           onClose={() => setQuickModal(null)}
           onImported={(res) => {
@@ -526,7 +623,7 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
         />
       )}
 
-      {quickModal === 'manga' && (
+      {quickModal === "manga" && (
         <ImportMangaModal
           onClose={() => setQuickModal(null)}
           onImported={(res) => {
@@ -536,7 +633,7 @@ export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange,
         />
       )}
 
-      {quickModal === 'link' && (
+      {quickModal === "link" && (
         <AddAuthorizedSourceModal
           onClose={() => setQuickModal(null)}
           onAdded={(res) => {
