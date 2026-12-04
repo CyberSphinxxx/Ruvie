@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bookmark, Check, Play } from "lucide-react";
 import { Artwork } from "./Artwork";
@@ -14,7 +14,27 @@ export const MediaCard: React.FC<{
   const [localSaved, setLocalSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const noticeTimerRef = useRef<number | null>(null);
   const saved = savedOverride !== undefined ? savedOverride : localSaved;
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showTimedNotice = (message: string) => {
+    setNotice(message);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice("");
+    }, 2500);
+  };
 
   useEffect(() => {
     if (savedOverride !== undefined) return;
@@ -31,22 +51,36 @@ export const MediaCard: React.FC<{
   }, [item.id, platform, savedOverride]);
 
   const toggleSave = async () => {
+    if (busy) return;
     const nextSaved = !saved;
     setBusy(true);
     setNotice("");
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
     try {
-      if (saved) await platform.removeLibraryEntry(item.id);
-      else
+      if (saved) {
+        await platform.removeLibraryEntry(item.id);
+      } else {
+        const existing = await platform.getLibraryEntry(item.id).catch(() => null);
         await platform.upsertLibraryEntry({
           mediaItemId: item.id,
-          status: "planned",
-          isFavorite: false,
+          status: existing?.status ?? "planned",
+          isFavorite: existing?.isFavorite ?? false,
+          ...(existing
+            ? {
+                userRating: existing.userRating ?? null,
+                notes: existing.notes ?? null,
+              }
+            : {}),
         });
+      }
       setLocalSaved(nextSaved);
       onSavedChange?.(item.id, nextSaved);
-      setNotice(nextSaved ? "Saved to your list" : "Removed from your list");
+      showTimedNotice(nextSaved ? "Saved to your list" : "Removed from your list");
     } catch (err) {
-      setNotice(humanizeError(err).message);
+      showTimedNotice(humanizeError(err).message);
     } finally {
       setBusy(false);
     }

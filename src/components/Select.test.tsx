@@ -65,5 +65,17 @@ describe('Custom portal Select dropdown (R21)', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(modalEscapeSpy).not.toHaveBeenCalled();
     window.removeEventListener('keydown', onWinKey);
+
+    // Non-primary mouse button down must not commit, and disabling closes open menu
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const firstOpt = screen.getAllByRole('option')[0];
+    onChange.mockClear();
+    fireEvent.mouseDown(firstOpt, { button: 2 });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox', { name: 'Catalog source' })).toBeInTheDocument();
+
+    // Window Escape closes even if focus is outside trigger button
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 });

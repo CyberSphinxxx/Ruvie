@@ -52,6 +52,7 @@ export const Select: React.FC<SelectProps> = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const lastKeyCommitRef = useRef<number>(0);
+  const committedOnMouseDownRef = useRef<boolean>(false);
 
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(() =>
@@ -67,8 +68,8 @@ export const Select: React.FC<SelectProps> = ({
     const rect = btn.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    // Match trigger width exactly (with minimum comfortable width for compact controls like speed)
-    const desiredWidth = Math.max(rect.width, 124);
+    // Match trigger width without overflowing small viewports
+    const desiredWidth = Math.min(Math.max(rect.width, 124), Math.max(124, vw - 16));
     const spaceBelow = vh - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
     const estHeight = Math.min(264, options.length * 36 + 12);
@@ -80,7 +81,10 @@ export const Select: React.FC<SelectProps> = ({
       openAbove = spaceBelow < Math.min(estHeight, 180) && spaceAbove > spaceBelow;
     }
 
-    const maxHeight = Math.max(120, Math.min(272, openAbove ? spaceAbove - 6 : spaceBelow - 6));
+    const maxHeight = Math.max(
+      64,
+      Math.min(272, Math.floor(openAbove ? spaceAbove - 6 : spaceBelow - 6)),
+    );
     const clampedLeft = Math.max(8, Math.min(rect.left, vw - desiredWidth - 8));
 
     setCoords({
@@ -98,6 +102,12 @@ export const Select: React.FC<SelectProps> = ({
     const idx = options.findIndex((o) => o.value === value);
     setHighlightedIndex(idx >= 0 ? idx : 0);
   }, [open, options, value, updatePosition]);
+
+  useEffect(() => {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,19 +135,28 @@ export const Select: React.FC<SelectProps> = ({
       setOpen(false);
     };
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
     const onResize = () => setOpen(false);
 
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
-    document.addEventListener('scroll', onScroll, true);
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
-      document.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -275,7 +294,16 @@ export const Select: React.FC<SelectProps> = ({
                   }`}
                   onMouseEnter={() => setHighlightedIndex(idx)}
                   onMouseDown={(e) => {
+                    if (e.button !== 0) return;
                     e.preventDefault();
+                    committedOnMouseDownRef.current = true;
+                    commit(opt.value, false);
+                  }}
+                  onClick={() => {
+                    if (committedOnMouseDownRef.current) {
+                      committedOnMouseDownRef.current = false;
+                      return;
+                    }
                     commit(opt.value, false);
                   }}
                 >

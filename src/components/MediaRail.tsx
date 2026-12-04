@@ -31,7 +31,16 @@ export const MediaRail: React.FC<MediaRailProps> = ({
   useEffect(() => {
     updateArrows();
     window.addEventListener('resize', updateArrows);
-    return () => window.removeEventListener('resize', updateArrows);
+    const el = trackRef.current;
+    const ro =
+      el && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateArrows)
+        : null;
+    if (ro && el) ro.observe(el);
+    return () => {
+      window.removeEventListener('resize', updateArrows);
+      ro?.disconnect();
+    };
   }, [updateArrows, children]);
 
   const scrollByPage = (dir: -1 | 1) => {

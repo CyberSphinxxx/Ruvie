@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -41,15 +41,24 @@ export const DownloadsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteJob, setConfirmDeleteJob] = useState<DownloadJob | null>(null);
+  const [busyJobIds, setBusyJobIds] = useState<Set<string>>(() => new Set());
+  const jobsRef = useRef<DownloadJob[]>([]);
+  jobsRef.current = jobs;
+  const loadVersionRef = useRef(0);
+  const backdropMouseDownRef = useRef(false);
 
   const loadJobs = useCallback(
     async (silent = false) => {
+      const ver = ++loadVersionRef.current;
       if (!silent) setLoading(true);
       setError(null);
       try {
         const list = await platform.listDownloads();
+        if (ver !== loadVersionRef.current) return;
+        jobsRef.current = list;
         setJobs(list);
       } catch (err) {
+        if (ver !== loadVersionRef.current) return;
         setError(humanizeError(err).message);
       } finally {
         if (!silent) setLoading(false);
@@ -66,30 +75,28 @@ export const DownloadsPage: React.FC = () => {
       .onDownloadProgress((evt: DownloadProgressEvent) => {
         if (!active) return;
         setSpeeds((prev) => ({ ...prev, [evt.jobId]: evt.speedBytesPerSec }));
-        let missingJob = false;
-        setJobs((prev) => {
-          const exists = prev.some((j) => j.id === evt.jobId);
-          if (!exists) {
-            missingJob = true;
-            return prev;
-          }
-          return prev.map((j) =>
-            j.id === evt.jobId
-              ? {
-                  ...j,
-                  state: evt.state,
-                  receivedBytes: evt.receivedBytes,
-                  totalBytes: evt.totalBytes ?? j.totalBytes,
-                  completedUnits: evt.completedUnits,
-                  totalUnits: evt.totalUnits ?? j.totalUnits,
-                  errorMessage: evt.errorMessage,
-                }
-              : j,
-          );
-        });
-        if (missingJob) {
+        if (!jobsRef.current.some((j) => j.id === evt.jobId)) {
           void loadJobs(true);
+          return;
         }
+        setJobs((prev) => {
+          const next = prev.map((j) => {
+            if (j.id !== evt.jobId) return j;
+            const restarted =
+              evt.state === 'queued' && (j.state === 'failed' || j.state === 'cancelled');
+            return {
+              ...j,
+              state: evt.state,
+              receivedBytes: evt.receivedBytes,
+              totalBytes: restarted ? evt.totalBytes : (evt.totalBytes ?? j.totalBytes),
+              completedUnits: evt.completedUnits,
+              totalUnits: restarted ? evt.totalUnits : (evt.totalUnits ?? j.totalUnits),
+              errorMessage: evt.errorMessage,
+            };
+          });
+          jobsRef.current = next;
+          return next;
+        });
       })
       .then((fn) => {
         if (!active) {
@@ -115,13 +122,25 @@ export const DownloadsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [confirmDeleteJob]);
 
-  const runAction = async (fn: () => Promise<unknown>) => {
+  const runAction = async (jobId: string, fn: () => Promise<unknown>) => {
+    if (busyJobIds.has(jobId)) return;
     setError(null);
+    setBusyJobIds((prev) => {
+      const next = new Set(prev);
+      next.add(jobId);
+      return next;
+    });
     try {
       await fn();
-      await loadJobs();
+      await loadJobs(true);
     } catch (err) {
       setError(humanizeError(err).message);
+    } finally {
+      setBusyJobIds((prev) => {
+        const next = new Set(prev);
+        next.delete(jobId);
+        return next;
+      });
     }
   };
 
@@ -268,7 +287,8 @@ export const DownloadsPage: React.FC = () => {
                         type="button"
                         className="btn btn-sm"
                         aria-label={`Pause ${job.title}`}
-                        onClick={() => void runAction(() => platform.pauseDownload(job.id))}
+                        disabled={busyJobIds.has(job.id)}
+                        onClick={() => void runAction(job.id, () => platform.pauseDownload(job.id))}
                       >
                         <Pause size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
                         Pause
@@ -279,7 +299,8 @@ export const DownloadsPage: React.FC = () => {
                         type="button"
                         className="btn btn-primary btn-sm"
                         aria-label={`Resume ${job.title}`}
-                        onClick={() => void runAction(() => platform.resumeDownload(job.id))}
+                        disabled={busyJobIds.has(job.id)}
+                        onClick={() => void runAction(job.id, () => platform.resumeDownload(job.id))}
                       >
                         <Play size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
                         Resume
@@ -290,7 +311,8 @@ export const DownloadsPage: React.FC = () => {
                         type="button"
                         className="btn btn-primary btn-sm"
                         aria-label={`Retry ${job.title}`}
-                        onClick={() => void runAction(() => platform.retryDownload(job.id))}
+                        disabled={busyJobIds.has(job.id)}
+                        onClick={() => void runAction(job.id, () => platform.retryDownload(job.id))}
                       >
                         <RotateCcw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
                         Try again
@@ -301,7 +323,8 @@ export const DownloadsPage: React.FC = () => {
                         type="button"
                         className="btn btn-ghost btn-sm"
                         aria-label={`Cancel ${job.title}`}
-                        onClick={() => void runAction(() => platform.cancelDownload(job.id))}
+                        disabled={busyJobIds.has(job.id)}
+                        onClick={() => void runAction(job.id, () => platform.cancelDownload(job.id))}
                       >
                         <XCircle size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
                         Cancel
@@ -317,6 +340,7 @@ export const DownloadsPage: React.FC = () => {
                       type="button"
                       className="btn btn-danger btn-sm"
                       aria-label={`Delete download ${job.title}`}
+                      disabled={busyJobIds.has(job.id)}
                       onClick={() => setConfirmDeleteJob(job)}
                     >
                       <Trash2 size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
@@ -358,8 +382,13 @@ export const DownloadsPage: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label="Remove downloaded copy"
+          onMouseDown={(e) => {
+            backdropMouseDownRef.current = e.target === e.currentTarget;
+          }}
           onClick={(e) => {
-            if (e.target === e.currentTarget) setConfirmDeleteJob(null);
+            if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+              setConfirmDeleteJob(null);
+            }
           }}
         >
           <div className="modal-card">
@@ -393,7 +422,7 @@ export const DownloadsPage: React.FC = () => {
                 onClick={async () => {
                   const target = confirmDeleteJob;
                   setConfirmDeleteJob(null);
-                  await runAction(() => platform.deleteDownload(target.id));
+                  await runAction(target.id, () => platform.deleteDownload(target.id));
                 }}
               >
                 Remove copy

@@ -128,7 +128,7 @@ export function humanizeError(err: unknown): {
       lower.includes('manifest') ||
       lower.includes('redirect') ||
       lower.includes('server') ||
-      lower.includes('not found') && lower.includes('title')
+      (lower.includes('not found') && lower.includes('title'))
     ) {
       return {
         title: 'Link unavailable',
@@ -136,20 +136,38 @@ export function humanizeError(err: unknown): {
         needsSettings: false,
       };
     }
+    if (
+      lower.includes('missing') ||
+      lower.includes('moved') ||
+      lower.includes('no such file') ||
+      lower.includes('cannot find the file') ||
+      lower.includes('cannot find the path') ||
+      lower.includes('local file') ||
+      lower.includes('not on disk')
+    ) {
+      return {
+        title: 'File or link unavailable',
+        message: 'We could not open this media. If the file moved, use Locate file to reconnect it.',
+        needsSettings: false,
+      };
+    }
     return {
-      title: 'File or link unavailable',
-      message: 'We could not open this media. If the file moved, use Locate file to reconnect it.',
+      title: 'Unavailable',
+      message: raw || 'The requested item or link is no longer available.',
       needsSettings: false,
     };
   }
 
   if (pe.code === 'INVALID_INPUT') {
+    const friendly = raw
+      .replace(/\ban HTTPS\b/gi, 'a web')
+      .replace(/HTTPS/g, 'web')
+      .replace(/CBZ/g, 'comic archive (.cbz)')
+      .replace(/SQLite/g, 'library')
+      .trim();
     return {
       title: 'Please check your entry',
-      message: raw
-        .replace(/HTTPS/g, 'web')
-        .replace(/CBZ/g, 'comic archive (.cbz)')
-        .replace(/SQLite/g, 'library'),
+      message: friendly || 'Please check your entry and try again.',
       needsSettings: false,
     };
   }
@@ -277,14 +295,21 @@ export function formatDuration(sec: number): string {
  */
 export function sanitizeFilename(name: string, fallback = 'ruvie-export'): string {
   const withoutControls = Array.from(name)
-    .map((ch) => (ch.charCodeAt(0) < 32 ? ' ' : ch))
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 32 || code === 127 ? ' ' : ch;
+    })
     .join('');
   const cleaned = withoutControls
     .replace(/[<>:"/\\|?*]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/[. ]+$/, '')
     .slice(0, 100)
+    .replace(/[. ]+$/, '')
     .trim();
-  return cleaned || fallback;
+  if (!cleaned) return fallback;
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned)) {
+    return `_${cleaned}`;
+  }
+  return cleaned;
 }

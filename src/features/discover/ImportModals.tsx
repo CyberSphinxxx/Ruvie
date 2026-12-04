@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import { ICON_STROKE } from '../../components/Icons';
 import { Select } from '../../components/Select';
@@ -44,10 +44,20 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
   const [episodeLabel, setEpisodeLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const backdropMouseDownRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !busyRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -59,9 +69,9 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
         title: 'Choose a video file',
         filters: [{ name: 'Video files', extensions: ['mp4', 'm4v', 'webm', 'm3u8'] }],
       });
-      if (selected) setFilePath(selected);
+      if (selected && mountedRef.current) setFilePath(selected);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     }
   };
 
@@ -71,18 +81,20 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
         title: 'Choose a subtitles file',
         filters: [{ name: 'Subtitles', extensions: ['vtt', 'srt', 'ass', 'ssa'] }],
       });
-      if (selected) setSubtitlePath(selected);
+      if (selected && mountedRef.current) setSubtitlePath(selected);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
     if (!filePath.trim()) {
       setError('Choose a video file on your computer first.');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -99,11 +111,13 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
         episodeLabel: episodeLabel.trim() || undefined,
         subtitlePath: subtitlePath.trim() || undefined,
       });
+      if (!mountedRef.current) return;
       onImported(res);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -113,8 +127,13 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Add video"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !busyRef.current) {
+          onClose();
+        }
       }}
     >
       <div className="modal-card">
@@ -129,7 +148,10 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
             type="button"
             className="btn btn-ghost btn-icon"
             aria-label="Close dialog"
-            onClick={onClose}
+            disabled={busy}
+            onClick={() => {
+              if (!busyRef.current) onClose();
+            }}
           >
             <X size={16} strokeWidth={ICON_STROKE} />
           </button>
@@ -226,7 +248,14 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
           )}
 
           <div className="modal-actions">
-            <button type="button" className="btn" onClick={onClose}>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                if (!busyRef.current) onClose();
+              }}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -255,15 +284,27 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
   const platform = getPlatform();
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
-  const [sourceKind, setSourceKind] = useState<SourceKind>('authorized_https_video');
+  const [sourceKind, setSourceKind] = useState<SourceKind>(
+    defaultKind === 'manga' ? 'authorized_https_chapter' : 'authorized_https_video',
+  );
   const [allowDownload, setAllowDownload] = useState(false);
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const backdropMouseDownRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !busyRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -271,28 +312,44 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) {
+      setError('Enter a web address first.');
+      return;
+    }
+    if (!rightsConfirmed) {
+      setError('Confirm that you have permission to open this link first.');
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
+    const resolvedKind: MediaKind | undefined = mediaItemId
+      ? undefined
+      : sourceKind === 'authorized_https_chapter'
+        ? 'manga'
+        : defaultKind === 'manga'
+          ? 'movie'
+          : defaultKind;
     try {
       const res = await platform.addAuthorizedSource({
         mediaItemId,
         title: title.trim() || undefined,
-        kind: mediaItemId
-          ? undefined
-          : sourceKind === 'authorized_https_chapter'
-            ? 'manga'
-            : defaultKind,
-        url: url.trim(),
+        kind: resolvedKind,
+        url: trimmedUrl,
         sourceKind,
         allowPlay: true,
         allowDownload,
         rightsConfirmed,
       });
+      if (!mountedRef.current) return;
       onAdded(res);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -302,8 +359,13 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
       role="dialog"
       aria-modal="true"
       aria-label="Add web link"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !busyRef.current) {
+          onClose();
+        }
       }}
     >
       <div className="modal-card">
@@ -318,7 +380,10 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
             type="button"
             className="btn btn-ghost btn-icon"
             aria-label="Close dialog"
-            onClick={onClose}
+            disabled={busy}
+            onClick={() => {
+              if (!busyRef.current) onClose();
+            }}
           >
             <X size={16} strokeWidth={ICON_STROKE} />
           </button>
@@ -386,7 +451,14 @@ export const AddAuthorizedSourceModal: React.FC<AddAuthorizedSourceModalProps> =
           </label>
 
           <div className="modal-actions">
-            <button type="button" className="btn" onClick={onClose}>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                if (!busyRef.current) onClose();
+              }}
+            >
               Cancel
             </button>
             <button
@@ -421,10 +493,20 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
   const [genresRaw, setGenresRaw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const backdropMouseDownRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !busyRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -436,9 +518,9 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
         title: 'Choose a comic archive',
         filters: [{ name: 'Comic archive', extensions: ['cbz', 'zip'] }],
       });
-      if (selected) setPath(selected);
+      if (selected && mountedRef.current) setPath(selected);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     }
   };
 
@@ -448,18 +530,20 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
         title: 'Choose an image folder',
         directory: true,
       });
-      if (selected) setPath(selected);
+      if (selected && mountedRef.current) setPath(selected);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
     if (!path.trim()) {
       setError('Choose a comic archive (.cbz) or folder of page images first.');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -474,11 +558,13 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
         chapterLabel: chapterLabel.trim() || undefined,
         genres: genres.length ? genres : undefined,
       });
+      if (!mountedRef.current) return;
       onImported(res);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (mountedRef.current) setError(humanizeError(err).message);
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -488,8 +574,13 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Add manga"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !busyRef.current) {
+          onClose();
+        }
       }}
     >
       <div className="modal-card">
@@ -504,7 +595,10 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
             type="button"
             className="btn btn-ghost btn-icon"
             aria-label="Close dialog"
-            onClick={onClose}
+            disabled={busy}
+            onClick={() => {
+              if (!busyRef.current) onClose();
+            }}
           >
             <X size={16} strokeWidth={ICON_STROKE} />
           </button>
@@ -574,7 +668,14 @@ export const ImportMangaModal: React.FC<ImportMangaModalProps> = ({
           </label>
 
           <div className="modal-actions">
-            <button type="button" className="btn" onClick={onClose}>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                if (!busyRef.current) onClose();
+              }}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={busy}>

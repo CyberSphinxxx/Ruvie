@@ -52,6 +52,7 @@ export function useAutoUpdater(
   const autoInstallRef = useRef(settings.autoInstallUpdates);
   autoInstallRef.current = settings.autoInstallUpdates;
   const installingRef = useRef(false);
+  const checkVersionRef = useRef(0);
 
   const [state, setState] = useState<AutoUpdaterState>({
     configStatus: null,
@@ -64,6 +65,8 @@ export function useAutoUpdater(
     errorMessage: null,
     dismissedVersion: null,
   });
+  const phaseRef = useRef<UpdatePhase>(state.phase);
+  phaseRef.current = state.phase;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -157,7 +160,7 @@ export function useAutoUpdater(
       if (!mountedRef.current) return;
       setState((prev) => ({
         ...prev,
-        phase: 'error',
+        phase: prev.phase === 'ready' ? 'ready' : 'error',
         errorMessage: humanizeError(err).message,
       }));
     }
@@ -167,6 +170,7 @@ export function useAutoUpdater(
     async (opts?: { autoRestart?: boolean }) => {
       if (installingRef.current) return;
       installingRef.current = true;
+      let installedOk = false;
       setState((prev) => ({
         ...prev,
         phase: 'downloading',
@@ -179,9 +183,12 @@ export function useAutoUpdater(
         const installed = await platform.installUpdate();
         if (!mountedRef.current) return;
         if (!installed) {
+          phaseRef.current = 'up_to_date';
           setState((prev) => ({ ...prev, phase: 'up_to_date' }));
           return;
         }
+        installedOk = true;
+        phaseRef.current = 'ready';
         setState((prev) => ({ ...prev, phase: 'ready' }));
         const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
         const isActivelyWatchingOrReading =
@@ -193,7 +200,7 @@ export function useAutoUpdater(
         if (!mountedRef.current) return;
         setState((prev) => ({
           ...prev,
-          phase: 'error',
+          phase: installedOk ? 'ready' : 'error',
           errorMessage: humanizeError(err).message,
         }));
       } finally {
@@ -206,18 +213,22 @@ export function useAutoUpdater(
   const checkNow = useCallback(
     async (opts?: { background?: boolean }) => {
       const background = Boolean(opts?.background);
-      if (installingRef.current) return;
+      const isReadyOrInstalling = () =>
+        installingRef.current || phaseRef.current === 'ready';
+      if (isReadyOrInstalling()) return;
       if (background && typeof navigator !== 'undefined' && !navigator.onLine) {
         return;
       }
 
+      const checkVer = ++checkVersionRef.current;
       if (!background) {
         setState((prev) => ({ ...prev, phase: 'checking', errorMessage: null }));
       }
 
       try {
         const result = await platform.checkForUpdates();
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || checkVer !== checkVersionRef.current) return;
+        if (isReadyOrInstalling()) return;
 
         if (result.status === 'not_configured') {
           setState((prev) => ({

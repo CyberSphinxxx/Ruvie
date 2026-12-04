@@ -617,6 +617,7 @@ textarea {
   padding: 5px;
   box-shadow: var(--shadow-float), var(--highlight-top);
   overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 300;
   display: flex;
   flex-direction: column;
@@ -2433,7 +2434,6 @@ textarea {
 .reader-vertical-stack {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 16px;
   padding: 24px 16px;
   background: var(--bg-reader);
@@ -2441,6 +2441,11 @@ textarea {
   border-radius: var(--r-lg);
   min-height: 72vh;
   overflow-x: auto;
+}
+
+.reader-page-img {
+  display: block;
+  margin-inline: auto;
 }
 
 .reader-vertical-stack.reader-webtoon-gapless {
@@ -2455,6 +2460,8 @@ textarea {
   align-items: flex-start;
   gap: 8px;
   width: 100%;
+  min-width: max-content;
+  margin-inline: auto;
 }
 
 .reader-page-counter {

@@ -49,7 +49,7 @@ export const FeaturedHero: React.FC<{
         </p>
         <h2 className="feature-title">{item.title}</h2>
         <div className="feature-meta">
-          <span>{item.releaseYear ?? formatMediaKind(item.kind)}</span>
+          {item.releaseYear != null && <span>{item.releaseYear}</span>}
           <span className="feature-kind">{formatMediaKind(item.kind)}</span>
           {item.runtimeMinutes ? (
             <span>
@@ -59,7 +59,9 @@ export const FeaturedHero: React.FC<{
               {item.runtimeMinutes % 60}m
             </span>
           ) : null}
-          <span>{item.genres.slice(0, 2).join(" · ")}</span>
+          {item.genres.length > 0 && (
+            <span>{item.genres.slice(0, 2).join(" · ")}</span>
+          )}
         </div>
         <p className="feature-synopsis">
           {item.overview ||

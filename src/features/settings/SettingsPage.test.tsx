@@ -120,4 +120,30 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     expect(getUpdaterStatus).not.toHaveBeenCalled();
     expect(onUpdateProgress).not.toHaveBeenCalled();
   });
+
+  it('rolls back settings and clears status banner when updateSettings rejects', async () => {
+    const updateSettings = vi.fn().mockRejectedValue(new Error('Disk write error'));
+    const onSettingsChanged = vi.fn();
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      listCredentials: vi.fn().mockResolvedValue([]),
+      updateSettings,
+    });
+
+    render(
+      <SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />,
+    );
+
+    const paperCard = await screen.findByRole('button', { name: /Archival Paper/i });
+    const cinemaCard = screen.getByRole('button', { name: /Midnight Cinema/i });
+    expect(cinemaCard).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(paperCard);
+    expect(await screen.findByText('Disk write error')).toBeInTheDocument();
+    expect(cinemaCard).toHaveAttribute('aria-pressed', 'true');
+    expect(onSettingsChanged).not.toHaveBeenCalled();
+  });
 });

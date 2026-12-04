@@ -75,19 +75,26 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") || "";
   const urlMood = searchParams.get("mood") || "";
+  const urlCatalog = searchParams.get("catalog") || "";
 
   const [provider, setProvider] = useState<"local" | "tmdb" | "anilist">(
-    searchParams.get("catalog") === "tmdb" && kind !== "manga"
+    urlCatalog === "tmdb" && kind !== "manga"
       ? "tmdb"
-      : "local",
+      : urlCatalog === "anilist" &&
+          (kind === "anime" || kind === "manga" || !kind)
+        ? "anilist"
+        : "local",
   );
   const [providerResolved, setProviderResolved] = useState(
-    kind === "manga" || Boolean(searchParams.get("catalog")),
+    kind === "manga" || Boolean(urlCatalog),
   );
   const providerChosen = useRef(false);
+  const lastRouteScopeRef = useRef(`${kind ?? ""}|${urlCatalog}`);
   const loadVersion = useRef(0);
   const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
   const [moods, setMoods] = useState<MoodDefinition[]>([]);
+  const moodsRef = useRef<MoodDefinition[]>([]);
+  moodsRef.current = moods;
   const [selectedMood, setSelectedMood] = useState<string>(urlMood);
   const [selectedGenre, setSelectedGenre] = useState<string>("");
   const [availability, setAvailability] = useState<
@@ -140,39 +147,64 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
   useEffect(() => {
     let active = true;
-    if (kind !== "manga" && !searchParams.get("catalog")) {
+    const scope = `${kind ?? ""}|${urlCatalog}`;
+    if (lastRouteScopeRef.current !== scope) {
+      lastRouteScopeRef.current = scope;
+      providerChosen.current = false;
+      setPage(1);
+    }
+
+    if (urlCatalog === "tmdb" && kind !== "manga") {
+      setProvider("tmdb");
+      setProviderResolved(true);
+    } else if (
+      urlCatalog === "anilist" &&
+      (kind === "anime" || kind === "manga" || !kind)
+    ) {
+      setProvider("anilist");
+      setProviderResolved(true);
+    } else if (urlCatalog === "local" || kind === "manga") {
+      setProvider("local");
+      setProviderResolved(true);
+    } else {
+      setProviderResolved(false);
       void platform
         .listCredentials()
         .then((credentials) => {
-          if (
-            active &&
-            !providerChosen.current &&
+          if (!active || providerChosen.current) return;
+          setProvider(
             credentials.some(
               (item) => item.provider === "tmdb" && item.configured,
             )
-          ) {
-            setProvider("tmdb");
-          }
+              ? "tmdb"
+              : "local",
+          );
         })
         .catch(() => {})
         .finally(() => {
           if (active) setProviderResolved(true);
         });
-    } else {
-      setProviderResolved(true);
     }
     return () => {
       active = false;
     };
-  }, [kind, platform, searchParams]);
+  }, [kind, urlCatalog, platform]);
 
   useEffect(() => {
-    platform
+    let active = true;
+    void platform
       .listMoods()
-      .then(setMoods)
+      .then((list) => {
+        if (active) {
+          moodsRef.current = list;
+          setMoods(list);
+        }
+      })
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [platform]);
 
   const loadCatalog = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -184,7 +216,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       if (isSearchPage && trimmedQuery && provider !== "local") {
         res = await platform.searchCatalog(trimmedQuery, kind, provider, page);
         if (selectedGenre || selectedMood) {
-          const moodDef = moods.find((m) => m.id === selectedMood);
+          const moodDef = moodsRef.current.find((m) => m.id === selectedMood);
           const moodGenres = moodDef
             ? moodDef.genres.map((g) => g.toLowerCase())
             : null;
@@ -201,7 +233,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           res = {
             ...res,
             items: filtered,
-            totalResults: filtered.length,
           };
         }
       } else {
@@ -235,7 +266,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     provider,
     selectedMood,
     selectedGenre,
-    moods,
     availability,
     sort,
     page,
@@ -325,7 +355,16 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         <h2>
           {isSearchPage ? "Search results" : `Browse ${title.toLowerCase()}`}
         </h2>
-        {catalog && <span>{catalog.totalResults.toLocaleString()} titles</span>}
+        {catalog && (
+          <span>
+            {isSearchPage &&
+            urlQuery.trim() &&
+            provider !== "local" &&
+            (selectedGenre || selectedMood)
+              ? `${catalog.items.length} filtered on page ${catalog.page} · ${catalog.totalResults.toLocaleString()} total`
+              : `${catalog.totalResults.toLocaleString()} titles`}
+          </span>
+        )}
       </div>
 
       {moods.length > 0 && (
@@ -420,9 +459,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                   ariaLabel="Sort order"
                   value={sort}
                   options={SORT_OPTIONS}
-                  onChange={(val) =>
-                    setSort(val as "updated" | "title" | "year")
-                  }
+                  onChange={(val) => {
+                    setSort(val as "updated" | "title" | "year");
+                    setPage(1);
+                  }}
                 />
               </div>
             </>
@@ -479,18 +519,78 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <div key={i} className="skeleton-card catalog-skeleton" />
           ))}
         </div>
-      ) : catalog && catalog.items.length > 0 ? (
+      ) : catalog ? (
         <>
-          <div className="media-grid">
-            {catalog.items.map((item) => (
-              <MediaCard
-                key={item.id}
-                item={item}
-                savedOverride={savedIds.has(item.id)}
-                onSavedChange={onSavedChange}
-              />
-            ))}
-          </div>
+          {catalog.items.length > 0 ? (
+            <div className="media-grid">
+              {catalog.items.map((item) => (
+                <MediaCard
+                  key={item.id}
+                  item={item}
+                  savedOverride={savedIds.has(item.id)}
+                  onSavedChange={onSavedChange}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="empty-block">
+              <div className="empty-block-icon" aria-hidden="true">
+                {kind === "manga" ? (
+                  <BookOpen size={18} strokeWidth={ICON_STROKE} />
+                ) : (
+                  <Film size={18} strokeWidth={ICON_STROKE} />
+                )}
+              </div>
+              <h2>Nothing here yet</h2>
+              <p>
+                {provider === "local"
+                  ? kind === "manga"
+                    ? "Add a manga archive or image folder from your computer to start reading offline."
+                    : "Add a video from your computer, paste a stream link, or choose an online catalog above."
+                  : catalog.totalPages > 1
+                    ? "No titles on this page matched your current filter."
+                    : "No titles matched your current search or filters."}
+              </p>
+              <div className="header-actions" style={{ marginTop: 6 }}>
+                {kind === "manga" ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setShowMangaModal(true)}
+                  >
+                    <BookOpen
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      aria-hidden="true"
+                    />
+                    Add manga
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setShowImportModal(true)}
+                  >
+                    <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    Add video
+                  </button>
+                )}
+                {provider !== "local" && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      providerChosen.current = true;
+                      setProvider("local");
+                      setPage(1);
+                    }}
+                  >
+                    Back to My Library
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {catalog.totalPages > 1 && (
             <div className="pagination-bar">
@@ -530,62 +630,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <p className="attribution-footer">{catalog.attribution}</p>
           )}
         </>
-      ) : !error ? (
-        <div className="empty-block">
-          <div className="empty-block-icon" aria-hidden="true">
-            {kind === "manga" ? (
-              <BookOpen size={18} strokeWidth={ICON_STROKE} />
-            ) : (
-              <Film size={18} strokeWidth={ICON_STROKE} />
-            )}
-          </div>
-          <h2>Nothing here yet</h2>
-          <p>
-            {provider === "local"
-              ? kind === "manga"
-                ? "Add a manga archive or image folder from your computer to start reading offline."
-                : "Add a video from your computer, paste a stream link, or choose an online catalog above."
-              : "No titles matched your current search or filters."}
-          </p>
-          <div className="header-actions" style={{ marginTop: 6 }}>
-            {kind === "manga" ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowMangaModal(true)}
-              >
-                <BookOpen
-                  size={15}
-                  strokeWidth={ICON_STROKE}
-                  aria-hidden="true"
-                />
-                Add manga
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowImportModal(true)}
-              >
-                <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Add video
-              </button>
-            )}
-            {provider !== "local" && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  providerChosen.current = true;
-                  setProvider("local");
-                  setPage(1);
-                }}
-              >
-                Back to My Library
-              </button>
-            )}
-          </div>
-        </div>
       ) : null}
 
       {showImportModal && (

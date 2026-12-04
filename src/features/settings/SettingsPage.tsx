@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -122,12 +122,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [testResults, setTestResults] = useState<
     Record<string, CredentialTestResult>
   >({});
-  const [busyProvider, setBusyProvider] = useState<string | null>(null);
+  const [busyProviders, setBusyProviders] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
+  const settingsRef = useRef<AppSettings>(settings);
+  const latestSettingsRef = useRef<AppSettings>(settings);
+  const settingUpdateQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
+    settingsRef.current = settings;
+    latestSettingsRef.current = settings;
     setLocalSettings(settings);
   }, [settings]);
 
@@ -154,12 +163,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, []);
 
   const handleSaveKey = async (provider: string) => {
+    if (busyProviders[provider]) return;
     const raw = (inputs[provider] || "").trim();
     if (!raw) {
       setErrorMsg("Paste a key before saving.");
       return;
     }
-    setBusyProvider(provider);
+    setBusyProviders((prev) => ({ ...prev, [provider]: true }));
     setErrorMsg(null);
     setStatusMsg(null);
     try {
@@ -172,12 +182,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     } catch (err) {
       setErrorMsg(humanizeError(err).message);
     } finally {
-      setBusyProvider(null);
+      setBusyProviders((prev) => ({ ...prev, [provider]: false }));
     }
   };
 
   const handleTestKey = async (provider: string) => {
-    setBusyProvider(provider);
+    if (busyProviders[provider]) return;
+    setBusyProviders((prev) => ({ ...prev, [provider]: true }));
     setErrorMsg(null);
     try {
       const candidate = (inputs[provider] || "").trim() || undefined;
@@ -187,12 +198,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     } catch (err) {
       setErrorMsg(humanizeError(err).message);
     } finally {
-      setBusyProvider(null);
+      setBusyProviders((prev) => ({ ...prev, [provider]: false }));
     }
   };
 
   const handleRemoveKey = async (provider: string) => {
-    setBusyProvider(provider);
+    if (busyProviders[provider]) return;
+    setBusyProviders((prev) => ({ ...prev, [provider]: true }));
     setErrorMsg(null);
     setStatusMsg(null);
     try {
@@ -209,29 +221,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     } catch (err) {
       setErrorMsg(humanizeError(err).message);
     } finally {
-      setBusyProvider(null);
+      setBusyProviders((prev) => ({ ...prev, [provider]: false }));
     }
   };
 
-  const handleSettingUpdate = async (patch: Partial<AppSettings>) => {
-    const next: AppSettings = {
+  const handleSettingUpdate = (patch: Partial<AppSettings>) => {
+    const nextSnapshot: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
-      ...localSettings,
+      ...latestSettingsRef.current,
       ...patch,
     };
-    setLocalSettings(next);
-    setErrorMsg(null);
-    try {
-      const saved = await platform.updateSettings(next);
-      onSettingsChanged(saved);
-      setStatusMsg(
-        platform.supportsNativeFeatures
-          ? "Settings saved"
-          : "Updated for this preview session (open the desktop app to save permanently)",
-      );
-    } catch (err) {
-      setErrorMsg(humanizeError(err).message);
-    }
+    latestSettingsRef.current = nextSnapshot;
+    setLocalSettings(nextSnapshot);
+    settingUpdateQueueRef.current = settingUpdateQueueRef.current.then(
+      async () => {
+        setErrorMsg(null);
+        try {
+          const saved = await platform.updateSettings(nextSnapshot);
+          settingsRef.current = saved;
+          onSettingsChanged(saved);
+          setStatusMsg(
+            platform.supportsNativeFeatures
+              ? "Settings saved"
+              : "Updated for this preview session (open the desktop app to save permanently)",
+          );
+        } catch (err) {
+          latestSettingsRef.current = settingsRef.current;
+          setLocalSettings(settingsRef.current);
+          setStatusMsg(null);
+          setErrorMsg(humanizeError(err).message);
+        }
+      },
+    );
+    return settingUpdateQueueRef.current;
   };
 
   const activeThemeId: ThemeId = resolveThemeId(localSettings.theme);
@@ -416,7 +438,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 description: "",
                 docsNote: "",
               };
-              const busy = busyProvider === cred.provider;
+              const busy = Boolean(busyProviders[cred.provider]);
               const testRes = testResults[cred.provider];
 
               return (
@@ -793,9 +815,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!platform.supportsNativeFeatures}
+              disabled={backupBusy || !platform.supportsNativeFeatures}
               onClick={async () => {
+                if (backupBusy) return;
+                setBackupBusy(true);
                 setErrorMsg(null);
+                setStatusMsg(null);
                 try {
                   const json = await platform.exportLibraryJson();
                   setExportPreview(json);
@@ -804,6 +829,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   );
                 } catch (err) {
                   setErrorMsg(humanizeError(err).message);
+                } finally {
+                  setBackupBusy(false);
                 }
               }}
             >
@@ -812,7 +839,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 strokeWidth={ICON_STROKE}
                 aria-hidden="true"
               />
-              Create backup
+              {backupBusy ? "Creating backup…" : "Create backup"}
             </button>
 
             {exportPreview && (
@@ -862,10 +889,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="button"
                 className="btn"
                 disabled={
-                  !platform.supportsNativeFeatures || !importText.trim()
+                  restoreBusy ||
+                  !platform.supportsNativeFeatures ||
+                  !importText.trim()
                 }
                 onClick={async () => {
+                  if (restoreBusy) return;
+                  setRestoreBusy(true);
                   setErrorMsg(null);
+                  setStatusMsg(null);
                   try {
                     const res = await platform.importLibraryJson(importText);
                     setImportText("");
@@ -875,6 +907,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     await loadData();
                   } catch (err) {
                     setErrorMsg(humanizeError(err).message);
+                  } finally {
+                    setRestoreBusy(false);
                   }
                 }}
               >
@@ -883,7 +917,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   strokeWidth={ICON_STROKE}
                   aria-hidden="true"
                 />
-                Restore backup
+                {restoreBusy ? "Restoring…" : "Restore backup"}
               </button>
             </div>
           </div>
@@ -917,7 +951,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </>
             )}
             <span className="meta-sep">·</span>
-            {updater.state.phase === "available" ? (
+            {updater.state.phase === "checking" ? (
+              <span className="status-label tone-accent">
+                <span className="status-dot" aria-hidden="true" />
+                Checking for updates…
+              </span>
+            ) : updater.state.phase === "available" ? (
               <span className="status-label tone-accent">
                 <span className="status-dot" aria-hidden="true" />
                 Update v{updater.state.availableVersion} available
@@ -936,6 +975,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <span className="status-label tone-positive">
                 <span className="status-dot" aria-hidden="true" />
                 Ready to restart
+              </span>
+            ) : updater.state.phase === "error" ? (
+              <span className="status-label tone-danger">
+                <span className="status-dot" aria-hidden="true" />
+                Update check or install failed
               </span>
             ) : updater.state.phase === "up_to_date" ? (
               <span className="status-label tone-positive">
@@ -1071,7 +1115,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 : "Check for updates"}
             </button>
 
-            {updater.state.phase === "available" && (
+            {(updater.state.phase === "available" ||
+              (updater.state.phase === "error" &&
+                Boolean(updater.state.availableVersion))) && (
               <button
                 type="button"
                 className="btn btn-primary"

@@ -86,6 +86,15 @@ function pickHeroItems(list: MediaItem[]): MediaItem[] {
 export const HomePage: React.FC = () => {
   const platform = getPlatform();
   const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
+  const handleSavedChange = useCallback(
+    (mediaItemId: string, saved: boolean) => {
+      onSavedChange(mediaItemId, saved);
+      if (!saved) {
+        setFavorites((prev) => prev.filter((item) => item.id !== mediaItemId));
+      }
+    },
+    [onSavedChange],
+  );
   const [watching, setWatching] = useState<ContinueWatchingItem[]>([]);
   const [reading, setReading] = useState<ContinueReadingItem[]>([]);
   const [recent, setRecent] = useState<MediaItem[]>([]);
@@ -317,7 +326,7 @@ export const HomePage: React.FC = () => {
         items={movies}
         to="/movies?catalog=tmdb"
         savedIds={savedIds}
-        onSavedChange={onSavedChange}
+        onSavedChange={handleSavedChange}
       />
       <PosterShelf
         title="Your next binge"
@@ -325,7 +334,7 @@ export const HomePage: React.FC = () => {
         items={series}
         to="/series?catalog=tmdb"
         savedIds={savedIds}
-        onSavedChange={onSavedChange}
+        onSavedChange={handleSavedChange}
       />
       <PosterShelf
         title="Anime & animation"
@@ -333,7 +342,7 @@ export const HomePage: React.FC = () => {
         items={anime}
         to="/anime?catalog=tmdb"
         savedIds={savedIds}
-        onSavedChange={onSavedChange}
+        onSavedChange={handleSavedChange}
       />
       {onlineError && (
         <div className="notice-bar tone-warning" role="status">
@@ -352,14 +361,14 @@ export const HomePage: React.FC = () => {
         items={favorites}
         to="/library"
         savedIds={savedIds}
-        onSavedChange={onSavedChange}
+        onSavedChange={handleSavedChange}
       />
       <PosterShelf
         title="Recently added"
         items={recent}
         to="/library"
         savedIds={savedIds}
-        onSavedChange={onSavedChange}
+        onSavedChange={handleSavedChange}
       />
       {reading.length > 0 && (
         <section className="discovery-shelf">

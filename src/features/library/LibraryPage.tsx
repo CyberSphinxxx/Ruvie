@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -46,7 +46,12 @@ export const LibraryPage: React.FC = () => {
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [playlistBusy, setPlaylistBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const playlistLoadVersionRef = useRef(0);
+  const playlistMutatingRef = useRef(false);
+  const selectedPlaylistIdRef = useRef<string | null>(selectedPlaylistId);
+  selectedPlaylistIdRef.current = selectedPlaylistId;
 
   const loadLibrary = useCallback(
     async (preferredPlaylistId?: string) => {
@@ -78,15 +83,25 @@ export const LibraryPage: React.FC = () => {
   );
 
   const loadSelectedPlaylist = useCallback(async () => {
+    const version = ++playlistLoadVersionRef.current;
     if (!selectedPlaylistId) {
       setPlaylistItems([]);
       return;
     }
+    const targetId = selectedPlaylistId;
     try {
-      const items = await platform.getPlaylistItems(selectedPlaylistId);
+      const items = await platform.getPlaylistItems(targetId);
+      if (
+        version !== playlistLoadVersionRef.current ||
+        selectedPlaylistIdRef.current !== targetId
+      ) {
+        return;
+      }
       setPlaylistItems(items);
     } catch (err) {
-      setError(humanizeError(err).message);
+      if (version === playlistLoadVersionRef.current) {
+        setError(humanizeError(err).message);
+      }
     }
   }, [platform, selectedPlaylistId]);
 
@@ -137,33 +152,53 @@ export const LibraryPage: React.FC = () => {
   };
 
   const handleMoveItem = async (index: number, delta: -1 | 1) => {
-    if (!selectedPlaylistId) return;
+    if (!selectedPlaylistId || playlistMutatingRef.current) return;
     const target = index + delta;
     if (target < 0 || target >= playlistItems.length) return;
+    const playlistId = selectedPlaylistId;
+    playlistMutatingRef.current = true;
+    setPlaylistBusy(true);
+    const moveVersion = ++playlistLoadVersionRef.current;
     const copy = [...playlistItems];
     const [moved] = copy.splice(index, 1);
     copy.splice(target, 0, moved);
     setPlaylistItems(copy);
+    setError(null);
     try {
       const saved = await platform.reorderPlaylist(
-        selectedPlaylistId,
+        playlistId,
         copy.map((i) => i.id),
       );
-      setPlaylistItems(saved);
+      if (
+        selectedPlaylistIdRef.current === playlistId &&
+        playlistLoadVersionRef.current === moveVersion
+      ) {
+        setPlaylistItems(saved);
+      }
     } catch (err) {
       setError(humanizeError(err).message);
       await loadSelectedPlaylist();
+    } finally {
+      playlistMutatingRef.current = false;
+      setPlaylistBusy(false);
     }
   };
 
   const handleRemovePlaylistItem = async (playlistItemId: string) => {
-    if (!selectedPlaylistId) return;
+    if (!selectedPlaylistId || playlistMutatingRef.current) return;
+    const playlistId = selectedPlaylistId;
+    playlistMutatingRef.current = true;
+    setPlaylistBusy(true);
+    setError(null);
     try {
-      await platform.removePlaylistItem(selectedPlaylistId, playlistItemId);
+      await platform.removePlaylistItem(playlistId, playlistItemId);
       await loadSelectedPlaylist();
       await loadLibrary();
     } catch (err) {
       setError(humanizeError(err).message);
+    } finally {
+      playlistMutatingRef.current = false;
+      setPlaylistBusy(false);
     }
   };
 
@@ -347,7 +382,7 @@ export const LibraryPage: React.FC = () => {
                         type="button"
                         className="btn btn-ghost btn-icon"
                         aria-label={`Move ${pi.mediaTitle} up`}
-                        disabled={idx === 0}
+                        disabled={playlistBusy || idx === 0}
                         onClick={() => void handleMoveItem(idx, -1)}
                       >
                         <ArrowUp size={14} strokeWidth={ICON_STROKE} />
@@ -356,7 +391,7 @@ export const LibraryPage: React.FC = () => {
                         type="button"
                         className="btn btn-ghost btn-icon"
                         aria-label={`Move ${pi.mediaTitle} down`}
-                        disabled={idx === playlistItems.length - 1}
+                        disabled={playlistBusy || idx === playlistItems.length - 1}
                         onClick={() => void handleMoveItem(idx, 1)}
                       >
                         <ArrowDown size={14} strokeWidth={ICON_STROKE} />
@@ -365,6 +400,7 @@ export const LibraryPage: React.FC = () => {
                         type="button"
                         className="btn btn-danger btn-icon"
                         aria-label={`Remove ${pi.mediaTitle} from playlist`}
+                        disabled={playlistBusy}
                         onClick={() => void handleRemovePlaylistItem(pi.id)}
                       >
                         <Trash2 size={14} strokeWidth={ICON_STROKE} />

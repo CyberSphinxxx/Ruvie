@@ -660,6 +660,7 @@ input:focus-visible {
   padding: 10px;
   font-size: 0.75rem;
   box-shadow: var(--shadow-float);
+  pointer-events: none;
 }
 .shelf-heading {
   display: flex;
@@ -950,11 +951,19 @@ input:focus-visible {
   background: var(--bg-surface);
   color: var(--text-secondary);
 }
-.tab-btn.active {
+.tab-btn:first-child {
+  padding-left: 16px;
+}
+.tab-btn.active,
+.tab-btn[aria-selected="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
   box-shadow: none;
+}
+.tab-btn.active::after,
+.tab-btn[aria-selected="true"]::after {
+  display: none;
 }
 .filter-row {
   padding: 17px 0;
@@ -1046,10 +1055,14 @@ input:focus-visible {
   min-width: 0;
 }
 .details-info .detail-title {
+  color: var(--hero-ink);
   font-size: clamp(2rem, 4vw, 3.8rem);
   font-weight: 500;
   line-height: 1.05;
   margin-block: 18px;
+}
+.details-info .muted-copy {
+  color: var(--hero-muted);
 }
 .details-overview {
   color: var(--hero-muted);
@@ -1071,11 +1084,16 @@ input:focus-visible {
   gap: 12px;
   margin-top: 24px;
 }
-.details-toolbar .btn:not(.btn-primary),
+.details-toolbar .btn:not(.btn-primary):not(.btn-accent),
 .details-toolbar .ruvie-select-trigger {
   background: rgb(255 255 255 / 10%);
   color: white;
   border-color: rgb(255 255 255 / 20%);
+}
+.details-toolbar .btn:not(.btn-primary):not(.btn-accent):hover,
+.details-toolbar .ruvie-select-trigger:hover {
+  background: rgb(255 255 255 / 18%);
+  border-color: rgb(255 255 255 / 32%);
 }
 .details-info .attribution-footer {
   color: var(--hero-muted);
@@ -1577,6 +1595,9 @@ input:focus-visible {
   .tab-btn {
     padding: 8px 12px;
     font-size: 0.6875rem;
+  }
+  .tab-btn:first-child {
+    padding-left: 12px;
   }
   .details-hero {
     flex-direction: column;

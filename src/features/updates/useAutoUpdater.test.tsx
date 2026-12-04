@@ -197,4 +197,66 @@ describe('GitHub Releases Auto-Updater (useAutoUpdater + SettingsPage)', () => {
       window.history.pushState({}, '', '/');
     }
   });
+
+  it('preserves ready phase if restart fails after install and ignores subsequent checks', async () => {
+    const restartForUpdate = vi.fn().mockRejectedValue(new Error('Active downloads paused — retry restart'));
+    const installUpdate = vi.fn().mockResolvedValue(true);
+    const checkForUpdates = vi.fn().mockResolvedValue({
+      status: 'up_to_date',
+      currentVersion: '0.1.0',
+      version: null,
+      publishedAt: null,
+      notes: null,
+      endpoint: null,
+      reason: null,
+    });
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      getUpdaterStatus: vi.fn().mockResolvedValue({
+        configured: true,
+        currentVersion: '0.1.0',
+        endpoint: 'https://github.com/acme/RuvieMoviePlayer/releases/latest/download/latest.json',
+        repoSlug: 'acme/RuvieMoviePlayer',
+        reason: null,
+      }),
+      checkForUpdates,
+      installUpdate,
+      restartForUpdate,
+      onUpdateProgress: vi.fn().mockResolvedValue(() => {}),
+    });
+
+    window.history.pushState({}, '', '/settings');
+    const { useAutoUpdater } = await import('./useAutoUpdater');
+    const Harness = () => {
+      const updater = useAutoUpdater(
+        { ...DEFAULT_APP_SETTINGS, autoCheckUpdates: false, autoInstallUpdates: false },
+      );
+      return (
+        <div>
+          <div data-testid="phase">{updater.state.phase}</div>
+          <div data-testid="err">{updater.state.errorMessage ?? ''}</div>
+          <button type="button" onClick={() => void updater.installNow({ autoRestart: true })}>
+            install
+          </button>
+          <button type="button" onClick={() => void updater.checkNow({ background: false })}>
+            check
+          </button>
+        </div>
+      );
+    };
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'install' }));
+    await waitFor(() => expect(screen.getByTestId('phase')).toHaveTextContent('ready'));
+    expect(screen.getByTestId('err')).toHaveTextContent(/Active downloads paused/);
+
+    // Subsequent checkForUpdates calls must be skipped once ready
+    fireEvent.click(screen.getByRole('button', { name: 'check' }));
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    expect(screen.getByTestId('phase')).toHaveTextContent('ready');
+    window.history.pushState({}, '', '/');
+  });
 });

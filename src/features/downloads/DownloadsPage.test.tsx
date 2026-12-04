@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DownloadsPage } from './DownloadsPage';
 import { type PlatformAdapter, setPlatformAdapterForTesting } from '../../platform';
@@ -85,5 +85,104 @@ describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', (
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove copy' }));
     await waitFor(() => expect(deleteDownload).toHaveBeenCalledWith('job-2'));
+  });
+
+  it('refreshes when progress arrives for an unknown job and resets totals on requeue', async () => {
+    let progressCb: ((evt: import('../../platform').DownloadProgressEvent) => void) | null = null;
+    const baseJob = {
+      id: 'job-1',
+      mediaItemId: 'm1',
+      episodeId: null,
+      chapterId: null,
+      sourceId: 's1',
+      title: 'Failed Clip',
+      jobKind: 'direct_video' as const,
+      state: 'failed' as const,
+      receivedBytes: 500,
+      totalBytes: 1000,
+      completedUnits: 1,
+      totalUnits: 4,
+      supportsRange: true,
+      managedRelPath: null,
+      errorCode: 'OFFLINE',
+      errorMessage: 'Network lost',
+      createdAt: '2026-12-03T00:00:00Z',
+      updatedAt: '2026-12-03T00:00:00Z',
+    };
+    const newJob = {
+      ...baseJob,
+      id: 'job-new',
+      title: 'Fresh Enqueued Clip',
+      state: 'queued' as const,
+      receivedBytes: 0,
+      totalBytes: null,
+      completedUnits: 0,
+      totalUnits: null,
+      errorCode: null,
+      errorMessage: null,
+    };
+
+    const listDownloads = vi
+      .fn()
+      .mockResolvedValueOnce([baseJob])
+      .mockResolvedValueOnce([baseJob, newJob]);
+
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      listDownloads,
+      onDownloadProgress: vi.fn().mockImplementation(async (cb) => {
+        progressCb = cb;
+        return () => {
+          progressCb = null;
+        };
+      }),
+    });
+
+    render(
+      <MemoryRouter>
+        <DownloadsPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Failed Clip')).toBeInTheDocument();
+
+    // Unknown job progress triggers background listDownloads refresh
+    const emitProgress = progressCb as
+      | ((evt: import('../../platform').DownloadProgressEvent) => void)
+      | null;
+    act(() => {
+      emitProgress?.({
+        jobId: 'job-new',
+        state: 'downloading',
+        receivedBytes: 128,
+        totalBytes: 2048,
+        completedUnits: 0,
+        totalUnits: null,
+        speedBytesPerSec: 64,
+        errorMessage: null,
+      });
+    });
+    expect(await screen.findByText('Fresh Enqueued Clip')).toBeInTheDocument();
+
+    // Restarting a failed job clears old totalBytes / totalUnits when queued payload omits them
+    act(() => {
+      emitProgress?.({
+        jobId: 'job-1',
+        state: 'queued',
+        receivedBytes: 0,
+        totalBytes: null,
+        completedUnits: 0,
+        totalUnits: null,
+        speedBytesPerSec: 0,
+        errorMessage: null,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText('Waiting')).toHaveLength(2);
+    });
+    expect(screen.queryByText(/of 1000/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/parts/)).not.toBeInTheDocument();
   });
 });

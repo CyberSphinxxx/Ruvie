@@ -69,76 +69,101 @@ export const DetailsPage: React.FC = () => {
   const [showImportManga, setShowImportManga] = useState(false);
   const [showAuthUrl, setShowAuthUrl] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [mutationBusy, setMutationBusy] = useState(false);
   const sourcesInitIdRef = useRef<string | null>(null);
   const loadVersion = useRef(0);
   const { savedIds, onSavedChange } = useSavedMediaIds();
 
-  const loadDetails = useCallback(async () => {
-    if (!id) return;
-    const version = ++loadVersion.current;
-    setLoading(true);
+  useEffect(() => {
+    setDetails(null);
+    setLibraryEntry(null);
+    setNotice(null);
     setError(null);
-    try {
-      const [res, entry, pls] = await Promise.all([
-        platform.getMediaDetails(id),
-        platform.getLibraryEntry(id).catch(() => null),
-        platform.listPlaylists().catch(() => []),
-      ]);
-      if (loadVersion.current !== version) return;
-      setDetails(res);
-      setLibraryEntry(entry);
-      setPlaylists(pls);
-      setSelectedPlaylistId((prev) =>
-        prev && pls.some((p) => p.id === prev) ? prev : (pls[0]?.id ?? ""),
-      );
-      if (sourcesInitIdRef.current !== res.item.id) {
-        sourcesInitIdRef.current = res.item.id;
-        setSourcesOpen(res.sources.length > 0 || !catalogStreamTarget(res));
+    setShowImport(false);
+    setShowImportManga(false);
+    setShowAuthUrl(false);
+    setBackdropFailed(false);
+    setPosterFailed(false);
+  }, [id]);
+
+  const loadDetails = useCallback(
+    async (silent = false) => {
+      if (!id) return;
+      const version = ++loadVersion.current;
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const [res, entry, pls] = await Promise.all([
+          platform.getMediaDetails(id),
+          platform.getLibraryEntry(id).catch(() => null),
+          platform.listPlaylists().catch(() => []),
+        ]);
+        if (loadVersion.current !== version) return;
+        setDetails(res);
+        setLibraryEntry(entry);
+        setBackdropFailed(false);
+        setPosterFailed(false);
+        setPlaylists(pls);
+        setSelectedPlaylistId((prev) =>
+          prev && pls.some((p) => p.id === prev) ? prev : (pls[0]?.id ?? ""),
+        );
+        if (sourcesInitIdRef.current !== res.item.id) {
+          sourcesInitIdRef.current = res.item.id;
+          setSourcesOpen(res.sources.length > 0 || !catalogStreamTarget(res));
+        }
+      } catch (err) {
+        if (loadVersion.current === version) {
+          if (!silent) {
+            setDetails(null);
+            setLibraryEntry(null);
+          }
+          setError(humanizeError(err).message);
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch (err) {
-      if (loadVersion.current === version) {
-        setError(humanizeError(err).message);
-      }
-    } finally {
-      if (loadVersion.current === version) {
-        setLoading(false);
-      }
-    }
-  }, [id, platform]);
+    },
+    [id, platform],
+  );
 
   useEffect(() => {
     const requests = loadVersion;
-    void loadDetails();
+    void loadDetails(false);
     return () => {
       requests.current++;
     };
   }, [loadDetails]);
 
+  const itemId = details?.item.id;
+  const itemOrigin = details?.item.origin;
+  const itemKind = details?.item.kind;
+  const itemPrimaryGenre = details?.item.genres[0];
+
   useEffect(() => {
     let active = true;
     setRelated([]);
-    if (details?.item.origin === "tmdb") {
+    if (itemOrigin === "tmdb" && itemKind && itemId) {
       void platform
         .browseCatalog(
           {
-            kind: details.item.kind,
-            genre: details.item.genres[0],
+            kind: itemKind,
+            genre: itemPrimaryGenre,
             pageSize: 12,
           },
           "tmdb",
         )
         .then((result) => {
           if (active)
-            setRelated(
-              result.items.filter((item) => item.id !== details.item.id),
-            );
+            setRelated(result.items.filter((entry) => entry.id !== itemId));
         })
         .catch(() => {});
     }
     return () => {
       active = false;
     };
-  }, [details, platform]);
+  }, [itemId, itemOrigin, itemKind, itemPrimaryGenre, platform]);
 
   const handleRelink = async (source: MediaSource) => {
     try {
@@ -149,7 +174,7 @@ export const DetailsPage: React.FC = () => {
       if (!picked) return;
       await platform.relinkSource(source.id, picked);
       setNotice("File reconnected");
-      await loadDetails();
+      await loadDetails(true);
     } catch (err) {
       setError(humanizeError(err).message);
     }
@@ -166,7 +191,7 @@ export const DetailsPage: React.FC = () => {
       if (!picked) return;
       await platform.attachSubtitle(source.id, picked);
       setNotice("Subtitles added");
-      await loadDetails();
+      await loadDetails(true);
     } catch (err) {
       setError(humanizeError(err).message);
     }
@@ -243,17 +268,25 @@ export const DetailsPage: React.FC = () => {
 
       {/* Theatrical Backdrop Hero */}
       <div className="details-hero-stage">
-        {(item.backdropUrl || item.posterUrl) && (
+        {(item.backdropUrl || item.posterUrl) && !backdropFailed && (
           <div className="details-hero-backdrop" aria-hidden="true">
-            <img src={wideArtwork(item.backdropUrl ?? item.posterUrl)} alt="" />
+            <img
+              src={wideArtwork(item.backdropUrl ?? item.posterUrl)}
+              alt=""
+              onError={() => setBackdropFailed(true)}
+            />
           </div>
         )}
         <div className="details-hero-scrim" aria-hidden="true" />
 
         <div className="details-hero">
           <div className="details-poster">
-            {item.posterUrl ? (
-              <img src={item.posterUrl} alt="" />
+            {item.posterUrl && !posterFailed ? (
+              <img
+                src={item.posterUrl}
+                alt=""
+                onError={() => setPosterFailed(true)}
+              />
             ) : (
               <div className="media-card-plate" aria-hidden="true">
                 <div className="media-card-plate-top">
@@ -381,7 +414,12 @@ export const DetailsPage: React.FC = () => {
                 type="button"
                 className={`btn${libraryEntry?.isFavorite ? " btn-accent" : ""}`}
                 aria-pressed={Boolean(libraryEntry?.isFavorite)}
+                disabled={mutationBusy}
                 onClick={async () => {
+                  if (mutationBusy) return;
+                  setMutationBusy(true);
+                  setError(null);
+                  setNotice(null);
                   try {
                     const saved = await platform.upsertLibraryEntry({
                       mediaItemId: item.id,
@@ -401,6 +439,8 @@ export const DetailsPage: React.FC = () => {
                     );
                   } catch (err) {
                     setError(humanizeError(err).message);
+                  } finally {
+                    setMutationBusy(false);
                   }
                 }}
               >
@@ -417,8 +457,13 @@ export const DetailsPage: React.FC = () => {
                 ariaLabel="Library status"
                 value={libraryEntry?.status ?? ""}
                 options={STATUS_OPTIONS}
+                disabled={mutationBusy}
                 onChange={async (val) => {
+                  if (mutationBusy) return;
                   const status = val as LibraryStatus | "";
+                  setMutationBusy(true);
+                  setError(null);
+                  setNotice(null);
                   try {
                     if (!status) {
                       await platform.removeLibraryEntry(item.id);
@@ -443,6 +488,8 @@ export const DetailsPage: React.FC = () => {
                     }
                   } catch (err) {
                     setError(humanizeError(err).message);
+                  } finally {
+                    setMutationBusy(false);
                   }
                 }}
               />
@@ -456,13 +503,18 @@ export const DetailsPage: React.FC = () => {
                       value: pl.id,
                       label: pl.name,
                     }))}
+                    disabled={mutationBusy}
                     onChange={setSelectedPlaylistId}
                   />
                   <button
                     type="button"
                     className="btn"
+                    disabled={mutationBusy}
                     onClick={async () => {
-                      if (!selectedPlaylistId) return;
+                      if (!selectedPlaylistId || mutationBusy) return;
+                      setMutationBusy(true);
+                      setError(null);
+                      setNotice(null);
                       try {
                         await platform.addPlaylistItem(
                           selectedPlaylistId,
@@ -471,6 +523,8 @@ export const DetailsPage: React.FC = () => {
                         setNotice("Added to playlist");
                       } catch (err) {
                         setError(humanizeError(err).message);
+                      } finally {
+                        setMutationBusy(false);
                       }
                     }}
                   >
@@ -673,13 +727,19 @@ export const DetailsPage: React.FC = () => {
                             ? "btn btn-primary btn-sm"
                             : "btn btn-sm"
                         }
+                        disabled={mutationBusy}
                         onClick={async () => {
+                          if (mutationBusy) return;
+                          setMutationBusy(true);
                           setError(null);
+                          setNotice(null);
                           try {
                             await platform.enqueueDownload(src.id);
                             setNotice("Added to Downloads");
                           } catch (err) {
                             setError(humanizeError(err).message);
+                          } finally {
+                            setMutationBusy(false);
                           }
                         }}
                       >
@@ -707,7 +767,11 @@ export const DetailsPage: React.FC = () => {
               {(() => {
                 const attachedCount = episodes.filter((ep) =>
                   sources.some(
-                    (s) => s.episodeId === ep.id && s.allowPlay && !s.fileMissing,
+                    (s) =>
+                      s.episodeId === ep.id &&
+                      s.allowPlay &&
+                      !s.fileMissing &&
+                      s.sourceKind !== "authorized_https_chapter",
                   ),
                 ).length;
                 return attachedCount > 0
@@ -719,7 +783,11 @@ export const DetailsPage: React.FC = () => {
           <ul className="hairline-list">
             {episodes.map((ep) => {
               const epSrc = sources.find(
-                (s) => s.episodeId === ep.id && s.allowPlay && !s.fileMissing,
+                (s) =>
+                  s.episodeId === ep.id &&
+                  s.allowPlay &&
+                  !s.fileMissing &&
+                  s.sourceKind !== "authorized_https_chapter",
               );
               return (
                 <li key={ep.id} className="hairline-row">
@@ -776,9 +844,24 @@ export const DetailsPage: React.FC = () => {
           </div>
           <ul className="hairline-list">
             {chapters.map((ch) => {
-              const chSrc = sources.find(
-                (s) => s.chapterId === ch.id && s.allowPlay && !s.fileMissing,
-              );
+              const chSrc =
+                sources.find(
+                  (s) =>
+                    s.chapterId === ch.id &&
+                    (s.sourceKind === "local_cbz" ||
+                      s.sourceKind === "local_manga_dir") &&
+                    s.allowPlay &&
+                    !s.fileMissing &&
+                    s.isManaged,
+                ) ??
+                sources.find(
+                  (s) =>
+                    s.chapterId === ch.id &&
+                    (s.sourceKind === "local_cbz" ||
+                      s.sourceKind === "local_manga_dir") &&
+                    s.allowPlay &&
+                    !s.fileMissing,
+                );
               return (
                 <li key={ch.id} className="hairline-row">
                   <div className="hairline-row-main">
@@ -838,7 +921,7 @@ export const DetailsPage: React.FC = () => {
           onClose={() => setShowImport(false)}
           onImported={() => {
             setShowImport(false);
-            void loadDetails();
+            void loadDetails(true);
           }}
         />
       )}
@@ -849,7 +932,7 @@ export const DetailsPage: React.FC = () => {
           onClose={() => setShowImportManga(false)}
           onImported={() => {
             setShowImportManga(false);
-            void loadDetails();
+            void loadDetails(true);
           }}
         />
       )}
@@ -861,7 +944,7 @@ export const DetailsPage: React.FC = () => {
           onClose={() => setShowAuthUrl(false)}
           onAdded={() => {
             setShowAuthUrl(false);
-            void loadDetails();
+            void loadDetails(true);
           }}
         />
       )}
