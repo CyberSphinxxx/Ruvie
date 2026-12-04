@@ -12,8 +12,8 @@ pub use chapters::{
 };
 pub use comic_info::{parse_comic_info_xml, ComicInfoMetadata};
 pub use manga::{
-    import_local_manga, open_manga_chapter, ImportMangaRequest, MangaChapterNavItem,
-    MangaChapterView, MangaPage,
+    import_local_manga, open_manga_chapter, prune_orphaned_manga_temp_dirs, ImportMangaRequest,
+    MangaChapterNavItem, MangaChapterView, MangaPage,
 };
 pub use playback::{
     build_scoped_scheme_url, resolve_playback_descriptor, resolve_source_chapters, save_png_export,

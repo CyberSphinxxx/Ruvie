@@ -24,8 +24,11 @@ pub fn parse_byte_range(
         return ByteRangeOutcome::Unsatisfiable;
     };
 
-    // Only single range supported; take first range if comma-separated? Reject invalid multi-ranges cleanly.
-    let first = spec.split(',').next().unwrap_or("").trim();
+    // Only single byte range supported; reject multi-range specs cleanly.
+    if spec.contains(',') {
+        return ByteRangeOutcome::Unsatisfiable;
+    }
+    let first = spec.trim();
     let Some((start_str, end_str)) = first.split_once('-') else {
         return ByteRangeOutcome::Unsatisfiable;
     };
@@ -33,20 +36,18 @@ pub fn parse_byte_range(
     let start_str = start_str.trim();
     let end_str = end_str.trim();
 
-    // Suffix byte range: bytes=-500 (strictly bounded by max_chunk_bytes to prevent OOM)
+    // Suffix byte range: bytes=-500 (strictly bounded by max_chunk_bytes while anchoring to EOF)
     if start_str.is_empty() {
-        let Ok(suffix_len) = end_str.parse::<u64>() else {
+        let Ok(raw_suffix) = end_str.parse::<u64>() else {
             return ByteRangeOutcome::Unsatisfiable;
         };
-        if suffix_len == 0 {
+        if raw_suffix == 0 || max_chunk_bytes == 0 {
             return ByteRangeOutcome::Unsatisfiable;
         }
-        let start = file_size.saturating_sub(suffix_len);
-        let max_end = (start.saturating_add(max_chunk_bytes.saturating_sub(1))).min(file_size - 1);
-        return ByteRangeOutcome::Partial {
-            start,
-            end: max_end,
-        };
+        let suffix_len = raw_suffix.min(file_size).min(max_chunk_bytes);
+        let start = file_size - suffix_len;
+        let end = file_size - 1;
+        return ByteRangeOutcome::Partial { start, end };
     }
 
     let Ok(start) = start_str.parse::<u64>() else {
@@ -108,13 +109,18 @@ mod tests {
                 end: 999
             }
         );
-        // Oversized suffix range must be capped to max_chunk_bytes
+        // Oversized suffix range must be capped to max_chunk_bytes and reach EOF
         assert_eq!(
             parse_byte_range(Some("bytes=-99999999"), 10_000_000, cap),
             ByteRangeOutcome::Partial {
-                start: 0,
-                end: cap - 1
+                start: 10_000_000 - cap,
+                end: 9_999_999
             }
+        );
+        // Multi-range requests are rejected cleanly
+        assert_eq!(
+            parse_byte_range(Some("bytes=0-10, 20-30"), 10_000_000, cap),
+            ByteRangeOutcome::Unsatisfiable
         );
         // Out of bounds -> 416 Unsatisfiable
         assert_eq!(

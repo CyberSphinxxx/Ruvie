@@ -17,45 +17,182 @@ pub struct ComicInfoMetadata {
 }
 
 fn unescape_xml(raw: &str) -> String {
-    raw.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-        .trim()
-        .to_string()
-}
-
-fn extract_tag(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{}>", tag);
-    let close = format!("</{}>", tag);
-    let start = xml.find(&open)? + open.len();
-    let end = xml[start..].find(&close)? + start;
-    let val = unescape_xml(&xml[start..end]);
-    if val.is_empty() {
-        None
-    } else {
-        Some(val)
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+        if let Some(semi_idx) = after_amp.find(';') {
+            let entity = &after_amp[..semi_idx];
+            let decoded_char = match entity {
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "amp" => Some('&'),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    u32::from_str_radix(&entity[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if entity.starts_with('#') => {
+                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
+                _ => None,
+            };
+            if let Some(ch) = decoded_char {
+                out.push(ch);
+                rest = &after_amp[semi_idx + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after_amp;
     }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
-fn extract_attr(attrs: &str, name: &str) -> Option<String> {
-    let dq = format!("{}=\"", name);
-    if let Some(pos) = attrs.find(&dq) {
-        let rest = &attrs[pos + dq.len()..];
-        if let Some(end) = rest.find('"') {
-            return Some(unescape_xml(&rest[..end]));
+fn strip_xml_comments(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 4..].find("-->") {
+            rest = &rest[start + 4 + end + 3..];
+        } else {
+            return out;
         }
     }
-    let sq = format!("{}='", name);
-    if let Some(pos) = attrs.find(&sq) {
-        let rest = &attrs[pos + sq.len()..];
-        if let Some(end) = rest.find('\'') {
-            return Some(unescape_xml(&rest[..end]));
+    out.push_str(rest);
+    out
+}
+
+fn decode_cdata_and_unescape(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains("<![CDATA[") {
+        let mut out = String::with_capacity(trimmed.len());
+        let mut rest = trimmed;
+        while let Some(start) = rest.find("<![CDATA[") {
+            let before = &rest[..start];
+            if !before.trim().is_empty() {
+                out.push_str(&unescape_xml(before));
+            }
+            let after_start = &rest[start + 9..];
+            if let Some(end) = after_start.find("]]>") {
+                out.push_str(&after_start[..end]);
+                rest = &after_start[end + 3..];
+            } else {
+                out.push_str(after_start);
+                rest = "";
+                break;
+            }
+        }
+        if !rest.trim().is_empty() {
+            out.push_str(&unescape_xml(rest));
+        }
+        return out.trim().to_string();
+    }
+    unescape_xml(trimmed)
+}
+
+fn find_tag_close_gt(slice: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in slice.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some(idx),
+            None => {}
         }
     }
     None
+}
+
+fn extract_tag(xml: &str, tag: &str) -> Option<String> {
+    let open_prefix = format!("<{}", tag);
+    let close_tag = format!("</{}>", tag);
+    let mut search_from = 0usize;
+    while let Some(rel) = xml[search_from..].find(&open_prefix) {
+        let tag_start = search_from + rel;
+        let after_name = &xml[tag_start + open_prefix.len()..];
+        let Some(next_ch) = after_name.chars().next() else {
+            break;
+        };
+        if next_ch != '>' && !next_ch.is_whitespace() && next_ch != '/' {
+            search_from = tag_start + open_prefix.len();
+            continue;
+        }
+        let Some(gt_rel) = find_tag_close_gt(after_name) else {
+            break;
+        };
+        let header_inner = &after_name[..gt_rel];
+        if header_inner.trim_end().ends_with('/') {
+            search_from = tag_start + open_prefix.len() + gt_rel + 1;
+            continue;
+        }
+        let content_start = tag_start + open_prefix.len() + gt_rel + 1;
+        let content_end = xml[content_start..].find(&close_tag)? + content_start;
+        let val = decode_cdata_and_unescape(&xml[content_start..content_end]);
+        return if val.is_empty() { None } else { Some(val) };
+    }
+    None
+}
+
+fn parse_xml_attributes(attrs: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let name = attrs[name_start..i].trim().to_string();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1; // skip '='
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        if quote == b'"' || quote == b'\'' {
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let val = unescape_xml(&attrs[val_start..i]);
+            if !name.is_empty() {
+                out.push((name, val));
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn extract_attr(attrs: &str, name: &str) -> Option<String> {
+    parse_xml_attributes(attrs)
+        .into_iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v)
 }
 
 /// Parses standard `ComicInfo.xml` embedded inside `.cbz` archives or folders (no network/DTD resolution).
@@ -63,7 +200,8 @@ pub fn parse_comic_info_xml(raw: &str) -> ComicInfoMetadata {
     if raw.len() > MAX_COMIC_INFO_BYTES {
         return ComicInfoMetadata::default();
     }
-    let xml = raw.trim_start_matches('\u{feff}');
+    let cleaned = strip_xml_comments(raw.trim_start_matches('\u{feff}'));
+    let xml = cleaned.as_str();
     let genres = extract_tag(xml, "Genre")
         .map(|g| {
             g.split(',')
@@ -94,7 +232,7 @@ pub fn parse_comic_info_xml(raw: &str) -> ComicInfoMetadata {
             continue;
         }
         let rest = &after_tag[first_ch.len_utf8()..];
-        let Some(end) = rest.find('>') else {
+        let Some(end) = find_tag_close_gt(rest) else {
             break;
         };
         let attrs = &rest[..end];
@@ -170,5 +308,17 @@ mod tests {
         assert_eq!(parsed2.summary.as_deref(), Some("A &lt; B"));
         assert_eq!(parsed2.is_manga_rtl, Some(false));
         assert_eq!(parsed2.double_page_indices, vec![2]);
+
+        let rich_xml = r#"
+        <ComicInfo version="2">
+          <!-- <Manga>No</Manga> commented out -->
+          <Series attr="x>y"><![CDATA[Edge <Series> & Co]]></Series>
+          <Summary>Test &#65; &#x42; &apos;ok&apos;</Summary>
+          <Manga>Yes</Manga>
+        </ComicInfo>"#;
+        let parsed3 = parse_comic_info_xml(rich_xml);
+        assert_eq!(parsed3.series.as_deref(), Some("Edge <Series> & Co"));
+        assert_eq!(parsed3.summary.as_deref(), Some("Test A B 'ok'"));
+        assert_eq!(parsed3.is_manga_rtl, Some(true));
     }
 }

@@ -7,7 +7,9 @@ use url::Url;
 use crate::downloads::http::ControlSignal;
 use crate::error::{CoreError, CoreResult};
 use crate::providers::source::validate_clear_hls_manifest;
-use crate::providers::url_guard::{read_bounded_bytes, safe_get_with_redirects, UrlPolicy};
+use crate::providers::url_guard::{
+    read_bounded_bytes, safe_get_streaming_with_redirects, safe_get_with_redirects, UrlPolicy,
+};
 
 const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HLS_SEGMENTS: usize = 5000;
@@ -111,6 +113,15 @@ where
 
     // If master playlist, choose highest-bandwidth variant and validate it too
     let (media_url, media_text) = if manifest_text.contains("#EXT-X-STREAM-INF") {
+        for master_line in manifest_text.lines() {
+            let upper = master_line.trim().to_ascii_uppercase();
+            if upper.starts_with("#EXT-X-MEDIA:") && upper.contains("URI=") {
+                return Err(CoreError::UnsupportedFormat(
+                    "HLS streams with separate external audio/subtitle renditions are not supported for offline download yet."
+                        .to_string(),
+                ));
+            }
+        }
         let variant_rel = select_best_variant(&manifest_text).ok_or_else(|| {
             CoreError::UnsupportedFormat(
                 "Master HLS playlist contains no playable variant".to_string(),
@@ -177,6 +188,12 @@ where
             if upper.starts_with("#EXT-X-MEDIA:") && upper.contains("URI=") {
                 return Err(CoreError::UnsupportedFormat(
                     "HLS external #EXT-X-MEDIA URI renditions are not supported in v1 offline rewriter"
+                        .to_string(),
+                ));
+            }
+            if upper.contains("URI=") && !upper.starts_with("#EXT-X-KEY:") {
+                return Err(CoreError::UnsupportedFormat(
+                    "HLS playlists with external tag URIs are not supported in v1 offline rewriter"
                         .to_string(),
                 ));
             }
@@ -249,7 +266,8 @@ where
         let bytes = match run_with_control(
             async {
                 let (_, resp) =
-                    safe_get_with_redirects(client, seg_url.as_str(), policy, &[]).await?;
+                    safe_get_streaming_with_redirects(client, seg_url.as_str(), policy, &[])
+                        .await?;
                 if !resp.status().is_success() {
                     return Err(CoreError::SourceUnavailable(format!(
                         "HLS segment '{}' returned HTTP {}",
@@ -331,7 +349,9 @@ async fn fetch_validated_manifest(
         )));
     }
     let bytes = read_bounded_bytes(resp, MAX_MANIFEST_BYTES, "HLS manifest").await?;
-    let text = String::from_utf8_lossy(&bytes).to_string();
+    let text = String::from_utf8_lossy(&bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string();
     validate_clear_hls_manifest(&text)?;
     Ok((final_url, text))
 }
@@ -342,12 +362,39 @@ fn select_best_variant(master: &str) -> Option<String> {
 
     for raw in master.lines() {
         let line = raw.trim();
-        if line.starts_with("#EXT-X-STREAM-INF:") {
-            let bw = line
-                .split(',')
-                .find_map(|p| p.trim().strip_prefix("BANDWIDTH="))
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(0);
+        let upper = line.to_ascii_uppercase();
+        if let Some(attr_rest) = upper
+            .strip_prefix("#EXT-X-STREAM-INF:")
+            .map(|_| &line["#EXT-X-STREAM-INF:".len()..])
+        {
+            let mut bw = 0u64;
+            let mut start = 0usize;
+            let mut in_quotes = false;
+            for (idx, ch) in attr_rest.char_indices() {
+                match ch {
+                    '"' => in_quotes = !in_quotes,
+                    ',' if !in_quotes => {
+                        let part = attr_rest[start..idx].trim();
+                        if let Some((k, v)) = part.split_once('=') {
+                            if k.trim().eq_ignore_ascii_case("BANDWIDTH") {
+                                if let Ok(parsed) = v.trim().trim_matches('"').parse::<u64>() {
+                                    bw = parsed;
+                                }
+                            }
+                        }
+                        start = idx + 1;
+                    }
+                    _ => {}
+                }
+            }
+            let tail = attr_rest[start..].trim();
+            if let Some((k, v)) = tail.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("BANDWIDTH") {
+                    if let Ok(parsed) = v.trim().trim_matches('"').parse::<u64>() {
+                        bw = parsed;
+                    }
+                }
+            }
             next_bw = Some(bw);
         } else if let Some(bw) = next_bw {
             if !line.is_empty() && !line.starts_with('#') {
@@ -359,4 +406,55 @@ fn select_best_variant(master: &str) -> Option<String> {
         }
     }
     best.map(|(_, uri)| uri)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn select_best_variant_parses_bandwidth_with_quoted_attributes() {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1.4d401f,mp4a.40.2\",BANDWIDTH=1200000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=\"3500000\",RESOLUTION=1920x1080\nhigh.m3u8\n";
+        assert_eq!(select_best_variant(master).as_deref(), Some("high.m3u8"));
+    }
+
+    #[tokio::test]
+    async fn download_hls_rejects_external_renditions_and_strips_bom() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let body = "\u{feff}#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,AUDIO=\"a\"\nvideo.m3u8\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let client = crate::credentials::build_credential_safe_http_client();
+        let (_tx, mut rx) = watch::channel(ControlSignal::Run);
+        let Err(err) = download_clear_hls_vod(
+            &client,
+            &format!("http://{}/master.m3u8", addr),
+            tmp.path(),
+            UrlPolicy::loopback_for_tests(),
+            &mut rx,
+            |_| {},
+        )
+        .await
+        else {
+            panic!("expected UnsupportedFormat error");
+        };
+        assert_eq!(err.code(), ErrorCode::UnsupportedFormat);
+        server.await.unwrap();
+    }
 }

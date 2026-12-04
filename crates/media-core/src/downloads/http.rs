@@ -9,7 +9,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 use crate::error::{CoreError, CoreResult};
-use crate::providers::url_guard::{safe_get_with_redirects, UrlPolicy};
+use crate::providers::url_guard::{safe_get_streaming_with_redirects, UrlPolicy};
+
+const MAX_DIRECT_MEDIA_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlSignal {
@@ -61,7 +63,36 @@ pub async fn download_direct_streaming<F>(
     prior_last_modified: Option<&str>,
     policy: UrlPolicy,
     control_rx: &mut watch::Receiver<ControlSignal>,
+    on_progress: F,
+) -> CoreResult<DirectTransferExit>
+where
+    F: FnMut(TransferProgressUpdate),
+{
+    download_direct_streaming_inner(
+        client,
+        url,
+        dest_path,
+        prior_etag,
+        prior_last_modified,
+        policy,
+        control_rx,
+        on_progress,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_direct_streaming_inner<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest_path: &Path,
+    prior_etag: Option<&str>,
+    prior_last_modified: Option<&str>,
+    policy: UrlPolicy,
+    control_rx: &mut watch::Receiver<ControlSignal>,
     mut on_progress: F,
+    allow_restart: bool,
 ) -> CoreResult<DirectTransferExit>
 where
     F: FnMut(TransferProgressUpdate),
@@ -76,6 +107,24 @@ where
         Err(_) => 0,
     };
 
+    let initial_sig = *control_rx.borrow();
+    match initial_sig {
+        ControlSignal::Pause => {
+            return Ok(DirectTransferExit::Paused {
+                received_bytes: existing_len,
+                total_bytes: None,
+                etag: prior_etag.map(String::from),
+                last_modified: prior_last_modified.map(String::from),
+                supports_range: false,
+            });
+        }
+        ControlSignal::Cancel => {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Ok(DirectTransferExit::Cancelled);
+        }
+        ControlSignal::Run => {}
+    }
+
     let mut headers: Vec<(HeaderName, HeaderValue)> = Vec::new();
     let attempting_resume = existing_len > 0;
     if attempting_resume {
@@ -89,7 +138,44 @@ where
         }
     }
 
-    let (_final_url, resp) = safe_get_with_redirects(client, url, policy, &headers).await?;
+    let (_final_url, resp) = {
+        let req_fut = safe_get_streaming_with_redirects(client, url, policy, &headers);
+        tokio::pin!(req_fut);
+        loop {
+            let sig = *control_rx.borrow();
+            match sig {
+                ControlSignal::Pause => {
+                    return Ok(DirectTransferExit::Paused {
+                        received_bytes: existing_len,
+                        total_bytes: None,
+                        etag: prior_etag.map(String::from),
+                        last_modified: prior_last_modified.map(String::from),
+                        supports_range: false,
+                    });
+                }
+                ControlSignal::Cancel => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    return Ok(DirectTransferExit::Cancelled);
+                }
+                ControlSignal::Run => {}
+            }
+            tokio::select! {
+                biased;
+                changed = control_rx.changed() => {
+                    if changed.is_err() {
+                        return Ok(DirectTransferExit::Paused {
+                            received_bytes: existing_len,
+                            total_bytes: None,
+                            etag: prior_etag.map(String::from),
+                            last_modified: prior_last_modified.map(String::from),
+                            supports_range: false,
+                        });
+                    }
+                }
+                res = &mut req_fut => break res?,
+            }
+        }
+    };
     let status = resp.status().as_u16();
 
     let resp_etag = resp
@@ -107,18 +193,22 @@ where
         .get(reqwest::header::ACCEPT_RANGES)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
+    let validator_changed = (prior_etag.is_some()
+        && resp_etag.as_deref().is_some()
+        && prior_etag != resp_etag.as_deref())
+        || (prior_etag.is_none()
+            && prior_last_modified.is_some()
+            && resp_last_mod.as_deref().is_some()
+            && prior_last_modified != resp_last_mod.as_deref());
 
     // Determine whether we append (206 valid resume) or restart from 0 (200 fallback / changed validator)
     let (mut received_bytes, expected_total, append_mode, supports_range) = match status {
         206 => {
-            let validator_changed = (prior_etag.is_some()
-                && resp_etag.as_deref().is_some()
-                && prior_etag != resp_etag.as_deref())
-                || (prior_etag.is_none()
-                    && prior_last_modified.is_some()
-                    && resp_last_mod.as_deref().is_some()
-                    && prior_last_modified != resp_last_mod.as_deref());
-
+            if !attempting_resume {
+                return Err(CoreError::SourceUnavailable(
+                    "Server returned unexpected 206 Partial Content for full download".to_string(),
+                ));
+            }
             let content_range = resp
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
@@ -126,6 +216,11 @@ where
             let parsed_cr = content_range.and_then(parse_content_range);
 
             if validator_changed || parsed_cr.is_none_or(|(start, _)| start != existing_len) {
+                if !allow_restart {
+                    return Err(CoreError::SourceUnavailable(
+                        "Server returned an invalid Content-Range response".to_string(),
+                    ));
+                }
                 // Validator changed or server range didn't match our offset -> safe clean restart
                 let _ = tokio::fs::remove_file(&part_path).await;
                 return restart_from_zero(client, url, dest_path, policy, control_rx, on_progress)
@@ -134,20 +229,34 @@ where
             let total = parsed_cr
                 .and_then(|(_, tot)| tot)
                 .or_else(|| resp.content_length().map(|rem| existing_len + rem));
+            if let Some(tot) = total {
+                if tot > MAX_DIRECT_MEDIA_BYTES {
+                    return Err(CoreError::InvalidInput(
+                        "Remote media exceeds maximum supported size limit".to_string(),
+                    ));
+                }
+            }
             (existing_len, total, true, true)
         }
         200 => {
             let total = resp.content_length();
+            if let Some(tot) = total {
+                if tot > MAX_DIRECT_MEDIA_BYTES {
+                    return Err(CoreError::InvalidInput(
+                        "Remote media exceeds maximum supported size limit".to_string(),
+                    ));
+                }
+            }
             (0u64, total, false, accept_ranges_bytes)
         }
         416 if attempting_resume => {
-            // Check if server reports total == existing_len (already fully downloaded)
+            // Check if server reports total == existing_len (already fully downloaded) and validator still matches
             let cr_total = resp
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_unsatisfiable_total);
-            if cr_total == Some(existing_len) && existing_len > 0 {
+            if !validator_changed && cr_total == Some(existing_len) && existing_len > 0 {
                 let hash = hash_file(&part_path).await?;
                 tokio::fs::rename(&part_path, dest_path).await?;
                 return Ok(DirectTransferExit::Completed(DirectTransferOutcome {
@@ -158,6 +267,11 @@ where
                     last_modified: resp_last_mod.or_else(|| prior_last_modified.map(String::from)),
                     supports_range: true,
                 }));
+            }
+            if !allow_restart {
+                return Err(CoreError::SourceUnavailable(
+                    "Download source returned HTTP 416".to_string(),
+                ));
             }
             let _ = tokio::fs::remove_file(&part_path).await;
             return restart_from_zero(client, url, dest_path, policy, control_rx, on_progress)
@@ -239,7 +353,15 @@ where
                 if changed.is_ok() {
                     continue;
                 }
-                None
+                file.flush().await?;
+                drop(file);
+                return Ok(DirectTransferExit::Paused {
+                    received_bytes,
+                    total_bytes: expected_total,
+                    etag: resp_etag,
+                    last_modified: resp_last_mod,
+                    supports_range,
+                });
             }
             item = stream.next() => item,
         };
@@ -253,8 +375,25 @@ where
                 "Network connection interrupted while streaming download".to_string(),
             )
         })?;
+        let next_total = received_bytes.saturating_add(chunk.len() as u64);
+        if next_total > MAX_DIRECT_MEDIA_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(CoreError::InvalidInput(
+                "Remote media exceeds maximum supported size limit".to_string(),
+            ));
+        }
+        if let Some(expected) = expected_total {
+            if next_total > expected {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(CoreError::SourceUnavailable(
+                    "Download exceeded server-declared Content-Length".to_string(),
+                ));
+            }
+        }
         file.write_all(&chunk).await?;
-        received_bytes += chunk.len() as u64;
+        received_bytes = next_total;
         session_bytes += chunk.len() as u64;
 
         if last_emit.elapsed().as_millis() >= 150 {
@@ -318,7 +457,7 @@ async fn restart_from_zero<F>(
 where
     F: FnMut(TransferProgressUpdate),
 {
-    Box::pin(download_direct_streaming(
+    Box::pin(download_direct_streaming_inner(
         client,
         url,
         dest_path,
@@ -327,6 +466,7 @@ where
         policy,
         control_rx,
         on_progress,
+        false,
     ))
     .await
 }

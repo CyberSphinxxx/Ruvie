@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -231,6 +233,40 @@ pub fn index_manga_directory(dir: &Path) -> CoreResult<Vec<String>> {
     Ok(names)
 }
 
+static CBZ_EXTRACT_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn cbz_extract_lock_for(key: &str) -> Arc<Mutex<()>> {
+    let map_lock = CBZ_EXTRACT_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = map_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() > 256 {
+        map.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    map.entry(key.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+/// Removes orphaned temporary `probe_*` and `*.staging_*` directories left by interrupted operations.
+pub fn prune_orphaned_manga_temp_dirs(manga_cache_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(manga_cache_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if (name_str.starts_with("probe_") || name_str.contains(".staging_"))
+            && entry.path().is_dir()
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn has_windows_drive_prefix(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 /// Safely extracts valid raster image pages from a CBZ archive into `extract_dir`.
 /// Strictly rejects Zip Slip traversal (`..`, absolute paths, drive letters), symlinks,
 /// zip bombs, oversized pages, and archives with zero valid image pages.
@@ -250,13 +286,17 @@ pub fn extract_cbz_safely(cbz_path: &Path, extract_dir: &Path) -> CoreResult<Vec
             .map_err(|_| CoreError::UnsupportedFormat("Failed to inspect CBZ entry".to_string()))?;
         let raw_name = entry.name().to_string();
 
-        // Reject Zip Slip traversal, absolute paths, drive letters, null bytes
+        // Reject Zip Slip traversal, absolute paths, drive letters, null bytes, non-normal components
+        let valid_components = entry.enclosed_name().is_some_and(|enclosed| {
+            enclosed
+                .components()
+                .all(|comp| matches!(comp, Component::Normal(_)))
+        });
         if raw_name.contains('\0')
             || raw_name.starts_with('/')
             || raw_name.starts_with('\\')
-            || raw_name.contains("..")
-            || raw_name.contains(':')
-            || entry.enclosed_name().is_none()
+            || has_windows_drive_prefix(&raw_name)
+            || !valid_components
         {
             return Err(CoreError::InvalidInput(
                 "Malicious archive rejected: path traversal entry detected in CBZ".to_string(),
@@ -334,17 +374,34 @@ pub fn extract_cbz_safely(cbz_path: &Path, extract_dir: &Path) -> CoreResult<Vec
 
     let extract_res: CoreResult<Vec<String>> = (|| {
         let mut saved_names = Vec::with_capacity(candidate_indices.len());
+        let mut actual_total_bytes: u64 = 0;
         for (page_idx, (_orig_name, zip_idx)) in candidate_indices.into_iter().enumerate() {
             let entry = archive
                 .by_index(zip_idx)
                 .map_err(|_| CoreError::UnsupportedFormat("Failed reading CBZ page".to_string()))?;
+            let comp_size = entry.compressed_size().max(1);
+            let remaining_budget = MAX_TOTAL_CHAPTER_BYTES.saturating_sub(actual_total_bytes);
+            let read_cap = MAX_SINGLE_PAGE_BYTES.min(remaining_budget);
             let mut buf = Vec::new();
             entry
-                .take(MAX_SINGLE_PAGE_BYTES + 1)
+                .take(read_cap.saturating_add(1))
                 .read_to_end(&mut buf)?;
-            if buf.len() as u64 > MAX_SINGLE_PAGE_BYTES {
+            let actual_len = buf.len() as u64;
+            if actual_len > MAX_SINGLE_PAGE_BYTES {
                 return Err(CoreError::InvalidInput(
                     "Decompressed CBZ page exceeded size limit".to_string(),
+                ));
+            }
+            actual_total_bytes = actual_total_bytes.saturating_add(actual_len);
+            if actual_total_bytes > MAX_TOTAL_CHAPTER_BYTES {
+                return Err(CoreError::InvalidInput(
+                    "CBZ chapter exceeds maximum total uncompressed size (500 MiB)".to_string(),
+                ));
+            }
+            if actual_len > 10 * 1024 * 1024 && (actual_len / comp_size) > MAX_COMPRESSION_RATIO {
+                return Err(CoreError::InvalidInput(
+                    "Malicious archive rejected: suspicious compression ratio (zip bomb guard)"
+                        .to_string(),
                 ));
             }
             let ext = detect_image_magic(&buf).ok_or_else(|| {
@@ -642,12 +699,17 @@ pub fn open_manga_chapter(
                 hasher.update(modified_ns.to_le_bytes());
                 let fp = hex::encode(&hasher.finalize()[..6]);
                 let active_dir_name = format!("{}_{}", source.id, fp);
+                let per_dir_lock = cbz_extract_lock_for(&active_dir_name);
+                let _extract_guard = per_dir_lock.lock().unwrap_or_else(|e| e.into_inner());
                 let prefix = format!("{}_", source.id);
                 if let Ok(entries) = std::fs::read_dir(manga_cache_dir) {
                     for entry in entries.flatten() {
                         let name = entry.file_name();
                         let name_str = name.to_string_lossy();
-                        if name_str.starts_with(&prefix) && name_str != active_dir_name {
+                        if name_str.starts_with(&prefix)
+                            && name_str != active_dir_name
+                            && !name_str.contains(".staging_")
+                        {
                             let _ = std::fs::remove_dir_all(entry.path());
                         }
                     }
@@ -1266,5 +1328,33 @@ mod tests {
             !stale_dir.exists(),
             "Stale CBZ cache directory must be pruned"
         );
+
+        // Benign chapter titles containing ':' or '...' inside CBZ must be accepted
+        let titled_cbz = tmp.path().join("rezero.cbz");
+        {
+            let f = std::fs::File::create(&titled_cbz).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("Re:Zero - 01.png", opts).unwrap();
+            zw.write_all(&minimal_valid_png()).unwrap();
+            zw.start_file("Wait... What.png", opts).unwrap();
+            zw.write_all(&minimal_valid_png()).unwrap();
+            zw.finish().unwrap();
+        }
+        let imp_titled = import_local_manga(
+            &db,
+            &cache,
+            ImportMangaRequest {
+                path: titled_cbz.to_string_lossy().to_string(),
+                media_item_id: None,
+                title: Some("Benign Punctuation".to_string()),
+                chapter_label: Some("Ch. 1".to_string()),
+                chapter_title: None,
+                genres: None,
+            },
+        )
+        .unwrap();
+        let view_titled = open_manga_chapter(&db, &reg, &cache, &imp_titled.source.id).unwrap();
+        assert_eq!(view_titled.pages.len(), 2);
     }
 }

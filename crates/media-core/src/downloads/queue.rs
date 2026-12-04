@@ -7,7 +7,7 @@ use rusqlite::{params, OptionalExtension};
 use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
-use crate::credentials::build_credential_safe_http_client;
+use crate::credentials::build_streaming_http_client;
 use crate::db::Database;
 use crate::domain::{
     now_utc_iso, DownloadJob, DownloadJobKind, DownloadProgressEvent, DownloadState, SourceKind,
@@ -15,7 +15,9 @@ use crate::domain::{
 use crate::downloads::hls::{download_clear_hls_vod, HlsDownloadExit};
 use crate::downloads::http::{download_direct_streaming, ControlSignal, DirectTransferExit};
 use crate::error::{CoreError, CoreResult};
-use crate::providers::url_guard::{read_bounded_bytes, safe_get_with_redirects, UrlPolicy};
+use crate::providers::url_guard::{
+    read_bounded_bytes, safe_get_streaming_with_redirects, safe_get_with_redirects, UrlPolicy,
+};
 
 const MAX_CHAPTER_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHAPTER_IMAGES: usize = 500;
@@ -45,6 +47,8 @@ impl ConcurrencyGate {
     async fn acquire(self: &Arc<Self>) -> ConcurrencyPermit {
         loop {
             let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             {
                 let mut active = self.active_count.lock().unwrap_or_else(|e| e.into_inner());
                 let limit = self.max_concurrent.load(Ordering::SeqCst).max(1);
@@ -73,7 +77,7 @@ impl Drop for ConcurrencyPermit {
             .unwrap_or_else(|e| e.into_inner());
         *active = active.saturating_sub(1);
         drop(active);
-        self.gate.notify.notify_one();
+        self.gate.notify.notify_waiters();
     }
 }
 
@@ -155,7 +159,7 @@ impl DownloadManager {
         let (progress_tx, _) = broadcast::channel(256);
         Self {
             db,
-            http: build_credential_safe_http_client(),
+            http: build_streaming_http_client(),
             downloads_root,
             url_policy,
             gate: Arc::new(ConcurrencyGate::new(max_concurrent)),
@@ -246,28 +250,12 @@ impl DownloadManager {
             }
         };
 
-        // Prevent duplicate active jobs for the same source_id
-        let existing_active: Option<String> = {
-            let conn = self.db.conn();
-            conn.query_row(
-                "SELECT id FROM downloads WHERE source_id = ?1 AND state IN ('queued','downloading','paused','verifying') LIMIT 1",
-                params![source_id],
-                |r| r.get(0),
-            )
-            .optional()?
-        };
-        if let Some(existing_id) = existing_active {
-            if let Some(job) = self.get_job(&existing_id)? {
-                return Ok(job);
-            }
-        }
-
         let media = self
             .db
             .get_media_item(&source.media_item_id)?
             .ok_or_else(|| CoreError::SourceUnavailable("Media item not found".to_string()))?;
 
-        let job_id = Uuid::new_v4().to_string();
+        let new_job_id = Uuid::new_v4().to_string();
         let now = now_utc_iso();
         let title = match &source.label {
             Some(lbl) if !lbl.is_empty() => format!("{} — {}", media.title, lbl),
@@ -281,44 +269,60 @@ impl DownloadManager {
                 } else {
                     "mp4"
                 };
-                format!("videos/{}/media.{}", job_id, ext)
+                format!("videos/{}/media.{}", new_job_id, ext)
             }
-            DownloadJobKind::HlsVod => format!("videos/{}/hls/index.m3u8", job_id),
-            DownloadJobKind::MangaChapter => format!("manga/{}", job_id),
+            DownloadJobKind::HlsVod => format!("videos/{}/hls/index.m3u8", new_job_id),
+            DownloadJobKind::MangaChapter => format!("manga/{}", new_job_id),
         };
 
-        {
-            let conn = self.db.conn();
-            conn.execute(
-                r#"
-                INSERT INTO downloads (
-                    id, media_item_id, episode_id, chapter_id, source_id, title,
-                    job_kind, state, source_url, received_bytes, total_bytes,
-                    completed_units, total_units, supports_range, managed_rel_path,
-                    created_at, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8, 0, NULL, 0, NULL, 0, ?9, ?10, ?11)
-                "#,
-                params![
-                    job_id,
-                    source.media_item_id,
-                    source.episode_id,
-                    source.chapter_id,
-                    source.id,
-                    title,
-                    job_kind.as_str(),
-                    source.locator,
-                    managed_rel,
-                    now,
-                    now,
-                ],
-            )?;
-        }
+        let (job_id, inserted_new) = {
+            let mut conn = self.db.conn();
+            let tx = conn.transaction()?;
+            let existing_active: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM downloads WHERE source_id = ?1 AND state IN ('queued','downloading','paused','verifying') LIMIT 1",
+                    params![source_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(existing_id) = existing_active {
+                (existing_id, false)
+            } else {
+                tx.execute(
+                    r#"
+                    INSERT INTO downloads (
+                        id, media_item_id, episode_id, chapter_id, source_id, title,
+                        job_kind, state, source_url, received_bytes, total_bytes,
+                        completed_units, total_units, supports_range, managed_rel_path,
+                        created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8, 0, NULL, 0, NULL, 0, ?9, ?10, ?11)
+                    "#,
+                    params![
+                        new_job_id,
+                        source.media_item_id,
+                        source.episode_id,
+                        source.chapter_id,
+                        source.id,
+                        title,
+                        job_kind.as_str(),
+                        source.locator,
+                        managed_rel,
+                        now,
+                        now,
+                    ],
+                )?;
+                tx.commit()?;
+                (new_job_id, true)
+            }
+        };
 
         let job = self
             .get_job(&job_id)?
             .ok_or_else(|| CoreError::Internal("Failed to load enqueued job".to_string()))?;
-        self.emit_job_state(&job, 0);
-        self.spawn_worker(job_id);
+        if inserted_new {
+            self.emit_job_state(&job, 0);
+            self.spawn_worker(job_id);
+        }
         Ok(job)
     }
 
@@ -507,6 +511,8 @@ impl DownloadManager {
             // Event-driven wait if a previous worker for this same job_id is still closing handles.
             let acquired_guard = loop {
                 let released = mgr.worker_released.notified();
+                tokio::pin!(released);
+                released.as_mut().enable();
                 let acquired = {
                     let mut running = mgr.running_jobs.lock().unwrap_or_else(|e| e.into_inner());
                     running.insert(job_id.clone())
@@ -602,7 +608,19 @@ impl DownloadManager {
             return Ok(());
         };
 
-        self.update_state(job_id, DownloadState::Downloading, None, None)?;
+        if *ctrl_rx.borrow() != ControlSignal::Run {
+            return Ok(());
+        }
+        let transitioned = {
+            let conn = self.db.conn();
+            conn.execute(
+                "UPDATE downloads SET state = 'downloading', error_code = NULL, error_message = NULL, updated_at = ?2 WHERE id = ?1 AND state = 'queued'",
+                params![job_id, now_utc_iso()],
+            )?
+        };
+        if transitioned == 0 {
+            return Ok(());
+        }
         let dest = self.resolve_managed_path(rel_path);
 
         match job.job_kind {
@@ -696,7 +714,9 @@ impl DownloadManager {
                         }
                     }
                     Err(err) => {
-                        self.fail_job(job_id, &err);
+                        if *ctrl_rx.borrow() != ControlSignal::Cancel {
+                            self.fail_job(job_id, &err);
+                        }
                     }
                 }
             }
@@ -782,7 +802,9 @@ impl DownloadManager {
                         }
                     }
                     Err(err) => {
-                        self.fail_job(job_id, &err);
+                        if *ctrl_rx.borrow() != ControlSignal::Cancel {
+                            self.fail_job(job_id, &err);
+                        }
                     }
                 }
             }
@@ -803,10 +825,14 @@ impl DownloadManager {
                         )?;
                     }
                     Ok(None) => {
-                        // Paused or cancelled already recorded
+                        if let Ok(Some(j)) = self.get_job(job_id) {
+                            self.emit_job_state(&j, 0);
+                        }
                     }
                     Err(err) => {
-                        self.fail_job(job_id, &err);
+                        if *ctrl_rx.borrow() != ControlSignal::Cancel {
+                            self.fail_job(job_id, &err);
+                        }
                     }
                 }
             }
@@ -943,7 +969,7 @@ impl DownloadManager {
 
             let bytes = match await_manga_with_control(
                 async {
-                    let (_, page_resp) = safe_get_with_redirects(
+                    let (_, page_resp) = safe_get_streaming_with_redirects(
                         &self.http,
                         page_url.as_str(),
                         self.url_policy,
@@ -1134,14 +1160,19 @@ impl DownloadManager {
     fn fail_job(&self, job_id: &str, err: &CoreError) {
         let api_err = err.to_api_error();
         let code_str = format!("{:?}", api_err.code);
-        let _ = self.update_state(
-            job_id,
-            DownloadState::Failed,
-            Some(&code_str),
-            Some(&api_err.message),
-        );
-        if let Ok(Some(job)) = self.get_job(job_id) {
-            self.emit_job_state(&job, 0);
+        let updated = {
+            let conn = self.db.conn();
+            conn.execute(
+                "UPDATE downloads SET state = 'failed', error_code = ?1, error_message = ?2, updated_at = ?3
+                 WHERE id = ?4 AND state IN ('queued', 'downloading', 'verifying')",
+                params![code_str, api_err.message, now_utc_iso(), job_id],
+            )
+            .unwrap_or(0)
+        };
+        if updated > 0 {
+            if let Ok(Some(job)) = self.get_job(job_id) {
+                self.emit_job_state(&job, 0);
+            }
         }
     }
 
@@ -1215,6 +1246,7 @@ fn row_to_download_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJob> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credentials::build_credential_safe_http_client;
     use crate::db::catalog::NewMediaItem;
     use crate::domain::{MediaKind, MediaOrigin, MediaSource};
     use crate::error::ErrorCode;

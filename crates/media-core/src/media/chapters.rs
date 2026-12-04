@@ -131,29 +131,58 @@ pub fn parse_mp4_chapters(path: &Path) -> Vec<VideoChapter> {
 }
 
 fn parse_vtt_seconds(raw: &str) -> Option<f64> {
-    let (hms, ms_str) = raw.trim().split_once('.').unwrap_or((raw.trim(), "0"));
+    let trimmed = raw.trim();
+    let (hms, ms_str) = trimmed.split_once('.').unwrap_or((trimmed, "0"));
     let parts: Vec<&str> = hms.split(':').collect();
-    let secs: f64 = match parts.len() {
-        2 => parts[0].parse::<f64>().ok()? * 60.0 + parts[1].parse::<f64>().ok()?,
+    let total_whole_secs: u64 = match parts.len() {
+        2 => {
+            let mm: u64 = parts[0].trim().parse().ok()?;
+            let ss: u64 = parts[1].trim().parse().ok()?;
+            if mm >= 60 || ss >= 60 {
+                return None;
+            }
+            mm.checked_mul(60)?.checked_add(ss)?
+        }
         3 => {
-            parts[0].parse::<f64>().ok()? * 3600.0
-                + parts[1].parse::<f64>().ok()? * 60.0
-                + parts[2].parse::<f64>().ok()?
+            let hh: u64 = parts[0].trim().parse().ok()?;
+            let mm: u64 = parts[1].trim().parse().ok()?;
+            let ss: u64 = parts[2].trim().parse().ok()?;
+            if mm >= 60 || ss >= 60 {
+                return None;
+            }
+            hh.checked_mul(3600)?
+                .checked_add(mm.checked_mul(60)?)?
+                .checked_add(ss)?
         }
         _ => return None,
     };
-    let ms = ms_str
+    let frac_digits: String = ms_str
         .chars()
+        .take_while(|c| c.is_ascii_digit())
         .take(3)
-        .collect::<String>()
-        .parse::<f64>()
-        .unwrap_or(0.0);
-    let divisor = match ms_str.chars().take(3).count() {
-        1 => 10.0,
-        2 => 100.0,
-        _ => 1000.0,
+        .collect();
+    let ms = if frac_digits.is_empty() {
+        0.0
+    } else {
+        let val = frac_digits.parse::<f64>().ok()?;
+        let divisor = match frac_digits.len() {
+            1 => 10.0,
+            2 => 100.0,
+            _ => 1000.0,
+        };
+        val / divisor
     };
-    Some(secs + ms / divisor)
+    Some(total_whole_secs as f64 + ms)
+}
+
+fn read_bounded_sidecar_text(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 512 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .filter(|raw| raw.len() <= 512 * 1024)
 }
 
 /// Parses optional sibling `<stem>.chapters.vtt` or `<stem>.chapters.json`.
@@ -166,78 +195,70 @@ pub fn parse_sidecar_chapters(video_path: &Path) -> Vec<VideoChapter> {
     };
 
     let json_path = parent.join(format!("{}.chapters.json", stem));
-    if json_path.is_file() {
-        if let Ok(raw) = std::fs::read_to_string(&json_path) {
-            if raw.len() <= 512 * 1024 {
-                if let Ok(mut list) = serde_json::from_str::<Vec<VideoChapter>>(&raw) {
-                    list.retain(|c| c.start_seconds.is_finite() && c.start_seconds >= 0.0);
-                    for c in &mut list {
-                        if c.end_seconds
-                            .is_some_and(|e| !e.is_finite() || e <= c.start_seconds)
-                        {
-                            c.end_seconds = None;
-                        }
-                    }
-                    list.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
-                    list.truncate(MAX_CHAPTERS);
-                    return list;
+    if let Some(raw) = read_bounded_sidecar_text(&json_path) {
+        if let Ok(mut list) = serde_json::from_str::<Vec<VideoChapter>>(&raw) {
+            list.retain(|c| c.start_seconds.is_finite() && c.start_seconds >= 0.0);
+            for c in &mut list {
+                if c.end_seconds
+                    .is_some_and(|e| !e.is_finite() || e <= c.start_seconds)
+                {
+                    c.end_seconds = None;
                 }
             }
+            list.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
+            list.truncate(MAX_CHAPTERS);
+            return list;
         }
     }
 
     let vtt_path = parent.join(format!("{}.chapters.vtt", stem));
-    if vtt_path.is_file() {
-        if let Ok(raw) = std::fs::read_to_string(&vtt_path) {
-            if raw.len() <= 512 * 1024 {
-                let norm: String = raw
-                    .trim_start_matches('\u{feff}')
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .lines()
-                    .map(|l| if l.trim().is_empty() { "" } else { l })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let mut out: Vec<VideoChapter> = Vec::new();
-                for block in norm.split("\n\n") {
-                    let lines: Vec<&str> = block
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .collect();
-                    let Some(ts_idx) = lines.iter().position(|l| l.contains("-->")) else {
-                        continue;
-                    };
-                    let Some((s_raw, e_raw)) = lines[ts_idx].split_once("-->") else {
-                        continue;
-                    };
-                    let Some(start) = parse_vtt_seconds(s_raw) else {
-                        continue;
-                    };
-                    if !start.is_finite() || start < 0.0 {
-                        continue;
-                    }
-                    let end = parse_vtt_seconds(e_raw.split_whitespace().next().unwrap_or(""))
-                        .filter(|&e| e.is_finite() && e > start);
-                    let title = lines[ts_idx + 1..].join(" ").trim().to_string();
-                    out.push(VideoChapter {
-                        title: if title.is_empty() {
-                            format!("Chapter {}", out.len() + 1)
-                        } else {
-                            title
-                        },
-                        start_seconds: start,
-                        end_seconds: end,
-                    });
-                    if out.len() >= MAX_CHAPTERS {
-                        break;
-                    }
-                }
-                if !out.is_empty() {
-                    out.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
-                    return out;
-                }
+    if let Some(raw) = read_bounded_sidecar_text(&vtt_path) {
+        let norm: String = raw
+            .trim_start_matches('\u{feff}')
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .lines()
+            .map(|l| if l.trim().is_empty() { "" } else { l })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut out: Vec<VideoChapter> = Vec::new();
+        for block in norm.split("\n\n") {
+            let lines: Vec<&str> = block
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            let Some(ts_idx) = lines.iter().position(|l| l.contains("-->")) else {
+                continue;
+            };
+            let Some((s_raw, e_raw)) = lines[ts_idx].split_once("-->") else {
+                continue;
+            };
+            let Some(start) = parse_vtt_seconds(s_raw) else {
+                continue;
+            };
+            if !start.is_finite() || start < 0.0 {
+                continue;
             }
+            let end = parse_vtt_seconds(e_raw.split_whitespace().next().unwrap_or(""))
+                .filter(|&e| e.is_finite() && e > start);
+            let title = lines[ts_idx + 1..].join(" ").trim().to_string();
+            out.push(VideoChapter {
+                title: if title.is_empty() {
+                    format!("Chapter {}", out.len() + 1)
+                } else {
+                    title
+                },
+                start_seconds: start,
+                end_seconds: end,
+            });
+            if out.len() >= MAX_CHAPTERS {
+                break;
+            }
+        }
+        if !out.is_empty() {
+            out.sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
+            return out;
         }
     }
 
@@ -269,7 +290,7 @@ pub fn detect_skip_segments_from_chapters(
             .end_seconds
             .or_else(|| chapters.get(idx + 1).map(|n| n.start_seconds))
             .unwrap_or(duration_seconds);
-        if end <= ch.start_seconds + 3.0 {
+        if !end.is_finite() || end <= ch.start_seconds + 3.0 {
             continue;
         }
         if low == "op" || low.starts_with("op ") || low.contains("opening") || low.contains("intro")

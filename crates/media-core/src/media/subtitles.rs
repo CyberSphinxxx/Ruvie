@@ -8,38 +8,55 @@ use crate::error::{CoreError, CoreResult};
 const MAX_SUBTITLE_INPUT_BYTES: usize = 10 * 1024 * 1024;
 const MAX_SIDECAR_SUBTITLES: usize = 16;
 
-/// Strips `<script>` / `<style>` HTML blocks safely so untrusted subtitle text cannot inject markup.
+/// Strips `<script>` / `<style>` HTML blocks safely in a fixed-point loop so nested tags cannot bypass.
 fn sanitize_cue_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let next_script = lower.find("<script");
-        let next_style = lower.find("<style");
-        let pos = match (next_script, next_style) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        let Some(start) = pos else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let after = &lower[start..];
-        let close_tag = if after.starts_with("<script") {
-            "</script>"
-        } else {
-            "</style>"
-        };
-        if let Some(end_rel) = after.find(close_tag) {
-            rest = &rest[start + end_rel + close_tag.len()..];
-        } else {
-            break;
+    let mut current = raw.to_string();
+    for _ in 0..8 {
+        let mut out = String::with_capacity(current.len());
+        let mut rest = current.as_str();
+        let mut changed = false;
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            let next_script = lower.find("<script");
+            let next_style = lower.find("<style");
+            let pos = match (next_script, next_style) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            let Some(start) = pos else {
+                out.push_str(rest);
+                break;
+            };
+            changed = true;
+            out.push_str(&rest[..start]);
+            let after = &lower[start..];
+            let close_prefix = if after.starts_with("<script") {
+                "</script"
+            } else {
+                "</style"
+            };
+            if let Some(close_rel) = after.find(close_prefix) {
+                let tail = &after[close_rel + close_prefix.len()..];
+                if let Some(gt_rel) = tail.find('>') {
+                    rest = &rest[start + close_rel + close_prefix.len() + gt_rel + 1..];
+                    continue;
+                }
+            }
+            // No matching closing tag: drop only the opening `<tag...>` or tail safely
+            if let Some(gt_rel) = after.find('>') {
+                rest = &rest[start + gt_rel + 1..];
+            } else {
+                break;
+            }
         }
+        if !changed {
+            return out;
+        }
+        current = out;
     }
-    out
+    current
 }
 
 fn normalize_srt_timestamp(raw: &str) -> Option<String> {
@@ -60,12 +77,18 @@ fn normalize_srt_timestamp(raw: &str) -> Option<String> {
         2 => {
             let mm: u32 = parts[0].trim().parse().ok()?;
             let ss: u32 = parts[1].trim().parse().ok()?;
+            if mm >= 60 || ss >= 60 {
+                return None;
+            }
             Some(format!("00:{:02}:{:02}.{}", mm, ss, millis_part))
         }
         3 => {
             let hh: u32 = parts[0].trim().parse().ok()?;
             let mm: u32 = parts[1].trim().parse().ok()?;
             let ss: u32 = parts[2].trim().parse().ok()?;
+            if mm >= 60 || ss >= 60 {
+                return None;
+            }
             Some(format!("{:02}:{:02}:{:02}.{}", hh, mm, ss, millis_part))
         }
         _ => None,
@@ -85,18 +108,18 @@ pub fn convert_srt_to_vtt(input: &str) -> String {
 
     let mut out = String::from("WEBVTT\n\n");
     for block in normalized.split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(str::trim_end).collect();
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+            .collect();
         if lines.is_empty() {
             continue;
         }
-        let mut idx = 0usize;
-        if lines[0].trim().chars().all(|c| c.is_ascii_digit()) {
-            idx = 1;
-        }
-        if idx >= lines.len() {
+        let Some(ts_idx) = lines.iter().position(|l| l.contains("-->")) else {
             continue;
-        }
-        let time_line = lines[idx];
+        };
+        let time_line = lines[ts_idx];
         let Some((start_raw, rest)) = time_line.split_once("-->") else {
             continue;
         };
@@ -111,6 +134,9 @@ pub fn convert_srt_to_vtt(input: &str) -> String {
         ) else {
             continue;
         };
+        if end <= start {
+            continue;
+        }
 
         if settings.is_empty() {
             out.push_str(&format!("{} --> {}\n", start, end));
@@ -118,7 +144,12 @@ pub fn convert_srt_to_vtt(input: &str) -> String {
             out.push_str(&format!("{} --> {} {}\n", start, end, settings.join(" ")));
         }
 
-        let body = lines[idx + 1..].join("\n");
+        let body_lines: Vec<String> = lines[ts_idx + 1..]
+            .iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.replace("-->", "->"))
+            .collect();
+        let body = body_lines.join("\n");
         let sanitized = sanitize_cue_text(&body);
         if !sanitized.trim().is_empty() {
             out.push_str(sanitized.trim_end());
@@ -139,6 +170,9 @@ fn parse_ass_timestamp_ms(raw: &str) -> Option<u64> {
     let h: u64 = parts[0].trim().parse().ok()?;
     let m: u64 = parts[1].trim().parse().ok()?;
     let s: u64 = parts[2].trim().parse().ok()?;
+    if m >= 60 || s >= 60 {
+        return None;
+    }
     let frac_digits: String = frac
         .chars()
         .take_while(|c| c.is_ascii_digit())
@@ -146,11 +180,16 @@ fn parse_ass_timestamp_ms(raw: &str) -> Option<u64> {
         .collect();
     let ms = match frac_digits.len() {
         0 => 0,
-        1 => frac_digits.parse::<u64>().ok()? * 100,
-        2 => frac_digits.parse::<u64>().ok()? * 10,
+        1 => frac_digits.parse::<u64>().ok()?.checked_mul(100)?,
+        2 => frac_digits.parse::<u64>().ok()?.checked_mul(10)?,
         _ => frac_digits.parse::<u64>().ok()?,
     };
-    Some((((h * 60 + m) * 60 + s) * 1000) + ms)
+    let total_secs = h
+        .checked_mul(60)?
+        .checked_add(m)?
+        .checked_mul(60)?
+        .checked_add(s)?;
+    total_secs.checked_mul(1000)?.checked_add(ms)
 }
 
 fn format_vtt_timestamp(total_ms: u64) -> String {
@@ -204,11 +243,22 @@ fn strip_ass_override_tags(raw: &str) -> String {
             out.push(ch);
         }
     }
+    if in_braces && !drawing_active && !tag_buf.is_empty() {
+        out.push('{');
+        out.push_str(&tag_buf);
+    }
     let replaced = out
         .replace("\\N", "\n")
         .replace("\\n", "\n")
-        .replace("\\h", " ");
-    sanitize_cue_text(&replaced).trim().to_string()
+        .replace("\\h", " ")
+        .replace("-->", "->");
+    let collapsed = replaced
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    sanitize_cue_text(&collapsed).trim().to_string()
 }
 
 fn strip_ascii_prefix_ci<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
@@ -607,7 +657,10 @@ pub fn discover_sidecar_subtitles(video_path: &Path) -> Vec<PathBuf> {
     // 2. Sibling Subs / Subtitles folders + stem-named nested subfolders
     for sub_dir_name in ["Subs", "subs", "Subtitles", "subtitles"] {
         let sub_dir = parent.join(sub_dir_name);
-        if !sub_dir.is_dir() {
+        let Ok(sub_meta) = std::fs::symlink_metadata(&sub_dir) else {
+            continue;
+        };
+        if sub_meta.file_type().is_symlink() || !sub_meta.is_dir() {
             continue;
         }
         let mut fallback_generic_subs: Vec<PathBuf> = Vec::new();
@@ -798,5 +851,14 @@ mod tests {
         let vtt2 = ensure_vtt_cache_file(&cp1252_srt, &cache).unwrap();
         assert_eq!(vtt1, vtt2);
         assert!(std::fs::read_to_string(&vtt1).unwrap().contains("Café"));
+    }
+
+    #[test]
+    fn strips_nested_script_and_style_tags_across_passes() {
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nHi <scr<script>evil</script>ipt>alert(1)</script>there <sty<style>x</style>le>body{}</style>ok\n";
+        let vtt = convert_srt_to_vtt(srt);
+        assert!(!vtt.to_lowercase().contains("<script"));
+        assert!(!vtt.to_lowercase().contains("<style"));
+        assert!(vtt.contains("Hi there ok"));
     }
 }

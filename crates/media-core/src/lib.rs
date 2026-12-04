@@ -10,11 +10,11 @@ pub mod sync;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use credentials::{CredentialService, OsKeyringVault};
+use credentials::{build_credential_safe_http_client, CredentialService, OsKeyringVault};
 use db::Database;
 use downloads::DownloadManager;
 use error::CoreResult;
-use media::ScopedMediaRegistry;
+use media::{prune_orphaned_manga_temp_dirs, ScopedMediaRegistry};
 use providers::{AniListMetadataProvider, SourceService, TmdbMetadataProvider, UrlPolicy};
 
 #[derive(Debug, Clone)]
@@ -75,6 +75,7 @@ impl AppPaths {
 pub struct MediaCore {
     pub paths: AppPaths,
     pub db: Arc<Database>,
+    pub http_client: reqwest::Client,
     pub media_registry: ScopedMediaRegistry,
     pub credentials: Arc<CredentialService>,
     pub tmdb: Arc<TmdbMetadataProvider>,
@@ -89,8 +90,10 @@ impl MediaCore {
             Some(dir) => AppPaths::from_root(dir)?,
             None => AppPaths::default_os_paths()?,
         };
+        prune_orphaned_manga_temp_dirs(&paths.manga_cache_dir);
         let db = Arc::new(Database::open(&paths.db_path)?);
         let settings = db.get_settings().unwrap_or_default();
+        let http_client = build_credential_safe_http_client();
         let media_registry = ScopedMediaRegistry::new();
         let vault = Arc::new(OsKeyringVault::default());
         let credentials = Arc::new(CredentialService::new(vault, db.clone()));
@@ -110,6 +113,7 @@ impl MediaCore {
         Ok(Self {
             paths,
             db,
+            http_client,
             media_registry,
             credentials,
             tmdb,
