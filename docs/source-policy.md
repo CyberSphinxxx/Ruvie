@@ -1,6 +1,6 @@
 # Ruvie Source, Credential & Security Policy (T00.2)
 
-**Last Updated:** 2026-12-03 (+08:00)
+**Last Updated:** 2026-12-04 (+08:00)
 
 ---
 
@@ -9,7 +9,7 @@
 Ruvie strictly separates **Metadata Providers** (catalog information, posters, synopses, genres, release years) from **Playable / Downloadable Content Sources** (actual video files, streams, subtitles, and manga pages).
 
 - Presence in a metadata catalog (e.g., TMDB) **never** implies Ruvie can stream or download that title.
-- Titles with metadata only display an explicit **"Metadata Only — No Source Linked"** provenance badge and offer **"Link Local File"** or **"Add Authorized Source"**, never a deceptive "Play" or "Download" button.
+- Movies/series with a supported TMDB reference may offer **Stream on VidSrc**, which opens an online player on explicit request and does not assert availability. This is a separate session flow, not a downloadable source. Other metadata-only titles offer local import or authorized-source attachment.
 - Titles created or imported locally work completely offline without any external metadata provider.
 
 ---
@@ -38,7 +38,7 @@ Ruvie **must never** implement or ship:
 2. DRM circumvention, Widevine/PlayReady/FairPlay key extraction, or encrypted HLS (`#EXT-X-KEY` with `METHOD != NONE`) decryption/bypass.
 3. Paywall bypass, credential stuffing, session token harvesting, or spoofed `Referer`/`Origin` headers to bypass upstream hotlink restrictions.
 4. General-purpose arbitrary HTTP proxy commands (`http_fetch`) or raw filesystem read endpoints (`?path=`).
-5. Remote iframe media players or JS injection into third-party pages.
+5. Arbitrary-origin iframe media players or JS injection into third-party pages. The user-requested VidSrc movie/TV embed integration is the explicit exception: exactly two configured origins, no remote native capabilities, popup denial and top-level navigation protection. See [streaming research](streaming-research.md).
 6. Commercial copyrighted titles in fixtures, tests, or sample data.
 
 ---

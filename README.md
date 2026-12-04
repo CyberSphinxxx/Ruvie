@@ -6,10 +6,12 @@
 
 ## Key Capabilities
 
+- **Premium discovery interface:** Artwork-led features, poster shelves, quick watchlist saving, responsive title pages and six semantic themes with extensible palette/font tokens. [Design research and theme guide](docs/ui-overhaul-research.md).
 - **Local-First by Default:** Launches immediately with zero sign-in or network calls. Stores library entries, watch/read progress, custom playlists, download queue state, and preferences in a local SQLite database (`WAL` mode + foreign keys + transactional migrations).
+- **Online Movie/TV Embeds:** Open **Stream** to enter a TMDB/IMDb ID, or select **Stream on VidSrc** on a supported catalog title. Includes season/episode selection, reload/alternate server, validated progress events, and SQLite resume for catalog-linked sessions. The player loads only on request. [Research, security tradeoffs and limitations](docs/streaming-research.md) · [Local installation](docs/local-setup.md).
 - **Strict Separation of Metadata vs. Playable Sources:**
   - Optional metadata discovery via **TMDB v3** (Bring Your Own Key) and opt-in **AniList GraphQL**, plus transparent non-AI genre mood filters.
-  - Metadata results never fabricate fake Play buttons; playback and downloads require a user-imported local file/folder/CBZ or a user-confirmed authorized HTTPS direct/clear-HLS source.
+  - Metadata does not establish stream availability. Catalog movies/series with a valid TMDB reference offer an explicit **Stream on VidSrc** action; file playback and downloads use the existing local or authorized HTTPS engines.
 - **Bring Your Own Key (BYOK) Security:** Provider API keys are stored strictly in the OS credential vault (**Windows Credential Manager** via `keyring` on Windows) — never in SQLite, `localStorage`, `.env` files, logs, IPC error strings, or JSON exports.
 - **Native Scoped Media Playback (Player Pro):** Serves local video (`MP4`, `WebM`) and clear HLS VOD (`m3u8` via lazy-loaded `hls.js`) through a scoped opaque-token custom URI scheme (`ruvie-media`) with HTTP `200`/`206`/`416` byte ranges, strict CSP, and traversal blocking. Includes pure-Rust `.srt`/`.ass`/`.ssa` -> WebVTT subtitle conversion, sidecar (`Subs/`/`Subtitles/`) & attached subtitle auto-discovery, dual subtitles (Top + Bottom), subtitle styling & sync offset (`G`/`H`), Web Audio 10-band EQ / dialogue leveling / 200% gain / audio delay, framing/crop/rotate/flip/filters, MP4 `chpl` + sidecar chapter ticks, hover seekbar thumbnail preview, A-B loop, opt-in cached AniSkip + deterministic skip-intro/credits, 5s Up-Next countdown, frame step (`,`/`.`), 2x boost, PiP (`P`), always-on-top pin, screenshot with burned subtitles (`Ctrl+S`), sleep timer, scene bookmarks, OSD HUD, stats inspector (`I`), and persisted resume timestamps.
 - **Persistent Bounded Download Manager:** Rust-managed queue with `allow_download` enforcement, `.part` streaming writes, SHA-256 verification, atomic commits, HTTP `Range`/`ETag` `206` resume (with safe `200` fallback), clear HLS VOD local manifest rewriting for offline playback, startup recovery of interrupted jobs, and managed-only deletion with confirmation.
@@ -103,7 +105,7 @@ Ruvie requires **zero `.env` files** and zero environment variables for normal u
 - **Manga:** Unencrypted `.cbz` archives and local image folders containing `PNG`, `JPEG`, `WebP`, or `GIF` pages (naturally ordered) with optional `ComicInfo.xml`.
 
 ### Explicit Limitations & Source Policy
-- **No DRM Bypass or Unlicensed Scraping:** Encrypted HLS (`#EXT-X-KEY`), Widevine/PlayReady/FairPlay DRM streams, and unofficial third-party streaming/manga scrapers are intentionally unsupported and rejected.
+- **Source Boundaries:** VidSrc movie/TV embeds run the provider's own player with no stream extraction or offline downloading. Encrypted HLS in the native engine, DRM bypass, and third-party anime/manga/novel scrapers remain unsupported. See [streaming research](docs/streaming-research.md) for compatibility and security limits.
 - **Codec Support:** Video playback relies on the host OS WebView2 media stack (`MP4` H.264/AAC and `WebM` VP8/VP9/Opus); exotic codecs (e.g., 10-bit HEVC or MKV with AC-3/DTS audio) are not transcoded in v1 and display an actionable unsupported-format message.
 - **No Built-In Cloud Sync / Accounts:** Local-only in v1; see [docs/future-cloud.md](docs/future-cloud.md) for the planned optional Vercel + Neon PostgreSQL sync architecture.
 

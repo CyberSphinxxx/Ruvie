@@ -19,4 +19,6 @@
 | `authorized_https_video`, `authorized_https_hls`, `authorized_https_chapter` | `authorized_https` | Only when `allow_play = 1` & user confirms rights | Only when `allow_download = 1` & user confirms rights | Production HTTPS-only, DNS + literal private/loopback/link-local IP rejection (SSRF guard), per-hop redirect validation (max 5), cross-origin credential stripping, MIME/size checks, rejects DRM/encrypted HLS. |
 
 ## 3. Excluded / Prohibited Providers
+VidSrc is separately supported as a user-initiated online movie/TV embed session at `https://vidsrc.sh`, with `https://vidsrc.to` as a manual alternate. It is not a `sources` entry and cannot be queued for offline download. Main-server progress is accepted only after exact sender/origin/title/episode validation. See [research and implementation](streaming-research.md).
+
 Unlicensed anime/manga scrapers, commercial movie stream extractors, DRM-protected streams, and generic proxy endpoints are explicitly excluded and rejected by design.
