@@ -150,7 +150,7 @@ Key documentation:
 Ruvie is released under the **MIT License**.
 
 During architectural and feature design, two open-source repositories were studied read-only (unmodified; no UI, branding, or unlicensed scraping code was copied):
-- **Yorumi** (`https://github.com/davenarchives/Yorumi`, commit `e28b33b1cefe5714363d619e9ec5d047b66a534f`, **MIT License**) — Studied as a primary architectural reference for Rust workspace separation (`core` vs. `src-tauri`), SQLite persistence, custom media protocol patterns, and download job structure.
+
 - **Vibeo** (`https://github.com/ADET-AI-Assistant/Vibeo`, commit `9283cf04413a97633a2d8bd3bcadf5ade8f0289b`, **MIT License**) — Studied as a secondary feature reference for movie/TV discovery flows, genre/mood filtering concepts, and personal library organization.
 
 When using optional TMDB metadata, Ruvie displays the required attribution: *"This product uses the TMDB API but is not endorsed or certified by TMDB."*
