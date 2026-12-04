@@ -22,9 +22,17 @@ if (!cmd) {
   process.exit(1);
 }
 
-const child = spawn(cmd, args, {
+// Invoke the project's installed Tauri CLI directly. This also works on Windows
+// hosts where npm is available but npx.cmd is not on the child process PATH.
+const isLocalTauri = cmd === 'npx' && args[0] === 'tauri';
+const executable = isLocalTauri ? process.execPath : cmd;
+const commandArgs = isLocalTauri
+  ? [path.join(rootDir, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), ...args.slice(1)]
+  : args;
+
+const child = spawn(executable, commandArgs, {
   stdio: 'inherit',
-  shell: process.platform === 'win32',
+  shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable),
   cwd: rootDir,
   env,
 });
