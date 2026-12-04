@@ -1,0 +1,550 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  BookOpen,
+  Bookmark,
+  Check,
+  ChevronDown,
+  Download,
+  Film,
+  Home,
+  Link2,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  Tv,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { AnimeCelIcon, ICON_STROKE, RuvieMark } from '../components/Icons';
+import {
+  AddAuthorizedSourceModal,
+  ImportMangaModal,
+  ImportVideoModal,
+} from '../features/discover/ImportModals';
+import type { AutoUpdaterController } from '../features/updates/useAutoUpdater';
+import { getPlatform } from '../platform';
+import { THEMES, type ThemeId, getThemeDefinition } from '../styles/themes';
+
+interface AppShellProps {
+  currentTheme: ThemeId;
+  onThemeChange: (theme: ThemeId) => void;
+  updater?: AutoUpdaterController;
+}
+
+const BROWSE_ITEMS = [
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/movies', label: 'Movies', icon: Film },
+  { to: '/series', label: 'Series', icon: Tv },
+  { to: '/anime', label: 'Anime', icon: AnimeCelIcon },
+  { to: '/manga', label: 'Manga', icon: BookOpen },
+];
+
+const COLLECTION_ITEMS = [
+  { to: '/library', label: 'Library', icon: Bookmark },
+  { to: '/downloads', label: 'Downloads', icon: Download },
+  { to: '/settings', label: 'Settings', icon: Settings },
+];
+
+export const AppShell: React.FC<AppShellProps> = ({ currentTheme, onThemeChange, updater }) => {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeDownloads, setActiveDownloads] = useState(0);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [themeCoords, setThemeCoords] = useState<{ left: number; bottom: number; width: number } | null>(
+    null,
+  );
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addCoords, setAddCoords] = useState<{ top: number; right: number } | null>(null);
+  const [quickModal, setQuickModal] = useState<'video' | 'manga' | 'link' | null>(null);
+
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const themeBtnRef = useRef<HTMLButtonElement>(null);
+  const themePopRef = useRef<HTMLDivElement>(null);
+  const addBtnRef = useRef<HTMLButtonElement>(null);
+  const addPopRef = useRef<HTMLDivElement>(null);
+  const platform = getPlatform();
+  const activeTheme = getThemeDefinition(currentTheme);
+
+  useEffect(() => {
+    let active = true;
+    const refreshActive = () => {
+      platform
+        .listDownloads()
+        .then((jobs) => {
+          if (!active) return;
+          const count = jobs.filter(
+            (j) => j.state === 'queued' || j.state === 'downloading' || j.state === 'verifying',
+          ).length;
+          setActiveDownloads(count);
+        })
+        .catch(() => {});
+    };
+    refreshActive();
+    let unlisten: (() => void) | null = null;
+    platform
+      .onDownloadProgress(() => refreshActive())
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [platform]);
+
+  // Keep search input synchronized with `/search?q=...` URL navigation
+  useEffect(() => {
+    if (pathname === '/search') {
+      const q = new URLSearchParams(search).get('q') ?? '';
+      setSearchQuery(q);
+    }
+  }, [pathname, search]);
+
+  // Reset scroll to top on every client-side navigation (prevents clipped billboards)
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  useLayoutEffect(() => {
+    if (!themeMenuOpen || !themeBtnRef.current) return;
+    const rect = themeBtnRef.current.getBoundingClientRect();
+    const isCollapsed = rect.width < 96;
+    setThemeCoords({
+      left: isCollapsed ? 72 : rect.left,
+      bottom: isCollapsed ? 12 : window.innerHeight - rect.top + 8,
+      width: isCollapsed ? 228 : Math.max(212, rect.width),
+    });
+  }, [themeMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!addMenuOpen || !addBtnRef.current) return;
+    const rect = addBtnRef.current.getBoundingClientRect();
+    setAddCoords({
+      top: rect.bottom + 8,
+      right: Math.max(12, window.innerWidth - rect.right),
+    });
+  }, [addMenuOpen]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (themeMenuOpen) setThemeMenuOpen(false);
+        if (addMenuOpen) setAddMenuOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        themeMenuOpen &&
+        !themeBtnRef.current?.contains(target) &&
+        !themePopRef.current?.contains(target)
+      ) {
+        setThemeMenuOpen(false);
+      }
+      if (
+        addMenuOpen &&
+        !addBtnRef.current?.contains(target) &&
+        !addPopRef.current?.contains(target)
+      ) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onResize = () => {
+      if (themeMenuOpen) setThemeMenuOpen(false);
+      if (addMenuOpen) setAddMenuOpen(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [themeMenuOpen, addMenuOpen]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+  };
+
+  return (
+    <div className="ruvie-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
+
+      <aside className="ruvie-sidebar" aria-label="Primary navigation">
+        <div className="ruvie-brand">
+          <span className="ruvie-brand-icon">
+            <RuvieMark size={28} />
+          </span>
+          <span className="ruvie-brand-name">Ruvie</span>
+        </div>
+
+        <nav className="ruvie-nav">
+          <div className="ruvie-nav-group">
+            <span className="ruvie-nav-heading">Browse</span>
+            {BROWSE_ITEMS.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                title={label}
+                aria-label={label}
+                className={({ isActive }) => `ruvie-nav-link${isActive ? ' active' : ''}`}
+              >
+                <span className="ruvie-nav-icon">
+                  <Icon size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                </span>
+                <span className="ruvie-nav-label">{label}</span>
+              </NavLink>
+            ))}
+          </div>
+
+          <div className="ruvie-nav-group">
+            <span className="ruvie-nav-heading">Collection</span>
+            {COLLECTION_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                title={label}
+                aria-label={label}
+                className={({ isActive }) => `ruvie-nav-link${isActive ? ' active' : ''}`}
+              >
+                <span className="ruvie-nav-icon">
+                  <Icon size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                </span>
+                <span className="ruvie-nav-label">{label}</span>
+                {to === '/downloads' && activeDownloads > 0 && (
+                  <span
+                    className="ruvie-nav-count"
+                    aria-label={`${activeDownloads} active downloads`}
+                  >
+                    {activeDownloads}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        </nav>
+
+        <div className="ruvie-sidebar-footer">
+          <button
+            ref={themeBtnRef}
+            type="button"
+            className="theme-trigger"
+            aria-label={`Change theme (current: ${activeTheme.name})`}
+            aria-expanded={themeMenuOpen}
+            title={`Theme: ${activeTheme.name}`}
+            onClick={() => setThemeMenuOpen((o) => !o)}
+          >
+            <span
+              className="theme-swatch-dot"
+              style={{ background: activeTheme.swatches.canvas }}
+              aria-hidden="true"
+            >
+              <span
+                className="theme-swatch-dot-accent"
+                style={{ background: activeTheme.swatches.accent }}
+              />
+            </span>
+            <span className="theme-trigger-label">{activeTheme.name}</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="ruvie-main-column">
+        <header className="ruvie-topbar">
+          <form className="ruvie-search-form" onSubmit={handleSearchSubmit} role="search">
+            <Search
+              size={15}
+              strokeWidth={ICON_STROKE}
+              className="ruvie-search-icon"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="ruvie-search-input"
+              aria-label="Search titles and genres"
+              placeholder="Search titles or genres"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <kbd className="kbd ruvie-search-kbd" aria-hidden="true">
+              Ctrl K
+            </kbd>
+          </form>
+
+          <div className="ruvie-topbar-actions">
+            {isOffline && (
+              <span className="status-label tone-warning" role="status">
+                <WifiOff size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Offline
+              </span>
+            )}
+            <button
+              ref={addBtnRef}
+              type="button"
+              className="btn btn-sm"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen((o) => !o)}
+            >
+              <Plus size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              Add media
+              <ChevronDown size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" className="ruvie-content" tabIndex={-1}>
+          {updater &&
+            updater.state.availableVersion &&
+            updater.state.dismissedVersion !== updater.state.availableVersion &&
+            (updater.state.phase === 'available' ||
+              updater.state.phase === 'downloading' ||
+              updater.state.phase === 'installing' ||
+              updater.state.phase === 'ready') && (
+              <div className="update-banner" role="status" aria-live="polite">
+                <div className="update-banner-main">
+                  <span className="status-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />
+                  <span>
+                    {updater.state.phase === 'downloading' ? (
+                      <>
+                        Downloading Ruvie {updater.state.availableVersion}
+                        {updater.state.totalBytes && updater.state.totalBytes > 0
+                          ? ` (${Math.min(100, Math.round((updater.state.downloadedBytes / updater.state.totalBytes) * 100))}%)`
+                          : '…'}
+                      </>
+                    ) : updater.state.phase === 'installing' ? (
+                      <>Installing Ruvie {updater.state.availableVersion}…</>
+                    ) : updater.state.phase === 'ready' ? (
+                      <>Ruvie {updater.state.availableVersion} is ready to launch.</>
+                    ) : (
+                      <>Ruvie {updater.state.availableVersion} is available.</>
+                    )}
+                  </span>
+                </div>
+
+                <div className="header-actions">
+                  {updater.state.phase === 'available' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void updater.installNow({ autoRestart: true })}
+                    >
+                      <RefreshCw size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      Update now
+                    </button>
+                  )}
+                  {updater.state.phase === 'ready' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void updater.restartNow()}
+                    >
+                      <RefreshCw size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      Restart to finish
+                    </button>
+                  )}
+                  {(updater.state.phase === 'available' || updater.state.phase === 'ready') && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      aria-label="Dismiss update notice"
+                      onClick={updater.dismissBanner}
+                    >
+                      <X size={14} strokeWidth={ICON_STROKE} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          <Outlet />
+        </main>
+      </div>
+
+      {/* Portal Theme Switcher Popover (never clipped even in 64px rail) */}
+      {themeMenuOpen &&
+        themeCoords &&
+        createPortal(
+          <div
+            ref={themePopRef}
+            className="floating-popover is-above"
+            role="group"
+            aria-label="Choose appearance theme"
+            style={{
+              position: 'fixed',
+              left: themeCoords.left,
+              bottom: themeCoords.bottom,
+              width: themeCoords.width,
+            }}
+          >
+            <div className="floating-popover-head">Appearance</div>
+            {THEMES.map((t) => {
+              const selected = t.id === currentTheme;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="floating-popover-item"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    onThemeChange(t.id);
+                    setThemeMenuOpen(false);
+                  }}
+                >
+                  <span
+                    className="theme-swatch-dot"
+                    style={{ background: t.swatches.canvas }}
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="theme-swatch-dot-accent"
+                      style={{ background: t.swatches.accent }}
+                    />
+                  </span>
+                  <span className="floating-popover-item-meta">
+                    <span>{t.name}</span>
+                  </span>
+                  {selected && (
+                    <Check
+                      size={14}
+                      strokeWidth={ICON_STROKE}
+                      className="floating-popover-check"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+
+      {/* Portal Topbar Quick-Add Popup Menu */}
+      {addMenuOpen &&
+        addCoords &&
+        createPortal(
+          <div
+            ref={addPopRef}
+            className="floating-popover"
+            role="menu"
+            aria-label="Add media options"
+            style={{
+              position: 'fixed',
+              top: addCoords.top,
+              right: addCoords.right,
+              width: 236,
+            }}
+          >
+            <div className="floating-popover-head">Add to your library</div>
+            <button
+              type="button"
+              role="menuitem"
+              className="floating-popover-item"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setQuickModal('video');
+              }}
+            >
+              <Film size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <span className="floating-popover-item-meta">
+                <span>Add a video file</span>
+                <span className="floating-popover-item-sub">MP4, WebM, or local playlist</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="floating-popover-item"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setQuickModal('manga');
+              }}
+            >
+              <BookOpen size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <span className="floating-popover-item-meta">
+                <span>Add manga</span>
+                <span className="floating-popover-item-sub">Comic archive or image folder</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="floating-popover-item"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setQuickModal('link');
+              }}
+            >
+              <Link2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <span className="floating-popover-item-meta">
+                <span>Add a web link</span>
+                <span className="floating-popover-item-sub">Permitted video or chapter link</span>
+              </span>
+            </button>
+          </div>,
+          document.body,
+        )}
+
+      {quickModal === 'video' && (
+        <ImportVideoModal
+          onClose={() => setQuickModal(null)}
+          onImported={(res) => {
+            setQuickModal(null);
+            navigate(`/details/${res.mediaItem.id}`);
+          }}
+        />
+      )}
+
+      {quickModal === 'manga' && (
+        <ImportMangaModal
+          onClose={() => setQuickModal(null)}
+          onImported={(res) => {
+            setQuickModal(null);
+            navigate(`/details/${res.mediaItem.id}`);
+          }}
+        />
+      )}
+
+      {quickModal === 'link' && (
+        <AddAuthorizedSourceModal
+          onClose={() => setQuickModal(null)}
+          onAdded={(res) => {
+            setQuickModal(null);
+            navigate(`/details/${res.mediaItem.id}`);
+          }}
+        />
+      )}
+    </div>
+  );
+};

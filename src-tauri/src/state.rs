@@ -1,0 +1,26 @@
+use std::ops::Deref;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ruvie_core::error::CoreResult;
+use ruvie_core::MediaCore;
+
+pub struct AppState {
+    pub core: Arc<MediaCore>,
+}
+
+impl AppState {
+    pub fn new(app_data_override: Option<PathBuf>) -> CoreResult<Self> {
+        Ok(Self {
+            core: Arc::new(MediaCore::new(app_data_override)?),
+        })
+    }
+}
+
+impl Deref for AppState {
+    type Target = MediaCore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}

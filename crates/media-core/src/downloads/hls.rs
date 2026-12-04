@@ -1,0 +1,255 @@
+use std::path::{Path, PathBuf};
+
+use tokio::io::AsyncWriteExt;
+use tokio::sync::watch;
+use url::Url;
+
+use crate::downloads::http::ControlSignal;
+use crate::error::{CoreError, CoreResult};
+use crate::providers::source::validate_clear_hls_manifest;
+use crate::providers::url_guard::{read_bounded_bytes, safe_get_with_redirects, UrlPolicy};
+
+const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
+const MAX_HLS_SEGMENTS: usize = 5000;
+const MAX_HLS_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+
+pub enum HlsDownloadExit {
+    Completed {
+        manifest_path: PathBuf,
+        total_bytes: u64,
+        segment_count: u32,
+    },
+    Paused {
+        received_bytes: u64,
+        completed_units: u32,
+        total_units: u32,
+    },
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub struct HlsProgressUpdate {
+    pub received_bytes: u64,
+    pub completed_units: u32,
+    pub total_units: u32,
+}
+
+/// Downloads a clear (unencrypted) HLS VOD playlist and all segments into `dest_dir`,
+/// rewriting a local `index.m3u8` referencing strictly relative local segment filenames
+/// so offline playback makes zero remote requests.
+pub async fn download_clear_hls_vod<F>(
+    client: &reqwest::Client,
+    manifest_url: &str,
+    dest_dir: &Path,
+    policy: UrlPolicy,
+    control_rx: &mut watch::Receiver<ControlSignal>,
+    mut on_progress: F,
+) -> CoreResult<HlsDownloadExit>
+where
+    F: FnMut(HlsProgressUpdate),
+{
+    tokio::fs::create_dir_all(dest_dir).await?;
+
+    let (resolved_url, manifest_text) =
+        fetch_validated_manifest(client, manifest_url, policy).await?;
+
+    // If master playlist, choose highest-bandwidth variant and validate it too
+    let (media_url, media_text) = if manifest_text.contains("#EXT-X-STREAM-INF") {
+        let variant_rel = select_best_variant(&manifest_text).ok_or_else(|| {
+            CoreError::UnsupportedFormat(
+                "Master HLS playlist contains no playable variant".to_string(),
+            )
+        })?;
+        let variant_abs = resolved_url
+            .join(&variant_rel)
+            .map_err(|_| CoreError::InvalidInput("Invalid HLS variant URL".to_string()))?;
+        fetch_validated_manifest(client, variant_abs.as_str(), policy).await?
+    } else {
+        (resolved_url, manifest_text)
+    };
+
+    // Must be VOD (contain #EXT-X-ENDLIST) — never try to infinitely download a live stream
+    if !media_text.contains("#EXT-X-ENDLIST") {
+        return Err(CoreError::UnsupportedFormat(
+            "Only bounded HLS VOD playlists (#EXT-X-ENDLIST) are supported for offline download"
+                .to_string(),
+        ));
+    }
+
+    // Parse segments and prepare rewritten local lines
+    let mut segment_entries: Vec<(usize, Url, String)> = Vec::new();
+    let mut output_lines: Vec<String> = Vec::new();
+    let mut seg_idx: usize = 0;
+
+    for raw_line in media_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('#') {
+            // Strip #EXT-X-MAP if remote URI not yet rewritten? Support fMP4 init segment safely!
+            if line.to_ascii_uppercase().starts_with("#EXT-X-MAP:") {
+                return Err(CoreError::UnsupportedFormat(
+                    "HLS #EXT-X-MAP fMP4 init segments are not supported in v1 offline rewriter"
+                        .to_string(),
+                ));
+            }
+            output_lines.push(line.to_string());
+            continue;
+        }
+
+        let abs = media_url
+            .join(line)
+            .map_err(|_| CoreError::InvalidInput("Invalid HLS segment URI".to_string()))?;
+        let ext = if abs.path().to_ascii_lowercase().ends_with(".m4s") {
+            "m4s"
+        } else {
+            "ts"
+        };
+        let local_name = format!("seg_{:04}.{}", seg_idx, ext);
+        segment_entries.push((seg_idx, abs, local_name.clone()));
+        output_lines.push(local_name);
+        seg_idx += 1;
+        if seg_idx > MAX_HLS_SEGMENTS {
+            return Err(CoreError::InvalidInput(
+                "HLS playlist exceeds maximum segment count limit".to_string(),
+            ));
+        }
+    }
+
+    if segment_entries.is_empty() {
+        return Err(CoreError::UnsupportedFormat(
+            "HLS playlist contains zero media segments".to_string(),
+        ));
+    }
+
+    let total_units = segment_entries.len() as u32;
+    let mut completed_units = 0u32;
+    let mut total_bytes = 0u64;
+
+    for (_idx, seg_url, local_name) in segment_entries {
+        let sig = *control_rx.borrow();
+        match sig {
+            ControlSignal::Pause => {
+                return Ok(HlsDownloadExit::Paused {
+                    received_bytes: total_bytes,
+                    completed_units,
+                    total_units,
+                });
+            }
+            ControlSignal::Cancel => {
+                let _ = tokio::fs::remove_dir_all(dest_dir).await;
+                return Ok(HlsDownloadExit::Cancelled);
+            }
+            ControlSignal::Run => {}
+        }
+
+        let seg_final = dest_dir.join(&local_name);
+        if let Ok(meta) = tokio::fs::metadata(&seg_final).await {
+            if meta.len() > 0 {
+                // Already downloaded segment reused cleanly on resume!
+                total_bytes += meta.len();
+                completed_units += 1;
+                on_progress(HlsProgressUpdate {
+                    received_bytes: total_bytes,
+                    completed_units,
+                    total_units,
+                });
+                continue;
+            }
+        }
+
+        let (_, resp) = safe_get_with_redirects(client, seg_url.as_str(), policy, &[]).await?;
+        if !resp.status().is_success() {
+            return Err(CoreError::SourceUnavailable(format!(
+                "HLS segment '{}' returned HTTP {}",
+                local_name,
+                resp.status().as_u16()
+            )));
+        }
+
+        let bytes = read_bounded_bytes(
+            resp,
+            MAX_HLS_SEGMENT_BYTES,
+            &format!("HLS segment '{}'", local_name),
+        )
+        .await?;
+        if bytes.is_empty() {
+            return Err(CoreError::SourceUnavailable(format!(
+                "HLS segment '{}' was empty",
+                local_name
+            )));
+        }
+
+        let seg_part = dest_dir.join(format!("{}.part", local_name));
+        let mut f = tokio::fs::File::create(&seg_part).await?;
+        f.write_all(&bytes).await?;
+        f.flush().await?;
+        drop(f);
+        tokio::fs::rename(&seg_part, &seg_final).await?;
+
+        total_bytes += bytes.len() as u64;
+        completed_units += 1;
+        on_progress(HlsProgressUpdate {
+            received_bytes: total_bytes,
+            completed_units,
+            total_units,
+        });
+    }
+
+    // Write local manifest atomically ONLY after EVERY segment succeeded
+    let manifest_final = dest_dir.join("index.m3u8");
+    let manifest_part = dest_dir.join("index.m3u8.part");
+    let rewritten = format!("{}\n", output_lines.join("\n"));
+    tokio::fs::write(&manifest_part, rewritten.as_bytes()).await?;
+    tokio::fs::rename(&manifest_part, &manifest_final).await?;
+
+    Ok(HlsDownloadExit::Completed {
+        manifest_path: manifest_final,
+        total_bytes,
+        segment_count: total_units,
+    })
+}
+
+async fn fetch_validated_manifest(
+    client: &reqwest::Client,
+    url: &str,
+    policy: UrlPolicy,
+) -> CoreResult<(Url, String)> {
+    let (final_url, resp) = safe_get_with_redirects(client, url, policy, &[]).await?;
+    if !resp.status().is_success() {
+        return Err(CoreError::SourceUnavailable(format!(
+            "HLS manifest returned HTTP {}",
+            resp.status().as_u16()
+        )));
+    }
+    let bytes = read_bounded_bytes(resp, MAX_MANIFEST_BYTES, "HLS manifest").await?;
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    validate_clear_hls_manifest(&text)?;
+    Ok((final_url, text))
+}
+
+fn select_best_variant(master: &str) -> Option<String> {
+    let mut best: Option<(u64, String)> = None;
+    let mut next_bw: Option<u64> = None;
+
+    for raw in master.lines() {
+        let line = raw.trim();
+        if line.starts_with("#EXT-X-STREAM-INF:") {
+            let bw = line
+                .split(',')
+                .find_map(|p| p.trim().strip_prefix("BANDWIDTH="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            next_bw = Some(bw);
+        } else if let Some(bw) = next_bw {
+            if !line.is_empty() && !line.starts_with('#') {
+                next_bw = None;
+                if best.as_ref().is_none_or(|(b, _)| bw >= *b) {
+                    best = Some((bw, line.to_string()));
+                }
+            }
+        }
+    }
+    best.map(|(_, uri)| uri)
+}

@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { SettingsPage } from './SettingsPage';
+import {
+  DEFAULT_APP_SETTINGS,
+  type PlatformAdapter,
+  setPlatformAdapterForTesting,
+} from '../../platform';
+import { browserPlatformAdapter } from '../../platform/browser/adapter';
+
+afterEach(() => {
+  setPlatformAdapterForTesting(null);
+});
+
+describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', () => {
+  it('saves catalog key via masked input, clears raw value immediately, and switches themes', async () => {
+    const setCredential = vi.fn().mockResolvedValue({
+      provider: 'tmdb',
+      configured: true,
+      maskedHint: '••••9999',
+      lastValidatedAt: null,
+      vaultBackend: 'windows-credential-manager',
+    });
+    const updateSettings = vi.fn().mockImplementation(async (s) => s);
+    const onSettingsChanged = vi.fn();
+
+    const mockAdapter: PlatformAdapter = {
+      ...browserPlatformAdapter,
+      runtime: 'tauri',
+      supportsNativeFeatures: true,
+      listCredentials: vi.fn().mockResolvedValue([
+        {
+          provider: 'tmdb',
+          configured: false,
+          maskedHint: null,
+          lastValidatedAt: null,
+          vaultBackend: 'windows-credential-manager',
+        },
+      ]),
+      setCredential,
+      updateSettings,
+    };
+    setPlatformAdapterForTesting(mockAdapter);
+
+    render(
+      <SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />,
+    );
+
+    // Visual theme gallery switches cleanly across themes
+    fireEvent.click(screen.getByRole('button', { name: /Archival Paper/i }));
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ theme: 'paper' }),
+      );
+    });
+
+    const input = (await screen.findByLabelText(/The Movie Database \(TMDB\) access key/i)) as HTMLInputElement;
+    expect(input.type).toBe('password');
+
+    fireEvent.change(input, { target: { value: 'FAKE_SECRET_TOKEN_9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+
+    await waitFor(() => {
+      expect(setCredential).toHaveBeenCalledWith('tmdb', 'FAKE_SECRET_TOKEN_9999');
+    });
+    expect(input.value).toBe('');
+    expect(await screen.findByText(/Connected \(••••9999\)/i)).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,237 @@
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use crate::credentials::{build_credential_safe_http_client, CredentialService};
+use crate::db::catalog::NewMediaItem;
+use crate::db::Database;
+use crate::domain::{MediaKind, MediaOrigin};
+use crate::error::{CoreError, CoreResult};
+use crate::providers::tmdb::CatalogPage;
+use crate::providers::url_guard::read_bounded_bytes;
+
+pub const ANILIST_GRAPHQL_URL: &str = "https://graphql.anilist.co";
+const MAX_ANILIST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+pub const ANILIST_ATTRIBUTION: &str =
+    "Optional anime/manga metadata via AniList GraphQL API (read-only metadata; user opt-in).";
+
+#[derive(Debug, Deserialize)]
+struct GqlResp {
+    data: Option<GqlData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlData {
+    #[serde(rename = "Page")]
+    page: Option<GqlPage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlPage {
+    #[serde(rename = "pageInfo")]
+    page_info: Option<GqlPageInfo>,
+    #[serde(default)]
+    media: Vec<GqlMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlPageInfo {
+    #[serde(rename = "currentPage")]
+    current_page: Option<u32>,
+    #[serde(rename = "lastPage")]
+    last_page: Option<u32>,
+    total: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlMedia {
+    id: u64,
+    #[serde(rename = "idMal")]
+    id_mal: Option<u64>,
+    title: Option<GqlTitle>,
+    description: Option<String>,
+    #[serde(rename = "seasonYear")]
+    season_year: Option<i32>,
+    #[serde(rename = "coverImage")]
+    cover_image: Option<GqlCover>,
+    #[serde(rename = "bannerImage")]
+    banner_image: Option<String>,
+    #[serde(default)]
+    genres: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlTitle {
+    english: Option<String>,
+    romaji: Option<String>,
+    native: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlCover {
+    large: Option<String>,
+}
+
+pub struct AniListMetadataProvider {
+    credentials: Arc<CredentialService>,
+    db: Arc<Database>,
+    http: reqwest::Client,
+    endpoint: String,
+}
+
+impl AniListMetadataProvider {
+    pub fn new(credentials: Arc<CredentialService>, db: Arc<Database>) -> Self {
+        Self {
+            credentials,
+            db,
+            http: build_credential_safe_http_client(),
+            endpoint: ANILIST_GRAPHQL_URL.to_string(),
+        }
+    }
+
+    pub async fn search(
+        &self,
+        query: Option<&str>,
+        kind: MediaKind,
+        page: u32,
+    ) -> CoreResult<CatalogPage> {
+        let settings = self.db.get_settings()?;
+        if !settings.anilist_enabled {
+            return Err(CoreError::AuthRequired(
+                "Optional AniList metadata adapter is disabled. Enable it in Settings to query AniList."
+                    .to_string(),
+            ));
+        }
+
+        let media_type = if kind == MediaKind::Manga {
+            "MANGA"
+        } else {
+            "ANIME"
+        };
+        let clean_search = query.map(str::trim).filter(|s| !s.is_empty());
+        let gql = r#"
+            query ($search: String, $type: MediaType, $page: Int) {
+              Page(page: $page, perPage: 20) {
+                pageInfo { currentPage lastPage total }
+                media(search: $search, type: $type, isAdult: false, sort: POPULARITY_DESC) {
+                  id
+                  idMal
+                  title { english romaji native }
+                  description(asHtml: false)
+                  seasonYear
+                  coverImage { large }
+                  bannerImage
+                  genres
+                }
+              }
+            }
+        "#;
+
+        let mut req = self.http.post(&self.endpoint).json(&serde_json::json!({
+            "query": gql,
+            "variables": {
+                "search": clean_search,
+                "type": media_type,
+                "page": page.max(1)
+            }
+        }));
+
+        if let Ok(Some(token)) = self.credentials.get_secret_internal("anilist") {
+            req = req.bearer_auth(token.expose());
+        }
+
+        let resp = req.send().await.map_err(|_| {
+            CoreError::Offline("Unable to reach AniList GraphQL endpoint".to_string())
+        })?;
+
+        let status = resp.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(CoreError::AuthRequired(
+                "AniList rejected your personal access token (HTTP 401/403). Update or remove it in Settings."
+                    .to_string(),
+            ));
+        }
+        if status == 429 {
+            return Err(CoreError::RateLimit(
+                "AniList API rate limit reached; please wait before retrying.".to_string(),
+            ));
+        }
+        if !resp.status().is_success() {
+            return Err(CoreError::SourceUnavailable(format!(
+                "AniList metadata request failed with HTTP {}",
+                status
+            )));
+        }
+
+        let bytes =
+            read_bounded_bytes(resp, MAX_ANILIST_RESPONSE_BYTES, "AniList response").await?;
+        let parsed: GqlResp = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::Internal("Failed to parse AniList response".to_string()))?;
+        let page_obj = parsed.data.and_then(|d| d.page);
+        let mut items = Vec::new();
+        let (cur_page, total_pages, total_results) = if let Some(p) = page_obj {
+            let cp = p
+                .page_info
+                .as_ref()
+                .and_then(|i| i.current_page)
+                .unwrap_or(1);
+            let lp = p.page_info.as_ref().and_then(|i| i.last_page).unwrap_or(1);
+            let tot = p.page_info.as_ref().and_then(|i| i.total).unwrap_or(0);
+            for m in p.media {
+                let title = m
+                    .title
+                    .as_ref()
+                    .and_then(|t| t.english.clone().or_else(|| t.romaji.clone()))
+                    .unwrap_or_else(|| format!("AniList #{}", m.id));
+                let orig = m.title.and_then(|t| t.native);
+                let item = self.db.upsert_media_item(&NewMediaItem {
+                    kind,
+                    title,
+                    original_title: orig,
+                    overview: m.description,
+                    release_year: m.season_year,
+                    runtime_minutes: None,
+                    poster_url: m.cover_image.and_then(|c| c.large),
+                    backdrop_url: m.banner_image,
+                    genres: m.genres,
+                    origin: MediaOrigin::Anilist,
+                    external_ref: Some((
+                        "anilist".to_string(),
+                        media_type.to_ascii_lowercase(),
+                        m.id.to_string(),
+                    )),
+                })?;
+                if let Some(mal_id) = m.id_mal {
+                    let _ = self.db.conn().execute(
+                        "INSERT INTO external_refs (id, media_item_id, provider, namespace, external_id)
+                         VALUES (?1, ?2, 'mal', ?3, ?4)
+                         ON CONFLICT(provider, namespace, external_id) DO NOTHING",
+                        rusqlite::params![
+                            uuid::Uuid::new_v4().to_string(),
+                            item.id,
+                            media_type.to_ascii_lowercase(),
+                            mal_id.to_string(),
+                        ],
+                    );
+                }
+                items.push(item);
+            }
+            (cp, lp, tot)
+        } else {
+            (1, 1, 0)
+        };
+
+        Ok(CatalogPage {
+            items,
+            page: cur_page,
+            total_pages,
+            total_results,
+            provider: "anilist".to_string(),
+            attribution: Some(ANILIST_ATTRIBUTION.to_string()),
+            notice: Some(
+                "Metadata from AniList — playable video/chapter sources are separate and must be linked locally or authorized explicitly."
+                    .to_string(),
+            ),
+        })
+    }
+}

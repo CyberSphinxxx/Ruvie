@@ -1,0 +1,132 @@
+pub mod commands;
+pub mod media;
+pub mod state;
+
+use state::AppState;
+use tauri::{Emitter, Manager};
+
+pub fn build_media_scheme_url(token: &str, sub_path: Option<&str>) -> String {
+    ruvie_core::media::build_scoped_scheme_url(token, sub_path)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_log::Builder::default()
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
+        .manage(commands::updater::PendingUpdateState::default())
+        .setup(|app| {
+            let app_data_dir = std::env::var_os("RUVIE_APP_DATA_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| app.path().app_data_dir().ok());
+            let app_state = AppState::new(app_data_dir)
+                .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
+
+            // Forward Rust download progress broadcast events to Tauri frontend listeners.
+            // Explicitly recover from RecvError::Lagged so bursty progress never terminates forwarding.
+            let mut progress_rx = app_state.downloads.subscribe();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match progress_rx.recv().await {
+                        Ok(evt) => {
+                            let _ = handle.emit("download-progress", &evt);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            log::warn!(
+                                "Download progress listener lagged by {} event(s); continuing",
+                                skipped
+                            );
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            app.manage(app_state);
+            Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("ruvie-media", |ctx, request, responder| {
+            let registry = ctx.app_handle().state::<AppState>().media_registry.clone();
+            media::handle_media_protocol(registry, request, responder);
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::system::app_info,
+            commands::system::settings_get,
+            commands::system::settings_update,
+            commands::credentials::credential_set,
+            commands::credentials::credential_status,
+            commands::credentials::credential_test,
+            commands::credentials::credential_remove,
+            commands::catalog::moods_list,
+            commands::catalog::catalog_browse,
+            commands::catalog::catalog_search,
+            commands::catalog::catalog_details,
+            commands::catalog::catalog_create_local,
+            commands::sources::source_list,
+            commands::sources::source_add_authorized,
+            commands::sources::media_import_video,
+            commands::sources::media_attach_subtitle,
+            commands::sources::media_relink,
+            commands::playback::playback_descriptor,
+            commands::playback::progress_save_watch,
+            commands::playback::progress_get_watch,
+            commands::playback::progress_list_continue_watching,
+            commands::playback::video_bookmarks_list,
+            commands::playback::video_bookmark_add,
+            commands::playback::video_bookmark_delete,
+            commands::playback::playback_skip_segments,
+            commands::playback::media_convert_subtitle_text,
+            commands::playback::media_save_png_export,
+            commands::playback::window_set_always_on_top,
+            commands::downloads::download_enqueue,
+            commands::downloads::download_list,
+            commands::downloads::download_pause,
+            commands::downloads::download_resume,
+            commands::downloads::download_cancel,
+            commands::downloads::download_retry,
+            commands::downloads::download_delete,
+            commands::manga::media_import_manga,
+            commands::manga::manga_open,
+            commands::manga::progress_save_read,
+            commands::manga::progress_list_continue_reading,
+            commands::manga::reader_prefs_get,
+            commands::manga::reader_prefs_set,
+            commands::manga::reader_prefs_reset,
+            commands::manga::manga_bookmarks_list,
+            commands::manga::manga_bookmark_toggle,
+            commands::manga::manga_bookmark_delete,
+            commands::manga::manga_set_cover,
+            commands::library::library_upsert,
+            commands::library::library_get,
+            commands::library::library_list,
+            commands::library::library_remove,
+            commands::library::playlist_create,
+            commands::library::playlist_rename,
+            commands::library::playlist_list,
+            commands::library::playlist_items,
+            commands::library::playlist_add_item,
+            commands::library::playlist_remove_item,
+            commands::library::playlist_reorder,
+            commands::library::playlist_delete,
+            commands::storage::storage_summary,
+            commands::storage::storage_missing_sources,
+            commands::storage::export_library,
+            commands::storage::import_library,
+            commands::storage::sync_preview_envelope,
+            commands::smoke::smoke_get_config,
+            commands::smoke::smoke_submit_report,
+            commands::updater::updater_status,
+            commands::updater::updater_check,
+            commands::updater::updater_install,
+            commands::updater::updater_restart,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Ruvie application");
+}

@@ -1,0 +1,467 @@
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::db::Database;
+use crate::domain::{now_utc_iso, MediaKind, ReadProgress, WatchProgress};
+use crate::error::{CoreError, CoreResult};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueWatchingItem {
+    pub progress: WatchProgress,
+    pub media_title: String,
+    pub media_kind: MediaKind,
+    pub poster_url: Option<String>,
+    pub episode_label: Option<String>,
+    pub episode_title: Option<String>,
+    pub preferred_source_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueReadingItem {
+    pub progress: ReadProgress,
+    pub media_title: String,
+    pub poster_url: Option<String>,
+    pub chapter_label: String,
+    pub chapter_title: Option<String>,
+    pub preferred_source_id: Option<String>,
+}
+
+impl Database {
+    pub fn save_watch_progress(
+        &self,
+        media_item_id: &str,
+        episode_id: Option<&str>,
+        position_seconds: f64,
+        duration_seconds: f64,
+        completed_override: Option<bool>,
+    ) -> CoreResult<WatchProgress> {
+        if !position_seconds.is_finite() || position_seconds < 0.0 {
+            return Err(CoreError::InvalidInput(
+                "Invalid watch position".to_string(),
+            ));
+        }
+        let duration = if duration_seconds.is_finite() && duration_seconds > 0.0 {
+            duration_seconds
+        } else {
+            0.0
+        };
+        let clamped_pos = if duration > 0.0 {
+            position_seconds.min(duration)
+        } else {
+            position_seconds
+        };
+        let completed = completed_override
+            .unwrap_or_else(|| duration > 1.0 && (clamped_pos / duration) >= 0.92);
+        let now = now_utc_iso();
+
+        let candidate_id = Uuid::new_v4().to_string();
+        let id: String = {
+            let conn = self.conn();
+            conn.execute(
+                r#"
+                INSERT INTO watch_progress (id, media_item_id, episode_id, position_seconds, duration_seconds, completed, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(media_item_id, COALESCE(episode_id, '')) DO UPDATE SET
+                    position_seconds = excluded.position_seconds,
+                    duration_seconds = excluded.duration_seconds,
+                    completed = excluded.completed,
+                    updated_at = excluded.updated_at
+                "#,
+                params![
+                    candidate_id,
+                    media_item_id,
+                    episode_id,
+                    clamped_pos,
+                    duration,
+                    if completed { 1 } else { 0 },
+                    now,
+                ],
+            )?;
+            conn.query_row(
+                "SELECT id FROM watch_progress WHERE media_item_id = ?1 AND COALESCE(episode_id, '') = COALESCE(?2, '')",
+                params![media_item_id, episode_id],
+                |r| r.get(0),
+            )?
+        };
+
+        Ok(WatchProgress {
+            id,
+            media_item_id: media_item_id.to_string(),
+            episode_id: episode_id.map(|s| s.to_string()),
+            position_seconds: clamped_pos,
+            duration_seconds: duration,
+            completed,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_watch_progress(
+        &self,
+        media_item_id: &str,
+        episode_id: Option<&str>,
+    ) -> CoreResult<Option<WatchProgress>> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT id, media_item_id, episode_id, position_seconds, duration_seconds, completed, updated_at
+             FROM watch_progress
+             WHERE media_item_id = ?1 AND COALESCE(episode_id, '') = COALESCE(?2, '')",
+            params![media_item_id, episode_id],
+            |r| {
+                let comp: i64 = r.get(5)?;
+                Ok(WatchProgress {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    episode_id: r.get(2)?,
+                    position_seconds: r.get(3)?,
+                    duration_seconds: r.get(4)?,
+                    completed: comp != 0,
+                    updated_at: r.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn list_continue_watching(&self, limit: u32) -> CoreResult<Vec<ContinueWatchingItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                w.id, w.media_item_id, w.episode_id, w.position_seconds, w.duration_seconds, w.completed, w.updated_at,
+                m.title, m.kind, m.poster_url,
+                e.display_label, e.title,
+                (
+                    SELECT s.id FROM sources s
+                    WHERE s.media_item_id = w.media_item_id
+                      AND (w.episode_id IS NULL OR s.episode_id = w.episode_id)
+                      AND s.source_kind IN ('local_video', 'local_hls', 'authorized_https_video', 'authorized_https_hls')
+                      AND s.allow_play = 1 AND s.file_missing = 0
+                    ORDER BY
+                      CASE WHEN s.source_kind IN ('local_video', 'local_hls') THEN 1 ELSE 0 END DESC,
+                      s.is_managed DESC,
+                      s.updated_at DESC
+                    LIMIT 1
+                ) AS source_id
+            FROM watch_progress w
+            JOIN media_items m ON m.id = w.media_item_id
+            LEFT JOIN episodes e ON e.id = w.episode_id
+            ORDER BY w.updated_at DESC
+            LIMIT ?1
+            "#,
+        )?;
+        let rows = stmt
+            .query_map(params![limit.clamp(1, 100)], |r| {
+                let comp: i64 = r.get(5)?;
+                let kind_str: String = r.get(8)?;
+                Ok(ContinueWatchingItem {
+                    progress: WatchProgress {
+                        id: r.get(0)?,
+                        media_item_id: r.get(1)?,
+                        episode_id: r.get(2)?,
+                        position_seconds: r.get(3)?,
+                        duration_seconds: r.get(4)?,
+                        completed: comp != 0,
+                        updated_at: r.get(6)?,
+                    },
+                    media_title: r.get(7)?,
+                    media_kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Movie),
+                    poster_url: r.get(9)?,
+                    episode_label: r.get(10)?,
+                    episode_title: r.get(11)?,
+                    preferred_source_id: r.get(12)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn save_read_progress(
+        &self,
+        media_item_id: &str,
+        chapter_id: &str,
+        page_index: i32,
+        total_pages: i32,
+        completed_override: Option<bool>,
+    ) -> CoreResult<ReadProgress> {
+        let clamped_page = page_index.max(0);
+        let total = total_pages.max(0);
+        let completed = completed_override
+            .unwrap_or_else(|| total > 0 && clamped_page >= total.saturating_sub(1));
+        let now = now_utc_iso();
+
+        let existing_id: Option<String> = {
+            let conn = self.conn();
+            conn.query_row(
+                "SELECT id FROM read_progress WHERE media_item_id = ?1 AND chapter_id = ?2",
+                params![media_item_id, chapter_id],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+
+        let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        {
+            let conn = self.conn();
+            conn.execute(
+                r#"
+                INSERT INTO read_progress (id, media_item_id, chapter_id, page_index, total_pages, completed, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(media_item_id, chapter_id) DO UPDATE SET
+                    page_index = excluded.page_index,
+                    total_pages = excluded.total_pages,
+                    completed = excluded.completed,
+                    updated_at = excluded.updated_at
+                "#,
+                params![
+                    id,
+                    media_item_id,
+                    chapter_id,
+                    clamped_page,
+                    total,
+                    if completed { 1 } else { 0 },
+                    now,
+                ],
+            )?;
+        }
+
+        Ok(ReadProgress {
+            id,
+            media_item_id: media_item_id.to_string(),
+            chapter_id: chapter_id.to_string(),
+            page_index: clamped_page,
+            total_pages: total,
+            completed,
+            updated_at: now,
+        })
+    }
+
+    pub fn get_read_progress(
+        &self,
+        media_item_id: &str,
+        chapter_id: &str,
+    ) -> CoreResult<Option<ReadProgress>> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT id, media_item_id, chapter_id, page_index, total_pages, completed, updated_at
+             FROM read_progress WHERE media_item_id = ?1 AND chapter_id = ?2",
+            params![media_item_id, chapter_id],
+            |r| {
+                let comp: i64 = r.get(5)?;
+                Ok(ReadProgress {
+                    id: r.get(0)?,
+                    media_item_id: r.get(1)?,
+                    chapter_id: r.get(2)?,
+                    page_index: r.get(3)?,
+                    total_pages: r.get(4)?,
+                    completed: comp != 0,
+                    updated_at: r.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn list_continue_reading(&self, limit: u32) -> CoreResult<Vec<ContinueReadingItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                rp.id, rp.media_item_id, rp.chapter_id, rp.page_index, rp.total_pages, rp.completed, rp.updated_at,
+                m.title, m.poster_url,
+                c.chapter_label, c.title,
+                (
+                    SELECT s.id FROM sources s
+                    WHERE s.media_item_id = rp.media_item_id
+                      AND (s.chapter_id = rp.chapter_id OR s.chapter_id IS NULL)
+                      AND s.source_kind IN ('local_cbz', 'local_manga_dir')
+                      AND s.allow_play = 1 AND s.file_missing = 0
+                    ORDER BY
+                      CASE WHEN s.chapter_id IS NOT NULL THEN 1 ELSE 0 END DESC,
+                      s.is_managed DESC,
+                      s.updated_at DESC
+                    LIMIT 1
+                ) AS source_id
+            FROM read_progress rp
+            JOIN media_items m ON m.id = rp.media_item_id
+            JOIN chapters c ON c.id = rp.chapter_id
+            ORDER BY rp.updated_at DESC
+            LIMIT ?1
+            "#,
+        )?;
+        let rows = stmt
+            .query_map(params![limit.clamp(1, 100)], |r| {
+                let comp: i64 = r.get(5)?;
+                Ok(ContinueReadingItem {
+                    progress: ReadProgress {
+                        id: r.get(0)?,
+                        media_item_id: r.get(1)?,
+                        chapter_id: r.get(2)?,
+                        page_index: r.get(3)?,
+                        total_pages: r.get(4)?,
+                        completed: comp != 0,
+                        updated_at: r.get(6)?,
+                    },
+                    media_title: r.get(7)?,
+                    poster_url: r.get(8)?,
+                    chapter_label: r.get(9)?,
+                    chapter_title: r.get(10)?,
+                    preferred_source_id: r.get(11)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::catalog::NewMediaItem;
+    use crate::domain::MediaOrigin;
+
+    #[test]
+    fn watch_progress_upserts_without_duplicates_and_persists_across_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("progress.db");
+        let media_id: String;
+
+        {
+            let db = Database::open(&db_path).unwrap();
+            let item = db
+                .upsert_media_item(&NewMediaItem {
+                    kind: MediaKind::Movie,
+                    title: "Resume Test".to_string(),
+                    original_title: None,
+                    overview: None,
+                    release_year: Some(2026),
+                    runtime_minutes: None,
+                    poster_url: None,
+                    backdrop_url: None,
+                    genres: vec![],
+                    origin: MediaOrigin::Local,
+                    external_ref: None,
+                })
+                .unwrap();
+            media_id = item.id.clone();
+
+            let p1 = db
+                .save_watch_progress(&media_id, None, 12.5, 100.0, None)
+                .unwrap();
+            assert!(!p1.completed);
+            let p2 = db
+                .save_watch_progress(&media_id, None, 48.0, 100.0, None)
+                .unwrap();
+            assert_eq!(
+                p1.id, p2.id,
+                "upsert must reuse the same row without duplicates"
+            );
+
+            let count: i64 = db
+                .conn()
+                .query_row(
+                    "SELECT COUNT(*) FROM watch_progress WHERE media_item_id = ?1",
+                    params![media_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1);
+        }
+
+        // Reopen database to prove restart persistence
+        let db2 = Database::open(&db_path).unwrap();
+        let resumed = db2.get_watch_progress(&media_id, None).unwrap().unwrap();
+        assert!((resumed.position_seconds - 48.0).abs() < 0.01);
+        assert!(!resumed.completed);
+
+        // Completion threshold (>= 92%)
+        let finished = db2
+            .save_watch_progress(&media_id, None, 95.0, 100.0, None)
+            .unwrap();
+        assert!(finished.completed);
+
+        // Verify list_continue_watching and list_continue_reading SQL queries execute cleanly
+        // and strictly prefer video/local-manga source kinds respectively.
+        let now = now_utc_iso();
+        db2.insert_source(&crate::domain::MediaSource {
+            id: "src-vid-local".to_string(),
+            media_item_id: media_id.clone(),
+            episode_id: None,
+            chapter_id: None,
+            source_kind: crate::domain::SourceKind::LocalVideo,
+            provider_id: "local_file".to_string(),
+            locator: "C:/media/resume.mp4".to_string(),
+            mime_type: Some("video/mp4".to_string()),
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: false,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Local Video".to_string()),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+
+        let cw = db2.list_continue_watching(10).unwrap();
+        assert_eq!(cw.len(), 1);
+        assert_eq!(cw[0].media_title, "Resume Test");
+        assert_eq!(cw[0].preferred_source_id.as_deref(), Some("src-vid-local"));
+
+        let ch = db2
+            .add_chapter(&media_id, None, "Ch. 1", None, Some(10), 1)
+            .unwrap();
+        db2.insert_source(&crate::domain::MediaSource {
+            id: "src-ch-remote".to_string(),
+            media_item_id: media_id.clone(),
+            episode_id: None,
+            chapter_id: Some(ch.id.clone()),
+            source_kind: crate::domain::SourceKind::AuthorizedHttpsChapter,
+            provider_id: "authorized_https".to_string(),
+            locator: "https://example.org/ch1.json".to_string(),
+            mime_type: Some("application/json".to_string()),
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: true,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Remote Chapter".to_string()),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .unwrap();
+        db2.insert_source(&crate::domain::MediaSource {
+            id: "src-ch-local".to_string(),
+            media_item_id: media_id.clone(),
+            episode_id: None,
+            chapter_id: Some(ch.id.clone()),
+            source_kind: crate::domain::SourceKind::LocalCbz,
+            provider_id: "local_file".to_string(),
+            locator: "C:/media/ch1.cbz".to_string(),
+            mime_type: Some("application/vnd.comicbook+zip".to_string()),
+            subtitle_locator: None,
+            allow_play: true,
+            allow_download: false,
+            is_managed: false,
+            file_missing: false,
+            label: Some("Local CBZ".to_string()),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+        .unwrap();
+        db2.save_read_progress(&media_id, &ch.id, 3, 10, None)
+            .unwrap();
+        let cr = db2.list_continue_reading(10).unwrap();
+        assert_eq!(cr.len(), 1);
+        assert_eq!(cr[0].chapter_label, "Ch. 1");
+        assert_eq!(
+            cr[0].preferred_source_id.as_deref(),
+            Some("src-ch-local"),
+            "Continue Reading must pick local CBZ over un-downloaded remote chapter"
+        );
+    }
+}

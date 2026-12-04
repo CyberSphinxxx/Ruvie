@@ -1,0 +1,7 @@
+# Exclude binary test fixtures (e.g. MPEG-TS .ts segments) and local toolchains
+fixtures/
+.toolchains/
+graphify-out/
+node_modules/
+target/
+dist/

@@ -1,0 +1,332 @@
+import {
+  type AppInfo,
+  type AppSettings,
+  type CatalogPage,
+  type CredentialStatus,
+  DEFAULT_APP_SETTINGS,
+  type MoodDefinition,
+  type PlatformAdapter,
+  PlatformError,
+} from '../contracts';
+
+function unsupported(feature: string): never {
+  throw new PlatformError({
+    code: 'SOURCE_UNAVAILABLE',
+    message: `${feature} is available in the Ruvie desktop app.`,
+    retryable: false,
+  });
+}
+
+const STATIC_MOODS: MoodDefinition[] = [
+  {
+    id: 'exciting',
+    label: 'High Energy',
+    description: 'Filtered by Action & Adventure genres',
+    genres: ['Action', 'Adventure', 'Action & Adventure'],
+    tmdbMovieGenreIds: [28, 12],
+    tmdbTvGenreIds: [10759],
+  },
+  {
+    id: 'cozy',
+    label: 'Cozy & Light',
+    description: 'Filtered by Comedy, Family & Animation genres',
+    genres: ['Comedy', 'Family', 'Animation', 'Slice of Life'],
+    tmdbMovieGenreIds: [35, 10751, 16],
+    tmdbTvGenreIds: [35, 10751, 16],
+  },
+  {
+    id: 'dark',
+    label: 'Dark & Tense',
+    description: 'Filtered by Thriller, Crime & Mystery genres',
+    genres: ['Thriller', 'Crime', 'Mystery'],
+    tmdbMovieGenreIds: [53, 80, 9648],
+    tmdbTvGenreIds: [80, 9648],
+  },
+  {
+    id: 'thoughtful',
+    label: 'Thoughtful',
+    description: 'Filtered by Drama, Sci-Fi & Documentary genres',
+    genres: ['Drama', 'Sci-Fi', 'Documentary', 'Sci-Fi & Fantasy'],
+    tmdbMovieGenreIds: [18, 878, 99],
+    tmdbTvGenreIds: [18, 10765, 99],
+  },
+];
+
+let browserSettings: AppSettings = { ...DEFAULT_APP_SETTINGS };
+
+export const browserPlatformAdapter: PlatformAdapter = {
+  runtime: 'browser',
+  supportsNativeFeatures: false,
+
+  async getAppInfo(): Promise<AppInfo> {
+    return {
+      name: 'Ruvie',
+      version: '0.1.0',
+      platform: 'browser-preview',
+      schemaVersion: 0,
+      appDataDir: 'Unavailable in browser mode',
+      downloadsDir: 'Unavailable in browser mode',
+    };
+  },
+  async getSettings(): Promise<AppSettings> {
+    return { ...browserSettings };
+  },
+  async updateSettings(settings: AppSettings): Promise<AppSettings> {
+    browserSettings = { ...settings };
+    return { ...browserSettings };
+  },
+
+  async listCredentials(): Promise<CredentialStatus[]> {
+    return [
+      {
+        provider: 'tmdb',
+        configured: false,
+        maskedHint: null,
+        lastValidatedAt: null,
+        vaultBackend: 'unavailable-in-browser',
+      },
+      {
+        provider: 'anilist',
+        configured: false,
+        maskedHint: null,
+        lastValidatedAt: null,
+        vaultBackend: 'unavailable-in-browser',
+      },
+    ];
+  },
+  async setCredential() {
+    unsupported('OS Credential Vault storage');
+  },
+  async testCredential() {
+    unsupported('Provider credential testing');
+  },
+  async removeCredential() {
+    unsupported('OS Credential Vault removal');
+  },
+
+  async listMoods(): Promise<MoodDefinition[]> {
+    return STATIC_MOODS;
+  },
+  async browseCatalog(): Promise<CatalogPage> {
+    return {
+      items: [],
+      page: 1,
+      totalPages: 1,
+      totalResults: 0,
+      provider: 'browser-preview',
+      attribution: null,
+      notice:
+        'You are viewing Ruvie in a browser preview. Open the Ruvie desktop app to add local videos, read manga, and save downloads.',
+    };
+  },
+  async searchCatalog(): Promise<CatalogPage> {
+    return {
+      items: [],
+      page: 1,
+      totalPages: 1,
+      totalResults: 0,
+      provider: 'browser-preview',
+      attribution: null,
+      notice: 'Open the Ruvie desktop app to search your local library.',
+    };
+  },
+  async getMediaDetails() {
+    unsupported('Local catalog details');
+  },
+  async pickLocalFile() {
+    unsupported('Native file selection');
+  },
+  async pickSaveFile() {
+    unsupported('Native save dialog');
+  },
+  async importLocalVideo() {
+    unsupported('Local video import');
+  },
+  async attachSubtitle() {
+    unsupported('Local subtitle attachment');
+  },
+  async relinkSource() {
+    unsupported('Local file relinking');
+  },
+  async addAuthorizedSource() {
+    unsupported('Authorized HTTPS source registration');
+  },
+  async getPlaybackDescriptor() {
+    unsupported('Scoped local video playback');
+  },
+  async saveWatchProgress() {
+    unsupported('SQLite watch progress persistence');
+  },
+  async getWatchProgress() {
+    return null;
+  },
+  async listContinueWatching() {
+    return [];
+  },
+  async listVideoBookmarks() {
+    return [];
+  },
+  async addVideoBookmark() {
+    unsupported('Video bookmarks');
+  },
+  async deleteVideoBookmark() {
+    return false;
+  },
+  async getPlaybackSkipSegments() {
+    return [];
+  },
+  async convertSubtitleText(_formatHint: string, rawText: string) {
+    return rawText;
+  },
+  async savePngExport() {
+    unsupported('File saving');
+  },
+  async setAlwaysOnTop() {
+    // No-op in browser preview
+  },
+  async enqueueDownload() {
+    unsupported('Native background downloads');
+  },
+  async listDownloads() {
+    return [];
+  },
+  async pauseDownload() {
+    unsupported('Download control');
+  },
+  async resumeDownload() {
+    unsupported('Download control');
+  },
+  async cancelDownload() {
+    unsupported('Download control');
+  },
+  async retryDownload() {
+    unsupported('Download control');
+  },
+  async deleteDownload() {
+    unsupported('Managed download deletion');
+  },
+  async onDownloadProgress() {
+    return () => {};
+  },
+  async importLocalManga() {
+    unsupported('Local manga CBZ/folder import');
+  },
+  async openMangaChapter() {
+    unsupported('Scoped local manga reading');
+  },
+  async saveReadProgress() {
+    unsupported('SQLite reading progress persistence');
+  },
+  async listContinueReading() {
+    return [];
+  },
+  async getReaderSeriesPrefs() {
+    return null;
+  },
+  async setReaderSeriesPrefs(prefs) {
+    return prefs;
+  },
+  async resetReaderSeriesPrefs() {
+    return false;
+  },
+  async listMangaBookmarks() {
+    return [];
+  },
+  async toggleMangaBookmark() {
+    unsupported('Page bookmarks');
+  },
+  async deleteMangaBookmark() {
+    return false;
+  },
+  async setMangaCover() {
+    unsupported('Cover update');
+  },
+  async upsertLibraryEntry() {
+    unsupported('Local SQLite library persistence');
+  },
+  async getLibraryEntry() {
+    return null;
+  },
+  async listLibraryEntries() {
+    return [];
+  },
+  async removeLibraryEntry() {
+    unsupported('Local SQLite library removal');
+  },
+  async createPlaylist() {
+    unsupported('Local playlists');
+  },
+  async renamePlaylist() {
+    unsupported('Local playlists');
+  },
+  async listPlaylists() {
+    return [];
+  },
+  async getPlaylistItems() {
+    return [];
+  },
+  async addPlaylistItem() {
+    unsupported('Local playlists');
+  },
+  async removePlaylistItem() {
+    unsupported('Local playlists');
+  },
+  async reorderPlaylist() {
+    unsupported('Local playlists');
+  },
+  async deletePlaylist() {
+    unsupported('Local playlists');
+  },
+  async getStorageSummary() {
+    return {
+      appDataDir: 'Unavailable in browser mode',
+      downloadsDir: 'Unavailable in browser mode',
+      managedVideoBytes: 0,
+      managedMangaBytes: 0,
+      databaseBytes: 0,
+      totalManagedBytes: 0,
+      managedDownloadCount: 0,
+      missingSourceCount: 0,
+    };
+  },
+  async listMissingSources() {
+    return [];
+  },
+  async exportLibraryJson() {
+    unsupported('Local SQLite library export');
+  },
+  async importLibraryJson() {
+    unsupported('Local SQLite library import');
+  },
+  async getUpdaterStatus() {
+    return {
+      configured: false,
+      currentVersion: '0.1.0',
+      endpoint: null,
+      repoSlug: null,
+      reason: 'Automatic updates are available in the Ruvie desktop app.',
+    };
+  },
+  async checkForUpdates() {
+    return {
+      status: 'not_configured',
+      currentVersion: '0.1.0',
+      version: null,
+      publishedAt: null,
+      notes: null,
+      endpoint: null,
+      reason: 'Automatic updates are available in the Ruvie desktop app.',
+    };
+  },
+  async installUpdate() {
+    unsupported('Automatic desktop updates');
+  },
+  async restartForUpdate() {
+    unsupported('Automatic desktop updates');
+  },
+  async onUpdateProgress() {
+    return () => {};
+  },
+};
+
+export { unsupported };

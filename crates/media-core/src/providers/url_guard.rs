@@ -1,0 +1,360 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use url::Url;
+
+use crate::error::{CoreError, CoreResult};
+
+pub const MAX_REDIRECT_HOPS: usize = 5;
+
+#[derive(Debug, Clone, Copy)]
+pub struct UrlPolicy {
+    pub allow_loopback_http: bool,
+}
+
+impl UrlPolicy {
+    /// Production policy: HTTPS only, no private/loopback/link-local IPs.
+    pub const fn strict_https() -> Self {
+        Self {
+            allow_loopback_http: false,
+        }
+    }
+
+    /// Explicit loopback test harness policy (only constructed inside Rust tests/harnesses).
+    pub const fn loopback_for_tests() -> Self {
+        Self {
+            allow_loopback_http: true,
+        }
+    }
+}
+
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_ipv4(v4),
+        IpAddr::V6(v6) => is_forbidden_ipv6(v6),
+    }
+}
+
+fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_unspecified()
+        || ip.is_documentation()
+        // CGNAT 100.64.0.0/10
+        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
+        // Reserved 0.0.0.0/8 & 240.0.0.0/4
+        || o[0] == 0
+        || o[0] >= 240
+}
+
+fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_forbidden_ipv4(v4);
+    }
+    #[allow(deprecated)]
+    if let Some(v4) = ip.to_ipv4() {
+        if is_forbidden_ipv4(v4) {
+            return true;
+        }
+    }
+    let segs = ip.segments();
+    // NAT64 well-known prefix 64:ff9b::/96 wrapping an IPv4 address
+    if segs[0] == 0x0064
+        && segs[1] == 0xff9b
+        && segs[2] == 0
+        && segs[3] == 0
+        && segs[4] == 0
+        && segs[5] == 0
+    {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        if is_forbidden_ipv4(embedded) {
+            return true;
+        }
+    }
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // Unique local fc00::/7
+        || (segs[0] & 0xfe00) == 0xfc00
+        // Link-local fe80::/10
+        || (segs[0] & 0xffc0) == 0xfe80
+}
+
+/// Validates URL syntax, scheme, embedded credentials, literal IP hosts, and resolved DNS IPs.
+pub async fn validate_remote_url(raw: &str, policy: UrlPolicy) -> CoreResult<Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err(CoreError::InvalidInput(
+            "URL is empty or too long".to_string(),
+        ));
+    }
+
+    let parsed = Url::parse(trimmed)
+        .map_err(|_| CoreError::InvalidInput("Malformed source URL".to_string()))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::InvalidInput(
+            "Embedded URL credentials (user:pass@host) are forbidden".to_string(),
+        ));
+    }
+
+    let scheme = parsed.scheme();
+    let host_str = parsed
+        .host_str()
+        .ok_or_else(|| CoreError::InvalidInput("URL is missing a valid host".to_string()))?;
+
+    let is_loopback_host = host_str.eq_ignore_ascii_case("localhost")
+        || host_str == "127.0.0.1"
+        || host_str == "::1"
+        || host_str == "[::1]";
+
+    match scheme {
+        "https" => {}
+        "http" if policy.allow_loopback_http && is_loopback_host => {}
+        _ => {
+            return Err(CoreError::InvalidInput(format!(
+                "Forbidden URL scheme '{}'; only HTTPS remote sources are permitted",
+                scheme
+            )));
+        }
+    }
+
+    if !policy.allow_loopback_http {
+        let normalized_host = host_str.trim_end_matches('.').to_ascii_lowercase();
+        if normalized_host == "localhost"
+            || normalized_host.ends_with(".localhost")
+            || normalized_host.ends_with(".local")
+            || normalized_host.ends_with(".internal")
+        {
+            return Err(CoreError::InvalidInput(
+                "Local/private hostnames are rejected by default".to_string(),
+            ));
+        }
+
+        let clean_host = host_str.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = clean_host.parse::<IpAddr>() {
+            if is_forbidden_ip(ip) {
+                return Err(CoreError::InvalidInput(
+                    "Private, loopback, or link-local IP addresses are rejected".to_string(),
+                ));
+            }
+            return Ok(parsed);
+        }
+
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addrs = tokio::net::lookup_host((clean_host, port))
+            .await
+            .map_err(|_| {
+                CoreError::Offline(format!("Unable to resolve remote host '{}'", clean_host))
+            })?;
+
+        let mut resolved_any = false;
+        for sock_addr in addrs {
+            resolved_any = true;
+            if is_forbidden_ip(sock_addr.ip()) {
+                return Err(CoreError::InvalidInput(
+                    "Remote host resolved to a forbidden private/loopback IP".to_string(),
+                ));
+            }
+        }
+        if !resolved_any {
+            return Err(CoreError::Offline(
+                "Remote host returned no DNS addresses".to_string(),
+            ));
+        }
+    }
+
+    Ok(parsed)
+}
+
+/// Performs an HTTP GET with manual redirect following so every redirect hop
+/// is re-validated against `UrlPolicy` and sensitive headers are stripped on cross-origin hops.
+pub async fn safe_get_with_redirects(
+    client: &reqwest::Client,
+    initial_url: &str,
+    policy: UrlPolicy,
+    extra_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
+) -> CoreResult<(Url, reqwest::Response)> {
+    let mut current = validate_remote_url(initial_url, policy).await?;
+    let initial_origin = current.origin();
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let mut req = client.get(current.clone());
+        let same_origin = current.origin() == initial_origin;
+        for (name, val) in extra_headers {
+            let is_sensitive = name == reqwest::header::AUTHORIZATION
+                || name == reqwest::header::COOKIE
+                || name == reqwest::header::PROXY_AUTHORIZATION;
+            if !is_sensitive || same_origin {
+                req = req.header(name.clone(), val.clone());
+            }
+        }
+
+        let resp = req.send().await.map_err(|_| {
+            CoreError::Offline("Failed to connect to remote media source".to_string())
+        })?;
+
+        if resp.status().is_redirection() {
+            if hop == MAX_REDIRECT_HOPS {
+                return Err(CoreError::SourceUnavailable(
+                    "Too many redirects while resolving source".to_string(),
+                ));
+            }
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| {
+                    CoreError::SourceUnavailable("Redirect missing Location header".to_string())
+                })?;
+            let next_url = current
+                .join(loc)
+                .map_err(|_| CoreError::InvalidInput("Invalid redirect URL".to_string()))?;
+            current = validate_remote_url(next_url.as_str(), policy).await?;
+            continue;
+        }
+
+        return Ok((current, resp));
+    }
+
+    Err(CoreError::SourceUnavailable(
+        "Redirect limit exceeded".to_string(),
+    ))
+}
+
+/// Streams an HTTP response body into memory while enforcing a hard upper byte bound
+/// BEFORE buffering unbounded remote payloads (prevents memory exhaustion from huge responses).
+pub async fn read_bounded_bytes(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    label: &str,
+) -> CoreResult<Vec<u8>> {
+    if let Some(cl) = resp.content_length() {
+        if cl > max_bytes as u64 {
+            return Err(CoreError::InvalidInput(format!(
+                "{} exceeds maximum allowed size",
+                label
+            )));
+        }
+    }
+    let cap = resp
+        .content_length()
+        .map(|cl| (cl as usize).min(max_bytes))
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|_| CoreError::Offline(format!("Failed reading {}", label)))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(CoreError::InvalidInput(format!(
+                "{} exceeds maximum allowed size",
+                label
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn rejects_forbidden_schemes_credentials_and_private_ips() {
+        let policy = UrlPolicy::strict_https();
+        for bad in [
+            "file:///C:/Windows/win.ini",
+            "ftp://example.com/video.mp4",
+            "javascript:alert(1)",
+            "http://example.com/video.mp4",
+            "https://user:pass@example.com/video.mp4",
+            "https://127.0.0.1/video.mp4",
+            "https://localhost/video.mp4",
+            "https://localhost./video.mp4",
+            "https://app.localhost/video.mp4",
+            "https://10.0.0.5/video.mp4",
+            "https://192.168.1.10/video.mp4",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/video.mp4",
+            "https://[::ffff:127.0.0.1]/video.mp4",
+            "https://[64:ff9b::127.0.0.1]/video.mp4",
+        ] {
+            let err = validate_remote_url(bad, policy).await.unwrap_err();
+            assert_eq!(
+                err.code(),
+                ErrorCode::InvalidInput,
+                "Expected InvalidInput for {}",
+                bad
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn strips_authorization_header_on_cross_origin_redirect() {
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_addr = origin_listener.local_addr().unwrap();
+
+        let target_task = tokio::spawn(async move {
+            let (mut sock, _) = target_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+            req
+        });
+
+        let origin_task = tokio::spawn(async move {
+            let (mut sock, _) = origin_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{}/final.mp4\r\nContent-Length: 0\r\n\r\n",
+                target_addr
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = crate::credentials::build_credential_safe_http_client();
+        let headers = vec![(
+            reqwest::header::AUTHORIZATION,
+            reqwest::header::HeaderValue::from_static("Bearer TOP_SECRET_KEY"),
+        )];
+
+        let (_, resp) = safe_get_with_redirects(
+            &client,
+            &format!("http://{}/start.mp4", origin_addr),
+            UrlPolicy::loopback_for_tests(),
+            &headers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+
+        origin_task.await.unwrap();
+        let target_req = target_task.await.unwrap();
+        assert!(
+            !target_req.to_lowercase().contains("top_secret_key"),
+            "Authorization header leaked across redirect origin: {}",
+            target_req
+        );
+    }
+}

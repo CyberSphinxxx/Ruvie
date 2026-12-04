@@ -1,0 +1,437 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Film,
+  Link2,
+  Plus,
+  Settings,
+} from 'lucide-react';
+import { ICON_STROKE } from '../../components/Icons';
+import { MediaCard } from '../../components/MediaCard';
+import { Select, type SelectOption } from '../../components/Select';
+import { humanizeError } from '../../lib/humanize';
+import {
+  type CatalogPage,
+  type MediaKind,
+  type MoodDefinition,
+  getPlatform,
+} from '../../platform';
+import { AddAuthorizedSourceModal, ImportMangaModal, ImportVideoModal } from './ImportModals';
+
+interface DiscoverPageProps {
+  kind?: MediaKind;
+  title: string;
+  subtitle: string;
+  isSearchPage?: boolean;
+}
+
+const GENRE_OPTIONS: SelectOption[] = [
+  { value: '', label: 'All genres' },
+  { value: 'Action', label: 'Action' },
+  { value: 'Adventure', label: 'Adventure' },
+  { value: 'Animation', label: 'Animation' },
+  { value: 'Comedy', label: 'Comedy' },
+  { value: 'Crime', label: 'Crime' },
+  { value: 'Documentary', label: 'Documentary' },
+  { value: 'Drama', label: 'Drama' },
+  { value: 'Family', label: 'Family' },
+  { value: 'Fantasy', label: 'Fantasy' },
+  { value: 'Horror', label: 'Horror' },
+  { value: 'Mystery', label: 'Mystery' },
+  { value: 'Romance', label: 'Romance' },
+  { value: 'Sci-Fi', label: 'Sci-Fi' },
+  { value: 'Thriller', label: 'Thriller' },
+];
+
+const SORT_OPTIONS: SelectOption[] = [
+  { value: 'updated', label: 'Recently added' },
+  { value: 'title', label: 'Title (A–Z)' },
+  { value: 'year', label: 'Release year' },
+];
+
+export const DiscoverPage: React.FC<DiscoverPageProps> = ({
+  kind,
+  title,
+  subtitle,
+  isSearchPage = false,
+}) => {
+  const platform = getPlatform();
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') || '';
+  const urlMood = searchParams.get('mood') || '';
+
+  const [provider, setProvider] = useState<'local' | 'tmdb' | 'anilist'>('local');
+  const [moods, setMoods] = useState<MoodDefinition[]>([]);
+  const [selectedMood, setSelectedMood] = useState<string>(urlMood);
+  const [selectedGenre, setSelectedGenre] = useState<string>('');
+  const [availability, setAvailability] = useState<'all' | 'playable' | 'offline' | 'metadata_only'>(
+    'all',
+  );
+  const [sort, setSort] = useState<'updated' | 'title' | 'year'>('updated');
+  const [page, setPage] = useState<number>(1);
+  const [catalog, setCatalog] = useState<CatalogPage | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<{
+    title: string;
+    message: string;
+    needsSettings: boolean;
+  } | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showMangaModal, setShowMangaModal] = useState(false);
+  const [showAuthUrlModal, setShowAuthUrlModal] = useState(false);
+
+  const providerOptions = useMemo<SelectOption[]>(() => {
+    const opts: SelectOption[] = [{ value: 'local', label: 'My Library' }];
+    if (kind !== 'manga') opts.push({ value: 'tmdb', label: 'The Movie Database' });
+    if (kind === 'anime' || kind === 'manga' || !kind) {
+      opts.push({ value: 'anilist', label: 'AniList' });
+    }
+    return opts;
+  }, [kind]);
+
+  const statusOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: 'all', label: 'Everything' },
+      { value: 'playable', label: kind === 'manga' ? 'Ready to read' : 'Ready to play' },
+      { value: 'offline', label: 'Saved on this device' },
+      { value: 'metadata_only', label: 'Info only' },
+    ],
+    [kind],
+  );
+
+  useEffect(() => {
+    setSelectedMood(urlMood);
+    setPage(1);
+  }, [urlMood]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [urlQuery]);
+
+  useEffect(() => {
+    platform
+      .listMoods()
+      .then(setMoods)
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadCatalog = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res =
+        isSearchPage && urlQuery.trim()
+          ? await platform.searchCatalog(urlQuery.trim(), kind, provider, page)
+          : await platform.browseCatalog(
+              {
+                kind,
+                query: urlQuery.trim() || undefined,
+                mood: selectedMood || undefined,
+                genre: selectedGenre || undefined,
+                availability,
+                sort,
+                page,
+              },
+              provider,
+            );
+      setCatalog(res);
+    } catch (err) {
+      setError(humanizeError(err));
+      setCatalog(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [platform, isSearchPage, urlQuery, kind, provider, selectedMood, selectedGenre, availability, sort, page]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const activeMoodObj = moods.find((m) => m.id === selectedMood);
+
+  return (
+    <section>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">
+            {isSearchPage && urlQuery ? `Results for “${urlQuery}”` : title}
+          </h1>
+          <p className="page-subtitle">{subtitle}</p>
+        </div>
+
+        <div className="header-actions">
+          {kind === 'manga' ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowMangaModal(true)}
+            >
+              <BookOpen size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              Add manga
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowImportModal(true)}
+            >
+              <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              Add video
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => setShowAuthUrlModal(true)}>
+            <Link2 size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            Add web link
+          </button>
+        </div>
+      </div>
+
+      {moods.length > 0 && (
+        <div className="tab-bar" role="group" aria-label="Filter by mood" style={{ marginBottom: 16 }}>
+          <button
+            type="button"
+            className={`tab-btn${selectedMood === '' ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedMood('');
+              setPage(1);
+            }}
+          >
+            All
+          </button>
+          {moods.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`tab-btn${selectedMood === m.id ? ' active' : ''}`}
+              title={m.description}
+              onClick={() => {
+                setSelectedMood(selectedMood === m.id ? '' : m.id);
+                setPage(1);
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="filter-row">
+        <div className="filter-controls">
+          <div className="filter-inline">
+            <span>Catalog</span>
+            <Select
+              size="sm"
+              ariaLabel="Catalog source"
+              value={provider}
+              options={providerOptions}
+              onChange={(val) => {
+                setProvider(val as 'local' | 'tmdb' | 'anilist');
+                setPage(1);
+              }}
+            />
+          </div>
+
+          <div className="filter-inline">
+            <span>Genre</span>
+            <Select
+              size="sm"
+              ariaLabel="Genre filter"
+              value={selectedGenre}
+              options={GENRE_OPTIONS}
+              onChange={(val) => {
+                setSelectedGenre(val);
+                setPage(1);
+              }}
+            />
+          </div>
+
+          {provider === 'local' && (
+            <>
+              <div className="filter-inline">
+                <span>Status</span>
+                <Select
+                  size="sm"
+                  ariaLabel="Availability filter"
+                  value={availability}
+                  options={statusOptions}
+                  onChange={(val) => {
+                    setAvailability(val as 'all' | 'playable' | 'offline' | 'metadata_only');
+                    setPage(1);
+                  }}
+                />
+              </div>
+
+              <div className="filter-inline">
+                <span>Sort</span>
+                <Select
+                  size="sm"
+                  ariaLabel="Sort order"
+                  value={sort}
+                  options={SORT_OPTIONS}
+                  onChange={(val) => setSort(val as 'updated' | 'title' | 'year')}
+                />
+              </div>
+            </>
+          )}
+        </div>
+
+        {activeMoodObj && (
+          <span className="caption-copy">
+            Showing{' '}
+            {activeMoodObj.description.replace(/^Filtered by\s+/i, '').replace(/\s+genres$/i, '')}
+          </span>
+        )}
+      </div>
+
+      {catalog?.notice && (
+        <div className="notice-bar" role="status">
+          <div className="notice-bar-body">{catalog.notice}</div>
+        </div>
+      )}
+
+      {error && (
+        <div className="notice-bar tone-danger" role="alert">
+          <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+          <div className="notice-bar-body">
+            <div className="notice-bar-title">{error.title}</div>
+            <div className="notice-bar-text">{error.message}</div>
+          </div>
+          {error.needsSettings && (
+            <Link to="/settings" className="btn btn-sm">
+              <Settings size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              Open Settings
+            </Link>
+          )}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="media-grid" aria-busy="true" aria-label="Loading titles">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="skeleton-card" />
+          ))}
+        </div>
+      ) : catalog && catalog.items.length > 0 ? (
+        <>
+          <div className="media-grid">
+            {catalog.items.map((item) => (
+              <MediaCard key={item.id} item={item} />
+            ))}
+          </div>
+
+          {catalog.totalPages > 1 && (
+            <div className="pagination-bar">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Previous
+              </button>
+              <span className="caption-copy tabular">
+                Page {catalog.page} of {catalog.totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={page >= catalog.totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {catalog.attribution && <p className="attribution-footer">{catalog.attribution}</p>}
+        </>
+      ) : !error ? (
+        <div className="empty-block">
+          <div className="empty-block-icon" aria-hidden="true">
+            {kind === 'manga' ? (
+              <BookOpen size={18} strokeWidth={ICON_STROKE} />
+            ) : (
+              <Film size={18} strokeWidth={ICON_STROKE} />
+            )}
+          </div>
+          <h2>Nothing here yet</h2>
+          <p>
+            {provider === 'local'
+              ? kind === 'manga'
+                ? 'Add a manga archive or image folder from your computer to start reading offline.'
+                : 'Add a video from your computer, paste a stream link, or choose an online catalog above.'
+              : 'No titles matched your current search or filters.'}
+          </p>
+          <div className="header-actions" style={{ marginTop: 6 }}>
+            {kind === 'manga' ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowMangaModal(true)}
+              >
+                <BookOpen size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Add manga
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowImportModal(true)}
+              >
+                <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                Add video
+              </button>
+            )}
+            {provider !== 'local' && (
+              <button type="button" className="btn" onClick={() => setProvider('local')}>
+                Back to My Library
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {showImportModal && (
+        <ImportVideoModal
+          defaultKind={kind && kind !== 'manga' ? kind : 'movie'}
+          onClose={() => setShowImportModal(false)}
+          onImported={() => {
+            setShowImportModal(false);
+            setProvider('local');
+            void loadCatalog();
+          }}
+        />
+      )}
+
+      {showMangaModal && (
+        <ImportMangaModal
+          onClose={() => setShowMangaModal(false)}
+          onImported={() => {
+            setShowMangaModal(false);
+            setProvider('local');
+            void loadCatalog();
+          }}
+        />
+      )}
+
+      {showAuthUrlModal && (
+        <AddAuthorizedSourceModal
+          defaultKind={kind ?? 'movie'}
+          onClose={() => setShowAuthUrlModal(false)}
+          onAdded={() => {
+            setShowAuthUrlModal(false);
+            setProvider('local');
+            void loadCatalog();
+          }}
+        />
+      )}
+    </section>
+  );
+};

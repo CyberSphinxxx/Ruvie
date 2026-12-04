@@ -1,0 +1,31 @@
+# Dependencies & toolchains
+node_modules/
+.toolchains/
+target/
+dist/
+dist-ssr/
+
+# Local environment & secrets (never commit keys)
+.env
+.env.*
+!.env.example
+
+# Tauri generated artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.part
+.vscode/
+.idea/
+
+# Test outputs & temporary DBs
+coverage/
+*.db
+*.db-wal
+*.db-shm
+graphify-out/
