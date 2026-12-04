@@ -10,7 +10,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    host: host || '127.0.0.1',
+    host: host || 'localhost',
     hmr: host
       ? {
           protocol: 'ws',
