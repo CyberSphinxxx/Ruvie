@@ -34,8 +34,8 @@ The live browser bridge exists only in the loopback development server. It accep
 ## Verification
 
 - Production frontend build, TypeScript and ESLint passed.
-- 60 frontend tests passed, including favorite/status independence, rotation/pause/reduced motion, safe text parsing and reading resume/save feedback.
-- 50 native tests passed (47 core + 3 desktop). Database upgrade coverage checks the old v2 shape, catalog/progress, favorites, notes, rating, saved timestamp and foreign keys; novel text/progress survive reopening the database.
+- 69 frontend tests passed, including favorite/status independence, rotation/pause/reduced motion, safe text parsing and reading resume/save feedback.
+- 57 native tests passed (54 core + 3 desktop). Database upgrade coverage checks the old v2 shape, catalog/progress, favorites, notes, rating, saved timestamp and foreign keys; novel text/progress survive reopening the database.
 - Rust formatting and Clippy with warnings denied passed.
 - Browser verified live SpongeBob search, favorite → Watching → Add to list, sidebar collapse/expand, every catalog spotlight, real novel metadata and sample reading across reload (chapter 2 and 22px restored).
 - Measured relative spotlight positions across different titles: title top 74px / height 104px; metadata top 190px; action top 314px. Positions stayed equal apart from subpixel rounding.

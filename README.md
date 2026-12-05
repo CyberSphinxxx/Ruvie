@@ -64,10 +64,10 @@ npm run tauri:build
 ```powershell
 npm run fmt:check     # cargo fmt --all -- --check
 npm run clippy        # cargo clippy --workspace --all-targets -- -D warnings
-npm run test:rust     # cargo test --workspace (50 tests)
+npm run test:rust     # cargo test --workspace (57 tests)
 npm run typecheck     # tsc --noEmit
 npm run lint          # eslint src
-npm test              # vitest run (60 tests across 19 files)
+npm test              # vitest run (69 tests across 21 files)
 npm run build         # production frontend bundle
 ```
 
