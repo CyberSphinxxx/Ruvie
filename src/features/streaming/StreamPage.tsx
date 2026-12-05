@@ -2,7 +2,7 @@ import { DownloadButton } from "../downloads/DownloadButton";
 import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
 import { FeaturedHero } from "../../components/FeaturedHero";
 import type { MediaItem, MediaDetails, StreamOptions } from "../../platform";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -206,7 +206,9 @@ const StreamScreen: React.FC<{ autoPlayNext: boolean }> = ({ autoPlayNext }) => 
     };
   }, [flushPendingProgress]);
 
-  useEffect(() => {
+  // Attach the listener in the same commit as the iframe. A fast player can
+  // report progress before passive effects run, especially during startup.
+  useLayoutEffect(() => {
     if (!session) return;
     let active = true;
     const activeSessionVersion = sessionVersion.current;
