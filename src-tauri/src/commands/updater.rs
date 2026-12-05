@@ -17,6 +17,7 @@ pub const UPDATE_PROGRESS_EVENT: &str = "update-progress";
 #[derive(Default)]
 pub struct PendingUpdateState {
     pending: Mutex<Option<Update>>,
+    downloaded: Mutex<Option<(Update, Vec<u8>)>>,
     installing: Arc<AtomicBool>,
 }
 
@@ -277,7 +278,7 @@ pub async fn updater_check(
 }
 
 #[tauri::command]
-pub async fn updater_install(
+pub async fn updater_download(
     app: AppHandle,
     pending_state: State<'_, PendingUpdateState>,
 ) -> Result<bool, ApiError> {
@@ -301,6 +302,10 @@ pub async fn updater_install(
         );
     }
     let _guard = InstallGuard(Arc::clone(&pending_state.installing));
+
+    if pending_state.downloaded.lock().await.is_some() {
+        return Ok(true);
+    }
 
     let cached = pending_state.pending.lock().await.take();
     let update = match cached {
@@ -333,13 +338,8 @@ pub async fn updater_install(
     let ver_for_chunk = version.clone();
     let dl_for_chunk = Arc::clone(&downloaded_atomic);
     let tot_for_chunk = Arc::clone(&total_atomic);
-    let app_for_finish = app.clone();
-    let ver_for_finish = version.clone();
-    let dl_for_finish = Arc::clone(&downloaded_atomic);
-    let tot_for_finish = Arc::clone(&total_atomic);
-
     let install_result = update
-        .download_and_install(
+        .download(
             move |chunk_len, content_len| {
                 let current_dl = dl_for_chunk
                     .fetch_add(chunk_len as u64, Ordering::SeqCst)
@@ -363,20 +363,7 @@ pub async fn updater_install(
                     last_emit = Instant::now();
                 }
             },
-            move || {
-                let final_dl = dl_for_finish.load(Ordering::SeqCst);
-                let raw_tot = tot_for_finish.load(Ordering::SeqCst);
-                let _ = app_for_finish.emit(
-                    UPDATE_PROGRESS_EVENT,
-                    UpdateProgressEvent {
-                        phase: "installing".to_string(),
-                        version: ver_for_finish.clone(),
-                        downloaded_bytes: final_dl,
-                        total_bytes: if raw_tot > 0 { Some(raw_tot) } else { None },
-                        message: None,
-                    },
-                );
-            },
+            || {},
         )
         .await;
 
@@ -385,17 +372,10 @@ pub async fn updater_install(
     let final_tot = if raw_tot > 0 { Some(raw_tot) } else { None };
 
     match install_result {
-        Ok(()) => {
-            let _ = app.emit(
-                UPDATE_PROGRESS_EVENT,
-                UpdateProgressEvent {
-                    phase: "ready".to_string(),
-                    version,
-                    downloaded_bytes: final_dl,
-                    total_bytes: final_tot,
-                    message: None,
-                },
-            );
+        Ok(bytes) => {
+            // Signature verification is complete. Keep the bytes in native memory
+            // until the frontend confirms it is safe to exit for installation.
+            *pending_state.downloaded.lock().await = Some((update, bytes));
             Ok(true)
         }
         Err(err) => {
@@ -413,6 +393,48 @@ pub async fn updater_install(
             Err(api_err)
         }
     }
+}
+
+#[tauri::command]
+pub async fn updater_install(
+    app: AppHandle,
+    pending_state: State<'_, PendingUpdateState>,
+) -> Result<bool, ApiError> {
+    if pending_state
+        .installing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(
+            CoreError::InvalidInput("An update is already in progress.".to_string()).into(),
+        );
+    }
+    let _guard = InstallGuard(Arc::clone(&pending_state.installing));
+    let Some((update, bytes)) = pending_state.downloaded.lock().await.take() else {
+        return Err(CoreError::InvalidInput(
+            "Download the update before installing it.".to_string(),
+        )
+        .into());
+    };
+    let version = update.version.clone();
+    let size = bytes.len() as u64;
+    let emit = |phase: &str| {
+        let _ = app.emit(
+            UPDATE_PROGRESS_EVENT,
+            UpdateProgressEvent {
+                phase: phase.to_string(),
+                version: version.clone(),
+                downloaded_bytes: size,
+                total_bytes: Some(size),
+                message: None,
+            },
+        );
+    };
+    emit("installing");
+    // Windows exits here. macOS/Linux return and let the user relaunch.
+    update.install(&bytes).map_err(map_updater_error)?;
+    emit("ready");
+    Ok(true)
 }
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 # Ruvie Original Visual Direction & Design System (T00.2)
 
 **Brand Identity:** **Ruvie** — an original, calm, tactile desktop cinema and reading studio inspired by projection booths and archival film catalogs.  
-**Differentiation Rule:** Zero copied layouts, component hierarchy, stylesheets, logos, colors, or branding from Yorumi or Vibeo. Every surface, icon mark, token, and interaction is designed from scratch for Ruvie.
+**Differentiation Rule:** Zero copied layouts, component hierarchy, stylesheets, logos, colors, or branding from the reference application or Vibeo. Every surface, icon mark, token, and interaction is designed from scratch for Ruvie.
 
 ---
 

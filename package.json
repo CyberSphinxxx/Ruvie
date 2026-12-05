@@ -1,7 +1,7 @@
 {
   "name": "ruvie",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Ruvie — Local-first Rust & Tauri personal media studio",
   "scripts": {
@@ -20,7 +20,10 @@
     "test:rust": "node scripts/run-with-rust.mjs cargo test --workspace",
     "clippy": "node scripts/run-with-rust.mjs cargo clippy --workspace --all-targets -- -D warnings",
     "fmt:check": "node scripts/run-with-rust.mjs cargo fmt --all -- --check",
-    "generate:fixtures": "node scripts/generate-fixtures.mjs"
+    "generate:fixtures": "node scripts/generate-fixtures.mjs",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "release:check": "node scripts/release.mjs check",
+    "test:release": "node --test scripts/release.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Least-privilege desktop capabilities for Ruvie main window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-is-fullscreen",
@@ -14,10 +16,21 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://www.themoviedb.org/**" },
-        { "url": "https://developer.themoviedb.org/**" },
-        { "url": "https://anilist.co/**" },
-        { "url": "https://docs.anilist.co/**" }
+        {
+          "url": "https://www.themoviedb.org/**"
+        },
+        {
+          "url": "https://developer.themoviedb.org/**"
+        },
+        {
+          "url": "https://anilist.co/**"
+        },
+        {
+          "url": "https://docs.anilist.co/**"
+        },
+        {
+          "url": "https://github.com/CyberSphinxxx/Ruvie/releases/**"
+        }
       ]
     }
   ]

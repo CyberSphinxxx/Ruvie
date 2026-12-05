@@ -11,7 +11,7 @@ Proposed checks: `git status --short`, `node --version`, `npm --version`, `rustc
 | Desktop | Tauri 2 + @tauri-apps/api, CLI; narrow commands | matching releases, OS webview, security/capability scopes |
 | Frontend | React + TypeScript + Vite, React Router, TanStack Query if useful, CSS tokens/Tailwind optional | current Node requirements, accessibility, bundle |
 | Rust core | serde, serde_json, thiserror, tokio (minimal features), reqwest with rustls (stream/json), url, uuid | actual MSRV, TLS, redirects, feature flags, licenses |
-| Database | rusqlite bundled SQLite (Yorumi pattern) | transactions, migrations, async blocking boundaries, actual runtime |
+| Database | rusqlite bundled SQLite (the reference application pattern) | transactions, migrations, async blocking boundaries, actual runtime |
 | Secrets | OS credential vault via keyring crate with correct platform backend/features | actual OS support, round-trip, locked/unavailable vault; never silently fall back to plaintext; memory-only opt-in fallback |
 | Vault alternative | Tauri Stronghold with user-provided unlock passphrase and proper KDF | only if OS vault unavailable and documented; no hard-coded password or JS retrieval |
 | Media | HTML video, hls.js; local scoped URI with byte ranges and correct MIME | native WebView2 real playback; no unsupported codec promises |

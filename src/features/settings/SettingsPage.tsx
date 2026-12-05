@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { APP_VERSION } from "../updates/releases";
+import { ReleaseNotes } from "../updates/ReleasesPage";
 import {
   AlertTriangle,
   Check,
@@ -942,7 +945,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               Current version: v
               {updater.state.configStatus?.currentVersion ??
                 info?.version ??
-                "0.1.0"}
+                APP_VERSION}
             </span>
             {updater.state.configStatus?.repoSlug && (
               <>
@@ -1057,7 +1060,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           )}
 
           {updater.state.releaseNotes && (
-            <div className="update-notes-box">{updater.state.releaseNotes}</div>
+            <div className="update-notes-box"><ReleaseNotes text={updater.state.releaseNotes} /></div>
           )}
 
           <div className="checkbox-stack" style={{ marginTop: 0 }}>
@@ -1114,6 +1117,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 ? "Checking…"
                 : "Check for updates"}
             </button>
+            <Link className="btn" to="/settings/releases">Release history &amp; what’s new</Link>
 
             {(updater.state.phase === "available" ||
               (updater.state.phase === "error" &&

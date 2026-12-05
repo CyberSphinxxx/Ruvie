@@ -432,16 +432,18 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
                         launch.
                       </>
                     ) : (
-                      <>Ruvie {updater.state.availableVersion} is available.</>
+                      <>Ruvie {updater.state.availableVersion} is available.{viewing ? ' Updates wait until you finish watching or reading.' : ''}</>
                     )}
                   </span>
                 </div>
 
                 <div className="header-actions">
+                  <button type="button" className="btn btn-sm" onClick={() => navigate('/settings/releases')}>What’s new</button>
                   {updater.state.phase === "available" && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
+                      disabled={viewing}
                       onClick={() =>
                         void updater.installNow({ autoRestart: true })
                       }

@@ -28,7 +28,7 @@ All automated verification, static analysis, unit/integration test suites, secur
 | Native release smoke — Phase 1 (`seed`) | `RUVIE_SMOKE_PHASE=seed target\release\ruvie.exe` (isolated appdata) | `0` | All 11 native WebView2 assertions `true`, `errors: []` |
 | Native release smoke — Phase 2 (`verify_restart`) | `RUVIE_SMOKE_PHASE=verify_restart target\release\ruvie.exe` (same appdata) | `0` | `restartPersistedOk: true`, `errors: []` |
 | Real browser visual & a11y review | Browser inspection at `http://127.0.0.1:4173` (`1280×800` & `800×600`) | Pass | 0 console errors, 0 horizontal overflow, focus rings & Escape dismissal verified ([docs/ui-review.md](ui-review.md)) |
-| Reference repos integrity | `git -C <Yorumi\|Vibeo> status --porcelain` | `0` | Yorumi `0` dirty lines; Vibeo `0` dirty lines |
+| Reference repos integrity | `git -C <the reference application\|Vibeo> status --porcelain` | `0` | the reference application `0` dirty lines; Vibeo `0` dirty lines |
 | Workspace `.env` / secret check | Recursive scan for `.env*` files outside `node_modules`/`target`/`.toolchains` | `0` | `0` `.env` files found |
 
 ---

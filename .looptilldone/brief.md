@@ -1,6 +1,6 @@
 # Frozen brief revision 1
 
-Workflow: standard. Delivery: project_kit. Receiving mode: autonomous. Product: personal local-first desktop media hub. Target: clean separate app unless existing target is explicitly present; Yorumi architectural reference and Vibeo feature reference, both read-only.
+Workflow: standard. Delivery: project_kit. Receiving mode: autonomous. Product: personal local-first desktop media hub. Target: clean separate app unless existing target is explicitly present; the reference application architectural reference and Vibeo feature reference, both read-only.
 
 ## Acceptance scenarios
 
@@ -22,7 +22,7 @@ Workflow: standard. Delivery: project_kit. Receiving mode: autonomous. Product: 
 - **R16 Vibeo-inspired discovery:** Given available metadata or imported items, when a user selects a genre/mood or uses search filters, then real available results are filtered and no AI-generated or invented recommendation is presented as factual.
 
 ## Non-goals and limits
-No cloud deployment, accounts, billing, media hosting, unlicensed source scraping or DRM bypass, copying Yorumi UI, Android release, TV mode, AI chatbot, global leaderboard or permanent branding. No paid API, secret sharing, external writes or publication without separate authority. Windows native proof required for full v1 claim; if unavailable mark blocked, not passed. Public or user-owned media only with rights and permitted download. All implementation checks unrun at kit delivery.
+No cloud deployment, accounts, billing, media hosting, unlicensed source scraping or DRM bypass, copying the reference application UI, Android release, TV mode, AI chatbot, global leaderboard or permanent branding. No paid API, secret sharing, external writes or publication without separate authority. Windows native proof required for full v1 claim; if unavailable mark blocked, not passed. Public or user-owned media only with rights and permitted download. All implementation checks unrun at kit delivery.
 
 ## Assumptions
 BYOK means user enters individual provider API credentials locally (not uploads a plaintext file); no credentials supplied. User may choose provider later; local/fixture workflows are not blocked. HLS support means unencrypted or legitimately provided clear streams with explicit offline permission; no DRM. Desktop Windows-first; macOS/Linux are design targets only until tested. Use original code and design. Free/local first; no budget specified, assume zero spending. Stable working directory and app name are reversible decisions.
@@ -33,7 +33,7 @@ BYOK means user enters individual provider API credentials locally (not uploads 
 # Brief revision 2 (UI/UX Overhaul & Anti-Slop Polish)
 
 **Updated:** 2026-12-03 (+08:00)  
-**Trigger:** User requested a comprehensive UI/UX overhaul guided by `heydamir/unslop` to eliminate vibe-coded patterns (especially pill badges, card-ception, and generic templates), add a scalable multi-theme system, rewrite all user-facing copy into plain non-technical language, upgrade to refined uniform icons, inspect Yorumi for desktop media UX inspiration without copying its UI, and perform a full visual + functional end-to-end audit and repair pass.
+**Trigger:** User requested a comprehensive UI/UX overhaul guided by `heydamir/unslop` to eliminate vibe-coded patterns (especially pill badges, card-ception, and generic templates), add a scalable multi-theme system, rewrite all user-facing copy into plain non-technical language, upgrade to refined uniform icons, inspect the reference application for desktop media UX inspiration without copying its UI, and perform a full visual + functional end-to-end audit and repair pass.
 
 ## Additional Acceptance Criteria (R17–R20)
 

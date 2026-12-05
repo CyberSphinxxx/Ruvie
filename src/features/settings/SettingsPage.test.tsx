@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
 import {
   DEFAULT_APP_SETTINGS,
@@ -7,6 +8,8 @@ import {
   setPlatformAdapterForTesting,
 } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
+
+const renderSettings = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 afterEach(() => {
   setPlatformAdapterForTesting(null);
@@ -42,7 +45,7 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     };
     setPlatformAdapterForTesting(mockAdapter);
 
-    render(
+    renderSettings(
       <SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />,
     );
 
@@ -86,7 +89,7 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
       onUpdateProgress,
     });
 
-    render(
+    renderSettings(
       <SettingsPage
         settings={DEFAULT_APP_SETTINGS}
         onSettingsChanged={vi.fn()}
@@ -133,7 +136,7 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
       updateSettings,
     });
 
-    render(
+    renderSettings(
       <SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />,
     );
 

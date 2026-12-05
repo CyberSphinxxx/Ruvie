@@ -14,11 +14,13 @@ import { PlayerPage } from '../features/player/PlayerPage';
 import { StreamPage } from '../features/streaming/StreamPage';
 import { ReaderPage } from '../features/reader/ReaderPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
+import { ReleasesPage } from '../features/updates/ReleasesPage';
 import { useAutoUpdater } from '../features/updates/useAutoUpdater';
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
-  const updater = useAutoUpdater(settings);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const updater = useAutoUpdater(settings, { enabled: settingsLoaded });
 
   useEffect(() => {
     let active = true;
@@ -33,7 +35,8 @@ export const App: React.FC = () => {
         };
         setSettings(resolvedLoaded);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (active) setSettingsLoaded(true); });
     return () => {
       active = false;
     };
@@ -123,6 +126,7 @@ export const App: React.FC = () => {
           <Route path="/novels/read/:id" element={<NovelReader />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/downloads" element={<DownloadsPage />} />
+          <Route path="/settings/releases" element={<ReleasesPage updater={updater} />} />
           <Route
             path="/settings"
             element={

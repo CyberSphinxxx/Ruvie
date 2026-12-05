@@ -1,7 +1,7 @@
 # Ruvie — UI/UX Overhaul Master Plan (Brief Revision 2)
 
 **Date:** 2026-12-03 (+08:00)  
-**Methodology:** Guided by **unslop** by Damir Sokolovsky (`https://github.com/heydamir/unslop`, pinned commit `620163eedb3529d9cd23a3994ed8d287d06f760d`, `CC-BY-4.0`, read-only audit) and desktop media ergonomics studied from **Yorumi** (read-only, zero UI/branding copying).
+**Methodology:** Guided by **unslop** by Damir Sokolovsky (`https://github.com/heydamir/unslop`, pinned commit `620163eedb3529d9cd23a3994ed8d287d06f760d`, `CC-BY-4.0`, read-only audit) and desktop media ergonomics studied from **the reference application** (read-only, zero UI/branding copying).
 
 ---
 

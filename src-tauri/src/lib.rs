@@ -116,6 +116,7 @@ macro_rules! build_invoke_handler {
             commands::updater::updater_status,
             commands::updater::updater_check,
             commands::updater::updater_install,
+            commands::updater::updater_download,
             commands::updater::updater_restart
             $(, $extra)*
         ]

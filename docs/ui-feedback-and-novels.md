@@ -4,7 +4,7 @@ Implemented 2026-12-05, after a fast-forward pull of `main` to `4d23e84`. The ex
 
 ## Reference research
 
-[Yorumi's spotlight source](https://github.com/davenarchives/Yorumi/blob/e28b33b1cefe5714363d619e9ec5d047b66a534f/src/features/anime/components/SpotlightHero.tsx) and [product website](https://yorumi.cloud) informed the artwork-first composition and selectable slides. Ruvie's carousel implementation is original. The earlier [reference review](cinema-refinements.md) records additional card, library and mascot research.
+the reference application's spotlight source and product website informed the artwork-first composition and selectable slides. Ruvie's carousel implementation is original. The earlier [reference review](cinema-refinements.md) records additional card, library and mascot research.
 
 The shared spotlight has five slides, seven-second automatic rotation, previous/next controls, artwork selectors and an explicit pause toggle. Hover, keyboard focus, hidden documents, open dialogs and reduced-motion preferences suspend automatic changes. Titles and synopses use fixed, clamped slots; controls occupy a fixed row. TMDB artwork uses responsive 780/1280/original sources; AniList uses banner images and the extra-large cover when available. Missing art has a stable fallback. The carousel is used by movies, series, anime, manga, direct Stream discovery and novels. An active streaming session does not display a rotating discovery hero.
 

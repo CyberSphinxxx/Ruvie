@@ -7,6 +7,7 @@ export default defineConfig({
     watch: { ignored: ['**/target/**', '**/.toolchains/**', '**/src-tauri/**', '**/crates/**'] },
   },
   test: {
+    maxWorkers: 4,
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],

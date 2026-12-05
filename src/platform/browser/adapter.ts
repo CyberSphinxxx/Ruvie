@@ -1,3 +1,4 @@
+import { APP_VERSION } from '../../features/updates/releases';
 import {
   searchBrowserNovels,
   listBrowserNovels,
@@ -108,7 +109,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async getAppInfo(): Promise<AppInfo> {
     return {
       name: "Ruvie",
-      version: "0.1.0",
+      version: APP_VERSION,
       platform: "browser-preview",
       schemaVersion: 0,
       appDataDir: "Unavailable in browser mode",
@@ -379,7 +380,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async getUpdaterStatus() {
     return {
       configured: false,
-      currentVersion: "0.1.0",
+      currentVersion: APP_VERSION,
       endpoint: null,
       repoSlug: null,
       reason: "Automatic updates are available in the Ruvie desktop app.",
@@ -388,7 +389,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async checkForUpdates() {
     return {
       status: "not_configured",
-      currentVersion: "0.1.0",
+      currentVersion: APP_VERSION,
       version: null,
       publishedAt: null,
       notes: null,
@@ -397,6 +398,9 @@ export const browserPlatformAdapter: PlatformAdapter = {
     };
   },
   async installUpdate() {
+    unsupported("Automatic desktop updates");
+  },
+  async downloadUpdate() {
     unsupported("Automatic desktop updates");
   },
   async restartForUpdate() {

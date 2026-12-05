@@ -1,94 +1,200 @@
-name: "Release Ruvie (GitHub Releases + Auto-Updater)"
+name: Release Ruvie
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Build and sign every platform without creating a release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
 jobs:
-  publish-ruvie:
-    name: "Build & Sign (${{ matrix.platform }})"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: "windows-latest"
-            args: ""
-          - platform: "macos-latest"
-            args: "--target aarch64-apple-darwin"
-          - platform: "macos-latest"
-            args: "--target x86_64-apple-darwin"
-          - platform: "ubuntu-22.04"
-            args: ""
-
-    runs-on: ${{ matrix.platform }}
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: "npm"
-
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - name: Rust build cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-
-      - name: Install Linux Tauri system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libsecret-1-dev
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Verify frontend & Rust checks before packaging
-        if: matrix.platform == 'windows-latest'
-        run: |
-          npm run typecheck
-          npm run lint
-          npm test
-          cargo test --workspace
-
-      - name: Verify updater signing secret is configured
+          cache: npm
+      - name: Validate immutable tag, versions, notes, and updater configuration
+        id: version
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "ERROR: TAURI_SIGNING_PRIVATE_KEY repository secret is missing."
-            echo "Run 'npm run updater:setup -- --repo <owner>/<repo>' locally and add the generated private key to GitHub Actions Secrets."
-            exit 1
+          set -euo pipefail
+          if [ "${{ inputs.validate_only }}" != true ]; then
+            test "$GITHUB_REF_TYPE" = tag || { echo 'Run this workflow on a version tag, or select validate_only.'; exit 1; }
           fi
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo 'Missing TAURI_SIGNING_PRIVATE_KEY repository secret.'; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${{ inputs.validate_only }}" != true ]; then
+            node scripts/release.mjs check --tag "$GITHUB_REF_NAME"
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/release.mjs check
+          fi
+      - run: npm ci
+      - name: Verify frontend and release tooling
+        run: |
+          npm run build
+          npm run lint
+          npm test
+          npm run test:release
+      - name: Create or reuse unpublished draft
+        id: draft
+        if: inputs.validate_only != true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const tag = context.ref.replace('refs/tags/', '');
+            const releases = await github.paginate(github.rest.repos.listReleases, context.repo);
+            const existing = releases.find(r => r.tag_name === tag);
+            if (existing && !existing.draft) throw new Error('This version is already published. Create a new version instead.');
+            const next = tag.slice(1).split('.').map(Number);
+            for (const release of releases.filter(r => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))) {
+              const previous = release.tag_name.slice(1).split('.').map(Number);
+              const difference = next.findIndex((part, index) => part !== previous[index]);
+              if (difference === -1 || next[difference] < previous[difference]) throw new Error(`Release must be newer than ${release.tag_name}`);
+            }
+            const body = fs.readFileSync(`releases/${tag}.md`, 'utf8');
+            const params = { ...context.repo, tag_name: tag, name: `Ruvie ${tag}`, body, draft: true, prerelease: false };
+            const result = existing
+              ? await github.rest.repos.updateRelease({ ...params, release_id: existing.id })
+              : await github.rest.repos.createRelease(params);
+            core.setOutput('id', result.data.id);
 
-      - name: Build, sign updater artifacts, generate latest.json & publish GitHub Release
+  build:
+    needs: prepare
+    name: Build and sign (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      # Each build merges its platform into the shared latest.json release asset.
+      max-parallel: ${{ inputs.validate_only == true && 4 || 1 }}
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt,clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev libdbus-1-dev
+      - run: npm ci
+      - name: Verify Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          if [ "$RUNNER_OS" = Windows ]; then
+            cargo test --workspace --locked
+          else
+            # Hosted macOS/Linux runners do not provide an unlocked desktop vault.
+            cargo test --workspace --locked -- --skip real_os_credential_vault_roundtrip
+          fi
+      - name: Build and sign draft assets
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: "Ruvie v__VERSION__"
-          releaseBody: "Automatic signed desktop release for Ruvie. Existing installations update automatically on launch."
-          releaseDraft: false
-          prerelease: false
-          args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: ${{ needs.prepare.outputs.tag }}
+          releaseDraft: true
+          args: --config src-tauri/tauri.release.conf.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Save build verification artifacts
+        if: inputs.validate_only == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ruvie-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, build]
+    if: inputs.validate_only != true
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install signature verifier
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Verify complete updater manifest and publish
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        with:
+          script: |
+            const fs = require('fs');
+            const os = require('os');
+            const path = require('path');
+            const { execFileSync } = require('child_process');
+            const release_id = Number(process.env.RELEASE_ID);
+            const tag = process.env.RELEASE_TAG;
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id });
+            const manifest = assets.find(asset => asset.name === 'latest.json');
+            if (!manifest) throw new Error('Missing latest.json');
+            const response = await github.rest.repos.getReleaseAsset({ ...context.repo, asset_id: manifest.id, headers: { accept: 'application/octet-stream' } });
+            const data = JSON.parse(Buffer.from(response.data).toString());
+            if (data.version !== tag.slice(1)) throw new Error('Updater version does not match release tag');
+            const notes = fs.readFileSync(`releases/${tag}.md`, 'utf8');
+            data.notes = notes;
+            const config = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+            const publicKey = Buffer.from(config.plugins.updater.pubkey, 'base64').toString().trim().split(/\r?\n/).at(-1);
+            const verificationDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruvie-signatures-'));
+            for (const key of ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64', 'linux-x86_64']) {
+              const entry = data.platforms?.[key];
+              if (!entry?.signature || !entry?.url) throw new Error(`Missing signed updater for ${key}`);
+              const asset = assets.find(asset => asset.browser_download_url === entry.url);
+              if (!asset || asset.size === 0 || !entry.url.includes(`/releases/download/${tag}/`)) throw new Error(`Invalid updater download for ${key}`);
+              const payload = await github.rest.repos.getReleaseAsset({ ...context.repo, asset_id: asset.id, headers: { accept: 'application/octet-stream' } });
+              const file = path.join(verificationDir, key);
+              fs.writeFileSync(file, Buffer.from(payload.data));
+              fs.writeFileSync(`${file}.sig`, Buffer.from(entry.signature, 'base64'));
+              execFileSync('minisign', ['-Vm', file, '-P', publicKey, '-x', `${file}.sig`]);
+              core.info(`Verified updater signature for ${key}`);
+            }
+            await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: manifest.id });
+            const updated = Buffer.from(JSON.stringify(data, null, 2));
+            await github.rest.repos.uploadReleaseAsset({ ...context.repo, release_id, name: 'latest.json', data: updated, headers: { 'content-type': 'application/json', 'content-length': updated.length } });
+            await github.rest.repos.updateRelease({ ...context.repo, release_id, body: notes, draft: false, prerelease: false, make_latest: 'true' });

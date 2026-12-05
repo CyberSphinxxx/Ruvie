@@ -841,6 +841,7 @@ export interface PlatformAdapter {
   // GitHub Releases Auto-Updater
   getUpdaterStatus(): Promise<UpdaterConfigStatus>;
   checkForUpdates(): Promise<UpdateCheckResult>;
+  downloadUpdate(): Promise<boolean>;
   installUpdate(): Promise<boolean>;
   restartForUpdate(): Promise<void>;
   onUpdateProgress(cb: (evt: UpdateProgressEvent) => void): Promise<() => void>;

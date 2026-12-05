@@ -1,0 +1,13 @@
+.releases-page { max-width: 900px; min-width: 0; }
+.release-back { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); margin-bottom: 24px; }
+.release-history-heading { font-family: var(--font-display); font-weight: 500; margin-block: 32px 8px; }
+.release-entry { padding-block: 28px; border-bottom: 1px solid var(--border-hairline); overflow-wrap: anywhere; }
+.release-entry:last-child { border-bottom: 0; }
+.release-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--text-secondary); font-size: 13px; }
+.release-entry h2 { font-family: var(--font-display); font-size: 24px; font-weight: 500; margin-block: 12px 20px; }
+.release-notes { max-width: 70ch; line-height: 1.75; overflow-wrap: anywhere; }
+.release-notes h3 { font-size: 16px; font-weight: 600; margin-block: 20px 8px; }
+.release-notes p { margin-block: 8px; color: var(--text-secondary); white-space: pre-wrap; }
+.release-notes ul { padding-inline-start: 20px; margin-block: 8px; color: var(--text-secondary); }
+.release-notes li { padding-inline-start: 4px; margin-block: 8px; }
+.releases-page .header-actions { flex-wrap: wrap; }

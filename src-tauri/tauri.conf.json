@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Ruvie",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.ruvie.app",
   "build": {
     "frontendDist": "../dist",
@@ -15,7 +15,9 @@
       {
         "label": "main",
         "create": false,
-        "onNewWindow": { "action": "deny" },
+        "onNewWindow": {
+          "action": "deny"
+        },
         "title": "Ruvie",
         "width": 1280,
         "height": 800,
@@ -33,7 +35,9 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -49,9 +53,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM2Rjk4NTI2MDQwNTQ5QkMKUldTOFNRVUVKb1g1eG00S3E1UnRYSGVCeXZkVUREYWtlT2RLandQQUUxUzIycVMvYnNWSTB4V0gK",
       "endpoints": [
-        "https://github.com/OWNER/RuvieMoviePlayer/releases/latest/download/latest.json"
+        "https://github.com/CyberSphinxxx/Ruvie/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

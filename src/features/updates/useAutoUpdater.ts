@@ -41,6 +41,11 @@ export interface AutoUpdaterController {
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
+function isEnjoyingMedia() {
+  const path = window.location.pathname;
+  return ['/player/', '/reader/', '/novels/read/', '/stream/'].some((prefix) => path.startsWith(prefix)) || path === '/stream';
+}
+
 export function useAutoUpdater(
   settings: AppSettings,
   options?: { startupDelayMs?: number; enabled?: boolean },
@@ -52,6 +57,7 @@ export function useAutoUpdater(
   const autoInstallRef = useRef(settings.autoInstallUpdates);
   autoInstallRef.current = settings.autoInstallUpdates;
   const installingRef = useRef(false);
+  const downloadedRef = useRef(false);
   const checkVersionRef = useRef(0);
 
   const [state, setState] = useState<AutoUpdaterState>({
@@ -169,6 +175,9 @@ export function useAutoUpdater(
   const installNow = useCallback(
     async (opts?: { autoRestart?: boolean }) => {
       if (installingRef.current) return;
+      // Windows installers exit the app during install, before restartNow can run.
+      // Defer the entire automatic install while someone is watching or reading.
+      if (opts?.autoRestart && isEnjoyingMedia()) return;
       installingRef.current = true;
       let installedOk = false;
       setState((prev) => ({
@@ -180,6 +189,20 @@ export function useAutoUpdater(
         dismissedVersion: null,
       }));
       try {
+        const downloaded = await platform.downloadUpdate();
+        if (!mountedRef.current) return;
+        if (!downloaded) {
+          phaseRef.current = 'up_to_date';
+          setState((prev) => ({ ...prev, phase: 'up_to_date' }));
+          return;
+        }
+        downloadedRef.current = true;
+        if (opts?.autoRestart && isEnjoyingMedia()) {
+          phaseRef.current = 'available';
+          setState((prev) => ({ ...prev, phase: 'available' }));
+          return;
+        }
+        downloadedRef.current = false;
         const installed = await platform.installUpdate();
         if (!mountedRef.current) return;
         if (!installed) {
@@ -190,10 +213,7 @@ export function useAutoUpdater(
         installedOk = true;
         phaseRef.current = 'ready';
         setState((prev) => ({ ...prev, phase: 'ready' }));
-        const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-        const isActivelyWatchingOrReading =
-          pathname.startsWith('/player/') || pathname.startsWith('/novels/read/') || pathname.startsWith('/reader/') || pathname === '/stream' || pathname.startsWith('/stream/');
-        if (opts?.autoRestart && !isActivelyWatchingOrReading) {
+        if (opts?.autoRestart && !isEnjoyingMedia()) {
           await platform.restartForUpdate();
         }
       } catch (err) {
@@ -214,7 +234,7 @@ export function useAutoUpdater(
     async (opts?: { background?: boolean }) => {
       const background = Boolean(opts?.background);
       const isReadyOrInstalling = () =>
-        installingRef.current || phaseRef.current === 'ready';
+        installingRef.current || downloadedRef.current || phaseRef.current === 'ready';
       if (isReadyOrInstalling()) return;
       if (background && typeof navigator !== 'undefined' && !navigator.onLine) {
         return;
@@ -304,6 +324,16 @@ export function useAutoUpdater(
     startupDelayMs,
     checkNow,
   ]);
+
+  useEffect(() => {
+    if (!enabled || !platform.supportsNativeFeatures || !settings.autoCheckUpdates || !settings.autoInstallUpdates) return;
+    const resume = window.setInterval(() => {
+      if (phaseRef.current === 'available' && !isEnjoyingMedia()) {
+        void installNow({ autoRestart: true });
+      }
+    }, 30_000);
+    return () => window.clearInterval(resume);
+  }, [enabled, platform.supportsNativeFeatures, settings.autoCheckUpdates, settings.autoInstallUpdates, installNow]);
 
   const dismissBanner = useCallback(() => {
     setState((prev) => ({

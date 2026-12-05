@@ -311,6 +311,7 @@ export const tauriPlatformAdapter: PlatformAdapter = {
   getUpdaterStatus: () => callCommand<UpdaterConfigStatus>("updater_status"),
   checkForUpdates: () => callCommand<UpdateCheckResult>("updater_check"),
   installUpdate: () => callCommand<boolean>("updater_install"),
+  downloadUpdate: () => callCommand<boolean>("updater_download"),
   restartForUpdate: () => callCommand<void>("updater_restart"),
   async onUpdateProgress(cb) {
     const unlisten = await listen<UpdateProgressEvent>(

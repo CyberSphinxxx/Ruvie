@@ -74,12 +74,21 @@ if (pubkey !== null && (!pubkey || !/^[\x21-\x7e]+$/.test(pubkey))) {
 if (!pubkey) {
   const defaultKeyDir = path.join(os.homedir(), '.tauri');
   generatedKeyPath = args.keyPath ? path.resolve(args.keyPath) : path.join(defaultKeyDir, 'ruvie.key');
+  const relativeKeyPath = path.relative(rootDir, generatedKeyPath);
+  if (!relativeKeyPath.startsWith(`..${path.sep}`) && relativeKeyPath !== '..' && !path.isAbsolute(relativeKeyPath)) {
+    console.error('Signing private keys must be stored outside the repository.');
+    process.exit(1);
+  }
   fs.mkdirSync(path.dirname(generatedKeyPath), { recursive: true });
 
   if (fs.existsSync(`${generatedKeyPath}.pub`)) {
     pubkey = fs.readFileSync(`${generatedKeyPath}.pub`, 'utf8').trim();
     console.log(`Reusing existing public key from ${generatedKeyPath}.pub`);
   } else {
+    if (fs.existsSync(generatedKeyPath)) {
+      console.error('A private key already exists without its public key. Restore its matching public key; do not overwrite it.');
+      process.exit(1);
+    }
     console.log(`Generating new Tauri minisign keypair at ${generatedKeyPath} (outside repo)...`);
     const gen = spawnSync(
       process.execPath,
@@ -102,6 +111,10 @@ const endpoint = `https://github.com/${repoSlug}/releases/latest/download/latest
 
 // Update src-tauri/tauri.conf.json
 const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+if (tauriConf.plugins?.updater?.pubkey && tauriConf.plugins.updater.pubkey !== pubkey) {
+  console.error('This app already trusts a different signing key. Restore the matching private key instead of rotating it.');
+  process.exit(1);
+}
 tauriConf.plugins = tauriConf.plugins || {};
 tauriConf.plugins.updater = {
   ...(tauriConf.plugins.updater || {}),
@@ -141,5 +154,4 @@ console.log(
   '  3. If you set a key password, add secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD as well.',
 );
 console.log('  4. Commit src-tauri/tauri.conf.json (the public key is safe to commit; NEVER commit the private key).');
-console.log('  5. Bump versions in package.json, Cargo.toml, and src-tauri/tauri.conf.json, then push a tag:');
-console.log('       git tag v0.2.0 && git push origin v0.2.0');
+console.log('  5. Ask your agent to make a release, or follow docs/agent-releases.md.');

@@ -2,7 +2,7 @@
 
 Production asset: `public/mascot/rui.png`.
 
-Created with the built-in Image Generation tool on 2026-12-05. This is an original anime-inspired fox character, not a copy of Yorumi’s mascot or any existing franchise character. The delivered PNG preserves the generated alpha channel. Keep the cream, charcoal and coral artwork intact across application themes; theme the surrounding surface and typography through the existing tokens.
+Created with the built-in Image Generation tool on 2026-12-05. This is an original anime-inspired fox character, not a copy of the reference application’s mascot or any existing franchise character. The delivered PNG preserves the generated alpha channel. Keep the cream, charcoal and coral artwork intact across application themes; theme the surrounding surface and typography through the existing tokens.
 
 The character is used as a small sidebar signature, in the Meet Rui panel, in the movie-night picker and in welcoming empty states. It does not interrupt viewing or continuously animate. Decorative copies have empty alternative text; standalone meaningful copies describe Rui as an anime fox cinema companion.
 

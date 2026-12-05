@@ -29,7 +29,7 @@ After adding `.graphifyignore` (excluding binary MPEG-TS `.ts` fixtures, `.toolc
 - **Static Security & Hygiene Scan:**
   - Rust production `.unwrap()` / `panic!` / `todo!` calls: reduced from **`8` → `0`** across `crates/media-core/src` and `src-tauri/src` (only Tauri's startup `.run(...).expect(...)` remains).
   - Frontend `dangerouslySetInnerHTML`, `innerHTML`, `eval(`, `localStorage`, `sessionStorage`, native `<select`, stray `console.log(`: **`0`**.
-  - Workspace `.env*` files: **`0`**. Read-only reference repos (`Yorumi`, `Vibeo`): **`0` dirty lines**.
+  - Workspace `.env*` files: **`0`**. Read-only reference repos (`the reference application`, `Vibeo`): **`0` dirty lines**.
 
 ---
 

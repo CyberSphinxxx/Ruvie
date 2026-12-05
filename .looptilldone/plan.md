@@ -127,7 +127,7 @@ Requirements: R01 R02 R03 R04 R05 R06 R07 R08 R09 R10 R11 R12 R13 R14 R15 R16. P
 Requirements: R12 R15 R17 R18 R19 R20 (regression check on R01–R16).
 
 - [x] **T09.1** | R12 R17 R18 R19 | prerequisites: T08.3 | status: passed | attempts: 1 | last failure: none
-  - Task: Research `heydamir/unslop` (read-only), audit all existing Ruvie pages for vibe-coded patterns and technical jargon, inspect Yorumi UX patterns read-only, and author detailed plan (`docs/ui-overhaul-plan.md`).
+  - Task: Research `heydamir/unslop` (read-only), audit all existing Ruvie pages for vibe-coded patterns and technical jargon, inspect the reference application UX patterns read-only, and author detailed plan (`docs/ui-overhaul-plan.md`).
   - Output: docs/ui-overhaul-plan.md; brief.md (rev 2); tools.md
   - Check: Complete unslop audit, 5-line creative direction, 6-theme specification, and page-by-page plan recorded.
 - [x] **T09.2** | R12 R17 R18 R19 | prerequisites: T09.1 | status: passed | attempts: 1 | last failure: none
@@ -154,7 +154,7 @@ Requirements: R12 R15 R17 R18 R19 R20 R21 R22 R23 R24.
 - [x] **T10.3** | R01–R24 | prerequisites: T10.2 | status: passed | attempts: 1 | last failure: none
   - Task: Run full Rust & frontend suites, rebuild Windows native release binary & NSIS installer, execute two-process cold-restart native WebView2 smoke directly on rebuilt `target/release/ruvie.exe`, and close out all records cleanly.
   - Output: target/release/{ruvie.exe,bundle/nsis/Ruvie_0.1.0_x64-setup.exe}; updated verification.md, release-checklist.md, evidence.md, handoff.md, state.json
-  - Check: All automated tests & native two-restart smoke exit 0; updated SHA-256 checksums recorded; Yorumi & Vibeo repos clean.
+  - Check: All automated tests & native two-restart smoke exit 0; updated SHA-256 checksums recorded; the reference application & Vibeo repos clean.
 
 
 ## Phase 11 — Deep Full-Stack Audit & Graphify Analysis (Brief Revision 4)
@@ -171,7 +171,7 @@ Requirements: R01–R26.
 - [x] **T11.3** | R01–R26 | prerequisites: T11.2 | status: passed | attempts: 2 | last failure: none
   - Task: Rebuild Windows native release + NSIS installer, execute two-process cold-restart native WebView2 smoke directly on rebuilt `target/release/ruvie.exe` (caught & fixed SQLite correlated subquery `ORDER BY` in `list_continue_reading` on attempt 1, re-verified clean on attempt 2), write `docs/deep-audit-report.md`, and close out all records.
   - Output: docs/deep-audit-report.md; rebuilt target/release/{ruvie.exe,bundle/nsis/Ruvie_0.1.0_x64-setup.exe}; updated docs & .looptilldone records
-  - Check: Two-process native restart smoke exits 0 with `restartPersistedOk: true` and `errors: []`; updated SHA-256 checksums recorded; Yorumi & Vibeo repos clean (`0` dirty lines).
+  - Check: Two-process native restart smoke exits 0 with `restartPersistedOk: true` and `errors: []`; updated SHA-256 checksums recorded; the reference application & Vibeo repos clean (`0` dirty lines).
 
 
 ## Phase 12 — Signed GitHub Releases Auto-Updater (Brief Revision 5)
@@ -188,7 +188,7 @@ Requirements: R01–R28.
 - [x] **T12.3** | R01–R28 | prerequisites: T12.2 | status: passed | attempts: 1 | last failure: none
   - Task: Refresh Graphify graph (`1,220` nodes, `2,958` edges, `59` communities), verify 1:1 IPC parity (`55` commands) and `0` Rust prod `.unwrap()` calls, rebuild Windows native release + NSIS installer locally (`npm run tauri:build` without requiring private keys), pass two-process cold-restart native WebView2 smoke (`seed` + `verify_restart`, `errors: []`), and update README/verification/release/LoopTillDone records.
   - Output: target/release/{ruvie.exe,bundle/nsis/Ruvie_0.1.0_x64-setup.exe}; refreshed graphify-out/*; updated README.md, docs/{verification.md,release-checklist.md}, .looptilldone/*
-  - Check: Native two-restart smoke exits 0 with `restartPersistedOk: true` and `errors: []`; updated SHA-256 checksums recorded; `0` `.env` files; `Yorumi` & `Vibeo` `0` dirty lines.
+  - Check: Native two-restart smoke exits 0 with `restartPersistedOk: true` and `errors: []`; updated SHA-256 checksums recorded; `0` `.env` files; `the reference application` & `Vibeo` `0` dirty lines.
 
 
 ## Phase 13 — Video Player Pro & Mihon-Inspired Manga/Manhwa Reader Pro (Brief Revision 6)

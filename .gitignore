@@ -9,6 +9,9 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+*.key
+*.key.pub
+signing-password.txt
 
 # Tauri generated artifacts
 src-tauri/target/

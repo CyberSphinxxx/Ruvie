@@ -8,7 +8,7 @@ Only the player origin Referer and User-Agent are retained for the download requ
 
 The existing downloader validates URLs and redirects, rejects private-network destinations, and supports direct MP4/WebM and bounded, clear HLS VOD. DRM media is excluded from inspection; encrypted HLS, live playlists, and separate external audio/subtitle renditions remain unsupported. If the provider clears resource timings, requires browser cookies, or hides the source, extraction reports an error rather than saving the embed HTML. Start the actual movie and retry, or try another server. An expired queue URL may require clicking Download again in the active player to obtain a fresh source.
 
-The implementation follows the source-to-queue separation used by [Yorumi's downloader](https://github.com/davenarchives/Yorumi/blob/main/src/services/downloadService.ts); provider scraping code was not copied.
+The implementation follows the source-to-queue separation used by the reference application's downloader; provider scraping code was not copied.
 
 ## Verification
 

@@ -33,7 +33,7 @@
   - Watch progress (`3.25s`), manga page progress (`4`), favorite toggle, reordered custom playlist, and custom theme (`sepia`) persistence across full process restart
   - Allowlist JSON export containing zero filesystem paths or credentials
 - [x] **Bundle hygiene & licenses verified:** `npm audit --audit-level=high` (`0` vulnerabilities); all runtime Rust and npm dependencies use permissive licenses (`MIT`, `Apache-2.0`, `ISC`); `ffmpeg-static` (`GPL-3.0-or-later`) is strictly dev-only and excluded from the release bundle.
-- [x] **Security hygiene verified:** Strict CSP, `withGlobalTauri: false`, minimal capabilities, `0` `.env` files in workspace, reference repositories (`Yorumi`, `Vibeo`) untouched (`0` dirty lines).
+- [x] **Security hygiene verified:** Strict CSP, `withGlobalTauri: false`, minimal capabilities, `0` `.env` files in workspace, reference repositories (`the reference application`, `Vibeo`) untouched (`0` dirty lines).
 - [ ] **GitHub repository binding & signing keypair generation:** User runs `npm run updater:setup -- --repo <owner>/<repo>` once, adds `TAURI_SIGNING_PRIVATE_KEY` (+ optional password) to GitHub Actions Secrets, and pushes a `v*` tag to trigger `.github/workflows/release.yml`.
 - [ ] **Interactive NSIS GUI installer execution on clean machine:** Not executed automatically (left to user/QA to avoid modifying host Program Files / Start Menu silently).
 - [ ] **Windows Authenticode signing & release publishing:** Not performed (requires user signing certificate and explicit release authorization).
@@ -45,5 +45,5 @@
 
 - Original implementation authored in `d:\GithubRepository\RuvieMoviePlayer` (MIT).
 - Read-only references verified unmodified:
-  - `Yorumi` (`e28b33b1cefe5714363d619e9ec5d047b66a534f`, MIT)
+  - `the reference application` (`e28b33b1cefe5714363d619e9ec5d047b66a534f`, MIT)
   - `Vibeo` (`9283cf04413a97633a2d8bd3bcadf5ade8f0289b`, MIT)

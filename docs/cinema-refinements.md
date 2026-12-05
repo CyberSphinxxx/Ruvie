@@ -4,14 +4,14 @@ Research and implementation: 2026-12-05. This pass builds on the existing six-th
 
 ## Reference review
 
-Reviewed [Yorumi’s live website](https://yorumi.cloud), its published desktop spotlight image, and the public repository at [e28b33b](https://github.com/davenarchives/Yorumi/tree/e28b33b1cefe5714363d619e9ec5d047b66a534f). The website is a product/marketing site; its screenshots are evidence of presentation, not a live test of the installed Yorumi application.
+Reviewed the reference application’s live website, its published desktop spotlight image, and the public repository at e28b33b. The website is a product/marketing site; its screenshots are evidence of presentation, not a live test of the installed the reference application application.
 
 | Reference | Useful idea | Ruvie implementation |
 | --- | --- | --- |
-| [SpotlightHero](https://github.com/davenarchives/Yorumi/blob/e28b33b1cefe5714363d619e9ec5d047b66a534f/src/features/anime/components/SpotlightHero.tsx) | Large backdrop, useful title context and clear viewing actions. | Stronger cinematic feature, selectable artwork thumbnails, current-slide counter, watchlist action and a shared automatically rotating carousel with pause controls. Title, metadata, artwork and destination change together. |
-| [AnimeCard](https://github.com/davenarchives/Yorumi/blob/e28b33b1cefe5714363d619e9ec5d047b66a534f/src/features/anime/components/AnimeCard.tsx) | Richer title information and a quick watchlist action support browsing. | Quick Look dialogs offer synopsis, runtime, genres, save, viewing and full details without leaving the shelf. The same action is available to keyboard, pointer and touch users. |
-| [LibraryPage](https://github.com/davenarchives/Yorumi/blob/e28b33b1cefe5714363d619e9ec5d047b66a534f/src/pages/LibraryPage.tsx) | Filtering, sorting and different display densities help with larger collections. | Local title/genre search, format filter, recent/title/year sorting, poster/list layouts and genuine saved/in-progress/completed counts. Existing custom playlists stay available. |
-| [Yorumi site](https://yorumi.cloud) | A recognizable mascot gives the product a friendly identity. | Rui is an original anime fox cinema usher with charcoal clothing, cream fur and coral details. Used in the companion panel, movie-night picker and empty states. No reference artwork, branding or character design was copied. |
+| SpotlightHero | Large backdrop, useful title context and clear viewing actions. | Stronger cinematic feature, selectable artwork thumbnails, current-slide counter, watchlist action and a shared automatically rotating carousel with pause controls. Title, metadata, artwork and destination change together. |
+| AnimeCard | Richer title information and a quick watchlist action support browsing. | Quick Look dialogs offer synopsis, runtime, genres, save, viewing and full details without leaving the shelf. The same action is available to keyboard, pointer and touch users. |
+| LibraryPage | Filtering, sorting and different display densities help with larger collections. | Local title/genre search, format filter, recent/title/year sorting, poster/list layouts and genuine saved/in-progress/completed counts. Existing custom playlists stay available. |
+| the reference application site | A recognizable mascot gives the product a friendly identity. | Rui is an original anime fox cinema usher with charcoal clothing, cream fur and coral details. Used in the companion panel, movie-night picker and empty states. No reference artwork, branding or character design was copied. |
 
 The previous [Netflix, Crunchyroll, Apple TV, TMDB and accessibility research](ui-overhaul-research.md) still informs the hierarchy. This pass concentrates on quicker decisions, fewer disruptive page changes and a personal collection that remains useful when it grows. It does not claim an objective superiority score over another product.
 
