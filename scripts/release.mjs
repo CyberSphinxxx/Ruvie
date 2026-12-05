@@ -22,7 +22,7 @@ function versions(root) {
   return { pkg, config, cargo, version };
 }
 
-export function validateRelease(root, { tag, requireSigning = true } = {}) {
+export function validateRelease(root, { tag, requireSigning = true, repository = process.env.GITHUB_REPOSITORY } = {}) {
   const { pkg, config, version } = versions(root);
   if (!stableVersion.test(pkg.version) || config.version !== pkg.version || version !== pkg.version) throw new Error('Release versions must match in package.json, Cargo.toml, and tauri.conf.json.');
   if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match v${version}.`);
@@ -37,7 +37,7 @@ export function validateRelease(root, { tag, requireSigning = true } = {}) {
     const updater = config.plugins?.updater;
     const endpoint = updater?.endpoints?.[0];
     if (!/^https:\/\/github\.com\/(?!OWNER\/)[\w.-]+\/[\w.-]+\/releases\/latest\/download\/latest\.json$/.test(endpoint ?? '')) throw new Error('Configure the GitHub updater feed before releasing.');
-    if (process.env.GITHUB_REPOSITORY && endpoint !== `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/latest/download/latest.json`) throw new Error('Updater feed must point to this GitHub repository.');
+    if (repository && endpoint !== `https://github.com/${repository}/releases/latest/download/latest.json`) throw new Error('Updater feed must point to this GitHub repository.');
     if (!Buffer.from(updater.pubkey ?? '', 'base64').toString().startsWith('untrusted comment:')) throw new Error('Updater signing public key is missing or invalid. Run npm run updater:setup first.');
   }
   return { version, notesPath: `releases/v${version}.md` };

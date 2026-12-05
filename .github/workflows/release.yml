@@ -183,15 +183,20 @@ jobs:
             const publicKey = Buffer.from(config.plugins.updater.pubkey, 'base64').toString().trim().split(/\r?\n/).at(-1);
             const verificationDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruvie-signatures-'));
             for (const key of ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64', 'linux-x86_64']) {
-              const entry = data.platforms?.[key];
+              if (!data.platforms?.[key]) throw new Error(`Missing updater platform ${key}`);
+            }
+            const verifiedUrls = new Set();
+            for (const [key, entry] of Object.entries(data.platforms)) {
               if (!entry?.signature || !entry?.url) throw new Error(`Missing signed updater for ${key}`);
               const asset = assets.find(asset => asset.browser_download_url === entry.url);
               if (!asset || asset.size === 0 || !entry.url.includes(`/releases/download/${tag}/`)) throw new Error(`Invalid updater download for ${key}`);
+              if (verifiedUrls.has(`${entry.url}:${entry.signature}`)) continue;
               const payload = await github.rest.repos.getReleaseAsset({ ...context.repo, asset_id: asset.id, headers: { accept: 'application/octet-stream' } });
-              const file = path.join(verificationDir, key);
+              const file = path.join(verificationDir, String(verifiedUrls.size));
               fs.writeFileSync(file, Buffer.from(payload.data));
               fs.writeFileSync(`${file}.sig`, Buffer.from(entry.signature, 'base64'));
               execFileSync('minisign', ['-Vm', file, '-P', publicKey, '-x', `${file}.sig`]);
+              verifiedUrls.add(`${entry.url}:${entry.signature}`);
               core.info(`Verified updater signature for ${key}`);
             }
             await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: manifest.id });

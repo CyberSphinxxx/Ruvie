@@ -29,7 +29,8 @@ test('prepares matching versions and locks and preserves user-facing notes', (t)
   assert.equal(validateRelease(root, { tag: 'v0.2.0', requireSigning: false }).version, '0.2.0');
   assert.equal(fs.readFileSync(path.join(root, 'releases/v0.2.0.md'), 'utf8'), notes);
   assert.throws(() => validateRelease(root, { tag: 'v0.3.0', requireSigning: false }), /Tag/);
-  assert.throws(() => validateRelease(root), /signing public key/);
+  assert.throws(() => validateRelease(root, { repository: 'acme/ruvie' }), /signing public key/);
+  assert.throws(() => validateRelease(root, { repository: 'different/repository' }), /feed must point/);
   const pkg = path.join(root, 'package.json');
   fs.writeFileSync(pkg, '{"version":"0.3.0"}');
   assert.throws(() => validateRelease(root, { requireSigning: false }), /versions must match/);
