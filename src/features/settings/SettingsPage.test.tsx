@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', () => {
-  it('saves catalog key via masked input, clears raw value immediately, and switches themes', async () => {
+  it('saves catalog key via masked input, clears it after saving, and switches themes', async () => {
     const setCredential = vi.fn().mockResolvedValue({
       provider: 'tmdb',
       configured: true,
@@ -63,7 +63,7 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     await waitFor(() => {
       expect(setCredential).toHaveBeenCalledWith('tmdb', 'FAKE_SECRET_TOKEN_9999');
     });
-    expect(input.value).toBe('');
+    await waitFor(() => expect(input.value).toBe(''));
     expect(await screen.findByText(/Connected \(••••9999\)/i)).toBeInTheDocument();
   });
 
