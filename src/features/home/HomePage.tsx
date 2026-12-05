@@ -245,7 +245,7 @@ export const HomePage: React.FC = () => {
       </nav>
       {loading ? (
         <div
-          className="feature-skeleton skeleton-card"
+          className="feature-hero spotlight feature-loading"
           aria-label="Loading your screening room"
           aria-busy="true"
         />

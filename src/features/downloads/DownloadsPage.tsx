@@ -1,5 +1,6 @@
+import { DownloadButton } from "./DownloadButton";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Download,
@@ -35,6 +36,7 @@ const TABS: Array<{ id: 'all' | 'active' | 'completed' | 'failed'; label: string
 
 export const DownloadsPage: React.FC = () => {
   const platform = getPlatform();
+  const navigate = useNavigate();
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [speeds, setSpeeds] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
@@ -144,6 +146,17 @@ export const DownloadsPage: React.FC = () => {
     }
   };
 
+  const playOffline = async (job: DownloadJob) => {
+    const details = await platform.getMediaDetails(job.mediaItemId);
+    const path = job.managedRelPath?.replace(/\\/g, "/");
+    const source = details.sources.find((item) => item.isManaged && item.allowPlay && !item.fileMissing &&
+      (item.episodeId ?? null) === (job.episodeId ?? null) &&
+      (item.chapterId ?? null) === (job.chapterId ?? null) &&
+      path && item.locator.replace(/\\/g, "/").endsWith(`/${path}`));
+    if (!source) throw new Error('The saved copy is missing. Retry the download or open the title to check its sources.');
+    navigate(`/${job.jobKind === 'manga_chapter' ? 'reader' : 'player'}/${source.id}`);
+  };
+
   const countFor = (tab: 'all' | 'active' | 'completed' | 'failed') => {
     if (tab === 'all') return jobs.length;
     if (tab === 'active') {
@@ -195,6 +208,7 @@ export const DownloadsPage: React.FC = () => {
             <RefreshCw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
             Refresh
           </button>
+          <DownloadButton label="New download" onQueued={() => void loadJobs(true)} />
         </div>
       </div>
 
@@ -235,8 +249,8 @@ export const DownloadsPage: React.FC = () => {
           </div>
           <h2>No downloads here</h2>
           <p>
-            When a web video or manga chapter allows offline copies, open its title page and choose
-            Save offline to download it here.
+            Choose New download to save a video link, or choose Download on a title or player.
+            Completed copies are available here for offline playback.
           </p>
         </div>
       ) : (
@@ -282,6 +296,11 @@ export const DownloadsPage: React.FC = () => {
                   </div>
 
                   <div className="header-actions">
+                    {job.state === 'completed' && <button type="button" className="btn btn-primary btn-sm"
+                      disabled={busyJobIds.has(job.id)} aria-label={`Play offline ${job.title}`}
+                      onClick={() => void runAction(job.id, () => playOffline(job))}>
+                      <Play size={14} aria-hidden="true" />{job.jobKind === 'manga_chapter' ? 'Read offline' : 'Play offline'}
+                    </button>}
                     {(job.state === 'downloading' || job.state === 'queued') && (
                       <button
                         type="button"

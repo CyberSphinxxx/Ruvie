@@ -12,6 +12,11 @@ describe('stream provider boundary', () => {
       .toBe('https://vidsrc.to/embed/movie/603');
   });
 
+  it('enables continuous provider playback when automatic next episodes are enabled', () => {
+    expect(buildEmbedUrl('vidsrc', { mediaType: 'tv', id: '1399', season: 2, episode: 1 }, 0, true))
+      .toBe('https://vidsrc.sh/embed/tv/1399/2/1?autoplay=0&autonext=1');
+  });
+
   it.each(['https://evil.example', '../603', '603?x=1', '0', 'NaN', 'tt123', '603/1'])('rejects malformed IDs: %s', (id) => {
     expect(() => validateTarget({ mediaType: 'movie', id })).toThrow();
   });

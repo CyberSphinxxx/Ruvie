@@ -140,6 +140,6 @@ mod tests {
         assert!(core.paths.downloads_dir.is_dir());
         assert!(core.paths.manga_cache_dir.is_dir());
         assert!(core.paths.subtitle_cache_dir.is_dir());
-        assert_eq!(core.db.schema_version(), 4);
+        assert_eq!(core.db.schema_version(), 5);
     }
 }

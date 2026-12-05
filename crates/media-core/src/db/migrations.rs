@@ -303,6 +303,11 @@ CREATE TABLE novel_progress (
 );
 "#,
     },
+    Migration {
+        version: 5,
+        name: "player_download_request_context",
+        sql: "ALTER TABLE downloads ADD COLUMN request_context TEXT NOT NULL DEFAULT '{}';",
+    },
 ];
 
 #[cfg(test)]

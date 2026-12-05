@@ -202,13 +202,6 @@ input:focus-visible {
   font-size: 0.625rem;
   margin-top: 4px;
 }
-.theme-trigger {
-  border: 1px solid var(--border-hairline);
-  padding: 9px 12px;
-  height: 42px;
-  font-size: 0.75rem;
-  background: var(--bg-surface);
-}
 .ruvie-topbar {
   padding: 0 40px;
   gap: 24px;
@@ -1365,10 +1358,6 @@ input:focus-visible {
   }
   .ruvie-sidebar-footer {
     padding-top: 12px;
-  }
-  .theme-trigger {
-    justify-content: center;
-    padding: 0;
   }
   .ruvie-content {
     padding: 28px 24px;

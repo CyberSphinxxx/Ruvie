@@ -15,3 +15,28 @@ pub async fn streaming_prepare(
         .prepare_stream(&media_item_id, season, episode)
         .map_err(ApiError::from)
 }
+
+#[tauri::command]
+pub async fn streaming_options(
+    tmdb_id: String,
+    season: i32,
+    state: State<'_, AppState>,
+) -> Result<ruvie_core::providers::tmdb::StreamOptions, ApiError> {
+    state
+        .tmdb
+        .stream_options(&tmdb_id, season)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn movie_collection(
+    tmdb_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<ruvie_core::providers::tmdb::MovieCollection>, ApiError> {
+    state
+        .tmdb
+        .movie_collection(&tmdb_id)
+        .await
+        .map_err(ApiError::from)
+}

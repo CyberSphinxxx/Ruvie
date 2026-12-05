@@ -32,6 +32,7 @@ interface SmokeReport {
   exportAllowlistOk: boolean;
   restartPersistedOk: boolean;
   errors: string[];
+  playerExtractionOk?: boolean;
 }
 
 async function testVideoElement(
@@ -223,6 +224,27 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
     restartPersistedOk: false,
     errors: [],
   };
+
+  if (cfg.phase === 'extraction') {
+    const frame = document.createElement('iframe');
+    frame.src = 'http://127.0.0.1:8299/extraction.html';
+    document.body.appendChild(frame);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('Extraction fixture did not become ready')), 15000);
+        const ready = (event: MessageEvent) => {
+          if (event.source === frame.contentWindow && event.origin === 'http://127.0.0.1:8299' && event.data === 'fixture-video-ready') {
+            window.removeEventListener('message', ready); clearTimeout(timer); resolve();
+          }
+        };
+        window.addEventListener('message', ready);
+      });
+      report.playerExtractionOk = await invoke<boolean>('smoke_inspect_player');
+    } catch (error) { report.errors.push(String(error)); }
+    frame.remove();
+    await invoke('smoke_submit_report', { report });
+    return;
+  }
 
   try {
     await platform.getAppInfo();

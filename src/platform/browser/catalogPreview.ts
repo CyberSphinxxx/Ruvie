@@ -8,6 +8,8 @@ import {
   type LibraryEntry,
   type WatchProgress,
   type Episode,
+  type StreamOptions,
+  type MovieCollection,
 } from "../contracts";
 
 interface TmdbTitle {
@@ -401,4 +403,18 @@ export async function previewContinueWatching(limit = 20) {
         },
       ];
     });
+}
+
+export async function previewStreamOptions(tmdbId: string, season: number): Promise<StreamOptions> {
+  if (!hasLivePreview()) {
+    throw new Error("Episode lists require the live catalog.");
+  }
+  return liveMetadata<StreamOptions>({ op: "streamOptions", tmdbId, season });
+}
+
+export async function previewMovieCollection(tmdbId: string): Promise<MovieCollection | null> {
+  if (!hasLivePreview()) throw new Error("Collections require the live catalog.");
+  const result = await liveMetadata<MovieCollection | null>({ op: "movieCollection", tmdbId });
+  result?.items.forEach((item) => liveItems.set(item.id, item));
+  return result;
 }

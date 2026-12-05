@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DiscoverPage } from './DiscoverPage';
 import {
@@ -14,6 +14,59 @@ afterEach(() => {
 });
 
 describe('DiscoverPage moods, offline vs info-only clarity, and humanized auth guidance (T02.4 / R19)', () => {
+  it('keeps the same spotlight and slide across moods, genre changes, and empty results', async () => {
+    const item = { id: 'spotlight', title: 'Spotlight Film', kind: 'movie', genres: [], backdropUrl: '/backdrop.jpg', posterUrl: null, origin: 'tmdb' };
+    const browseCatalog = vi.fn().mockImplementation(async (query) => ({
+      items: query.mood || query.genre ? [] : [item], page: query.page ?? 1, totalPages: 2, totalResults: query.mood || query.genre ? 0 : 1, provider: 'tmdb',
+    }));
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, browseCatalog,
+      listMoods: vi.fn().mockResolvedValue([
+        { id: 'energy', label: 'High energy', description: 'Action genres', genres: ['Action'] },
+        { id: 'cozy', label: 'Cozy and light', description: 'Comedy genres', genres: ['Comedy'] },
+      ]),
+    });
+    const { container } = render(<MemoryRouter initialEntries={['/movies?catalog=tmdb']}>
+      <DiscoverPage kind="movie" title="Movies" subtitle="Your films and optional online movie catalog" />
+    </MemoryRouter>);
+    const carousel = await screen.findByRole('region', { name: 'In the spotlight' });
+    const slide = within(carousel).getByRole('heading', { name: 'Spotlight Film' });
+    expect(container.querySelector('.page-header')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add web link' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add video' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'High energy' }));
+    await screen.findByRole('heading', { name: 'Nothing here yet' });
+    expect(screen.getByRole('region', { name: 'In the spotlight' })).toBe(carousel);
+    expect(within(carousel).getByRole('heading', { name: 'Spotlight Film' })).toBe(slide);
+    fireEvent.click(screen.getByRole('button', { name: 'Cozy and light' }));
+    await waitFor(() => expect(browseCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ mood: 'cozy' }), 'tmdb'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Genre filter' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Comedy' }));
+    await waitFor(() => expect(browseCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ genre: 'Comedy' }), 'tmdb'));
+    expect(screen.getByRole('region', { name: 'In the spotlight' })).toBe(carousel);
+    expect(within(carousel).getByRole('heading', { name: 'Spotlight Film' })).toBe(slide);
+    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+    await waitFor(() => expect(browseCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }), 'tmdb'));
+    expect(screen.getByRole('region', { name: 'In the spotlight' })).toBe(carousel);
+  });
+
+  it('reserves spotlight geometry during initial loading and keeps it mounted during refresh', async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const browseCatalog = vi.fn().mockReturnValueOnce(pending).mockReturnValueOnce(new Promise(() => {}));
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, browseCatalog });
+    render(<MemoryRouter initialEntries={['/movies?catalog=local']}>
+      <DiscoverPage kind="movie" title="Movies" subtitle="Test movies" />
+    </MemoryRouter>);
+    expect(screen.getByLabelText('Loading spotlight')).toHaveClass('feature-hero', 'spotlight', 'feature-hero-compact');
+    await act(async () => { finish({ items: [{ id: 'film', title: 'Test Film', kind: 'movie', genres: [], backdropUrl: '/backdrop.jpg', posterUrl: null, origin: 'tmdb' }], page: 1, totalPages: 1, totalResults: 1, provider: 'local' }); });
+    const spotlight = await screen.findByRole('region', { name: 'In the spotlight' });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Sort order' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Release year' }));
+    await waitFor(() => expect(browseCatalog).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('region', { name: 'In the spotlight' })).toBe(spotlight);
+    expect(screen.queryByLabelText('Loading spotlight')).not.toBeInTheDocument();
+  });
+
   it('distinguishes offline playable vs info-only cards and shows plain genre mood filter', async () => {
     const browseCatalog = vi.fn().mockResolvedValue({
       items: [

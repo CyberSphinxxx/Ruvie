@@ -42,6 +42,8 @@ pub struct SmokePlaybackReport {
     pub export_allowlist_ok: bool,
     pub restart_persisted_ok: bool,
     pub errors: Vec<String>,
+    #[serde(default)]
+    pub player_extraction_ok: bool,
 }
 
 /// Only active when launched by a local verification harness with `RUVIE_SMOKE_FIXTURES_DIR`
@@ -117,4 +119,24 @@ pub async fn smoke_submit_report(
         app.exit(0);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn smoke_inspect_player(window: tauri::WebviewWindow) -> Result<bool, ApiError> {
+    let frame_url = std::env::var("RUVIE_SMOKE_FRAME_URL").map_err(|_| {
+        ruvie_core::error::CoreError::InvalidInput("Smoke fixture not configured".into())
+    })?;
+    let url = url::Url::parse(&frame_url)
+        .map_err(|_| ruvie_core::error::CoreError::InvalidInput("Invalid smoke fixture".into()))?;
+    #[cfg(windows)]
+    {
+        crate::player_extraction::smoke_inspect(&window, &url)
+            .await
+            .map_err(ApiError::from)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, url);
+        Ok(false)
+    }
 }

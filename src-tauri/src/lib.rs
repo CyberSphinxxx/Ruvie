@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod media;
+mod player_extraction;
 pub mod state;
 
 use state::AppState;
@@ -59,6 +60,8 @@ macro_rules! build_invoke_handler {
             commands::novels::novels_progress_save,
             commands::sources::source_list,
             commands::streaming::streaming_prepare,
+            commands::streaming::streaming_options,
+            commands::streaming::movie_collection,
             commands::sources::source_add_authorized,
             commands::sources::media_import_video,
             commands::sources::media_attach_subtitle,
@@ -75,6 +78,7 @@ macro_rules! build_invoke_handler {
             commands::playback::media_save_png_export,
             commands::playback::window_set_always_on_top,
             commands::downloads::download_enqueue,
+            commands::downloads::download_player,
             commands::downloads::download_list,
             commands::downloads::download_pause,
             commands::downloads::download_resume,
@@ -123,6 +127,7 @@ fn attach_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
     {
         builder.invoke_handler(build_invoke_handler!(
             commands::smoke::smoke_get_config,
+            commands::smoke::smoke_inspect_player,
             commands::smoke::smoke_submit_report,
         ))
     }

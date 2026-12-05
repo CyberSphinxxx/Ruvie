@@ -68,6 +68,35 @@ pub async fn download_direct_streaming<F>(
 where
     F: FnMut(TransferProgressUpdate),
 {
+    download_direct_streaming_with_headers(
+        client,
+        url,
+        dest_path,
+        prior_etag,
+        prior_last_modified,
+        policy,
+        control_rx,
+        on_progress,
+        &[],
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn download_direct_streaming_with_headers<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest_path: &Path,
+    prior_etag: Option<&str>,
+    prior_last_modified: Option<&str>,
+    policy: UrlPolicy,
+    control_rx: &mut watch::Receiver<ControlSignal>,
+    on_progress: F,
+    request_headers: &[(HeaderName, HeaderValue)],
+) -> CoreResult<DirectTransferExit>
+where
+    F: FnMut(TransferProgressUpdate),
+{
     download_direct_streaming_inner(
         client,
         url,
@@ -78,6 +107,7 @@ where
         control_rx,
         on_progress,
         true,
+        request_headers,
     )
     .await
 }
@@ -93,6 +123,7 @@ async fn download_direct_streaming_inner<F>(
     control_rx: &mut watch::Receiver<ControlSignal>,
     mut on_progress: F,
     allow_restart: bool,
+    request_headers: &[(HeaderName, HeaderValue)],
 ) -> CoreResult<DirectTransferExit>
 where
     F: FnMut(TransferProgressUpdate),
@@ -125,7 +156,7 @@ where
         ControlSignal::Run => {}
     }
 
-    let mut headers: Vec<(HeaderName, HeaderValue)> = Vec::new();
+    let mut headers = request_headers.to_vec();
     let attempting_resume = existing_len > 0;
     if attempting_resume {
         if let Ok(val) = HeaderValue::from_str(&format!("bytes={}-", existing_len)) {
@@ -223,8 +254,16 @@ where
                 }
                 // Validator changed or server range didn't match our offset -> safe clean restart
                 let _ = tokio::fs::remove_file(&part_path).await;
-                return restart_from_zero(client, url, dest_path, policy, control_rx, on_progress)
-                    .await;
+                return restart_from_zero(
+                    client,
+                    url,
+                    dest_path,
+                    policy,
+                    control_rx,
+                    on_progress,
+                    request_headers,
+                )
+                .await;
             }
             let total = parsed_cr
                 .and_then(|(_, tot)| tot)
@@ -274,8 +313,16 @@ where
                 ));
             }
             let _ = tokio::fs::remove_file(&part_path).await;
-            return restart_from_zero(client, url, dest_path, policy, control_rx, on_progress)
-                .await;
+            return restart_from_zero(
+                client,
+                url,
+                dest_path,
+                policy,
+                control_rx,
+                on_progress,
+                request_headers,
+            )
+            .await;
         }
         401 | 403 => {
             return Err(CoreError::AuthRequired(format!(
@@ -453,6 +500,7 @@ async fn restart_from_zero<F>(
     policy: UrlPolicy,
     control_rx: &mut watch::Receiver<ControlSignal>,
     on_progress: F,
+    request_headers: &[(HeaderName, HeaderValue)],
 ) -> CoreResult<DirectTransferExit>
 where
     F: FnMut(TransferProgressUpdate),
@@ -467,6 +515,7 @@ where
         control_rx,
         on_progress,
         false,
+        request_headers,
     ))
     .await
 }

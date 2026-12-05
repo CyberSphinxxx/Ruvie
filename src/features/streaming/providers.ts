@@ -29,7 +29,7 @@ export function validateTarget(target: StreamTarget): StreamTarget {
   return { mediaType: 'movie', id };
 }
 
-export function buildEmbedUrl(providerId: StreamProviderId, target: StreamTarget, startAt = 0): string {
+export function buildEmbedUrl(providerId: StreamProviderId, target: StreamTarget, startAt = 0, autoNext = false): string {
   const provider = STREAM_PROVIDERS.find((p) => p.id === providerId);
   if (!provider) throw new Error('Unknown streaming provider.');
   const clean = validateTarget(target);
@@ -39,8 +39,8 @@ export function buildEmbedUrl(providerId: StreamProviderId, target: StreamTarget
   const url = new URL(path, provider.origin);
   if (provider.events) {
     url.searchParams.set('autoplay', '0');
-    // Ruvie owns episode selection; provider auto-next would desynchronize progress.
-    if (clean.mediaType === 'tv') url.searchParams.set('autonext', '0');
+    // Keep the same player alive for continuous playback; Ruvie follows verified completion events.
+    if (clean.mediaType === 'tv') url.searchParams.set('autonext', autoNext ? '1' : '0');
     if (Number.isFinite(startAt) && startAt > 0) url.searchParams.set('startAt', String(Math.floor(startAt)));
   }
   return url.href;

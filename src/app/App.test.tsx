@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from './App';
 
 describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
-  it('renders plain-language navigation, calm empty screening room, and working sidebar theme picker', async () => {
+  it('renders plain-language navigation, calm empty screening room, and appearance controls in Settings', async () => {
     render(<App />);
     expect(screen.getByText('Ruvie')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Movies' }).length).toBeGreaterThan(0);
@@ -14,9 +14,10 @@ describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
       await screen.findByText(/Make room for/i),
     ).toBeInTheDocument();
 
-    // Verify scalable theme switching directly from the sidebar footer
-    fireEvent.click(screen.getByRole('button', { name: /Change theme/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Celluloid Sepia' }));
-    expect(document.documentElement.dataset.theme).toBe('sepia');
+    // Appearance changes are available through Settings only.
+    expect(screen.queryByRole('button', { name: /Change theme/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Celluloid Sepia/i }));
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('sepia'));
   });
 });

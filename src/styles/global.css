@@ -59,6 +59,11 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* Keep the shell width stable between short pages, loading states and long lists. */
+html {
+  scrollbar-gutter: stable;
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -276,8 +281,7 @@ textarea {
     color var(--dur-fast) var(--ease-out);
 }
 
-.ruvie-nav-label,
-.theme-trigger-label {
+.ruvie-nav-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -322,8 +326,7 @@ textarea {
   color: var(--text-primary);
 }
 
-.ruvie-nav-link:focus-visible,
-.theme-trigger:focus-visible {
+.ruvie-nav-link:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -336,7 +339,7 @@ textarea {
   color: var(--accent);
 }
 
-/* Sidebar Theme Switcher Footer */
+/* Sidebar Footer */
 .ruvie-sidebar-footer {
   position: relative;
   margin-top: 12px;
@@ -344,50 +347,7 @@ textarea {
   border-top: 1px solid var(--border-hairline);
 }
 
-.theme-trigger {
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: var(--r-md);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  font-size: 13px;
-  overflow: hidden;
-  white-space: nowrap;
-  transition: background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
-}
-
-.theme-trigger:hover {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-}
-
-.theme-swatch-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--border-control);
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.theme-swatch-dot-accent {
-  width: 6px;
-  height: 6px;
-  border-radius: 1px;
-}
-
-/* Unified Floating Popover Menu (Theme Switcher + Quick-Add Menu) */
+/* Floating Quick-Add Menu */
 .floating-popover {
   background: var(--bg-popover);
   border: 1px solid var(--border-strong);
@@ -2977,8 +2937,7 @@ textarea {
   .ruvie-brand-name,
   .ruvie-nav-heading,
   .ruvie-nav-label,
-  .ruvie-nav-count,
-  .theme-trigger-label {
+  .ruvie-nav-count {
     display: none;
   }
 
@@ -2987,8 +2946,7 @@ textarea {
     padding: 4px 0 16px;
   }
 
-  .ruvie-nav-link,
-  .theme-trigger {
+  .ruvie-nav-link {
     justify-content: center;
     padding: 0;
   }

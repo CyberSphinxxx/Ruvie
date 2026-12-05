@@ -84,7 +84,32 @@ pub async fn download_clear_hls_vod<F>(
     dest_dir: &Path,
     policy: UrlPolicy,
     control_rx: &mut watch::Receiver<ControlSignal>,
+    on_progress: F,
+) -> CoreResult<HlsDownloadExit>
+where
+    F: FnMut(HlsProgressUpdate),
+{
+    download_clear_hls_vod_with_headers(
+        client,
+        manifest_url,
+        dest_dir,
+        policy,
+        control_rx,
+        on_progress,
+        &[],
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn download_clear_hls_vod_with_headers<F>(
+    client: &reqwest::Client,
+    manifest_url: &str,
+    dest_dir: &Path,
+    policy: UrlPolicy,
+    control_rx: &mut watch::Receiver<ControlSignal>,
     mut on_progress: F,
+    request_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
 ) -> CoreResult<HlsDownloadExit>
 where
     F: FnMut(HlsProgressUpdate),
@@ -92,7 +117,7 @@ where
     tokio::fs::create_dir_all(dest_dir).await?;
 
     let (resolved_url, manifest_text) = match run_with_control(
-        fetch_validated_manifest(client, manifest_url, policy),
+        fetch_validated_manifest(client, manifest_url, policy, request_headers),
         control_rx,
     )
     .await?
@@ -131,7 +156,7 @@ where
             .join(&variant_rel)
             .map_err(|_| CoreError::InvalidInput("Invalid HLS variant URL".to_string()))?;
         match run_with_control(
-            fetch_validated_manifest(client, variant_abs.as_str(), policy),
+            fetch_validated_manifest(client, variant_abs.as_str(), policy, request_headers),
             control_rx,
         )
         .await?
@@ -265,9 +290,13 @@ where
         let local_name_ref = local_name.clone();
         let bytes = match run_with_control(
             async {
-                let (_, resp) =
-                    safe_get_streaming_with_redirects(client, seg_url.as_str(), policy, &[])
-                        .await?;
+                let (_, resp) = safe_get_streaming_with_redirects(
+                    client,
+                    seg_url.as_str(),
+                    policy,
+                    request_headers,
+                )
+                .await?;
                 if !resp.status().is_success() {
                     return Err(CoreError::SourceUnavailable(format!(
                         "HLS segment '{}' returned HTTP {}",
@@ -340,8 +369,9 @@ async fn fetch_validated_manifest(
     client: &reqwest::Client,
     url: &str,
     policy: UrlPolicy,
+    request_headers: &[(reqwest::header::HeaderName, reqwest::header::HeaderValue)],
 ) -> CoreResult<(Url, String)> {
-    let (final_url, resp) = safe_get_with_redirects(client, url, policy, &[]).await?;
+    let (final_url, resp) = safe_get_with_redirects(client, url, policy, request_headers).await?;
     if !resp.status().is_success() {
         return Err(CoreError::SourceUnavailable(format!(
             "HLS manifest returned HTTP {}",
@@ -414,6 +444,53 @@ mod tests {
     use crate::error::ErrorCode;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn player_headers_reach_master_variant_and_segments() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for index in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = vec![0u8; 8192];
+                let count = socket.read(&mut bytes).await.unwrap();
+                let request = String::from_utf8_lossy(&bytes[..count]).to_lowercase();
+                assert!(request.contains("referer: https://player.example/"));
+                let body = match index {
+                    0 => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmedia.m3u8\n",
+                    1 => {
+                        "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n"
+                    }
+                    _ => "test segment",
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let (_send, mut control) = watch::channel(ControlSignal::Run);
+        let headers = vec![(
+            reqwest::header::REFERER,
+            reqwest::header::HeaderValue::from_static("https://player.example/"),
+        )];
+        let result = download_clear_hls_vod_with_headers(
+            &reqwest::Client::new(),
+            &format!("http://{addr}/master.m3u8"),
+            temp.path(),
+            UrlPolicy::loopback_for_tests(),
+            &mut control,
+            |_| {},
+            &headers,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(result, HlsDownloadExit::Completed { .. }));
+        server.await.unwrap();
+    }
 
     #[test]
     fn select_best_variant_parses_bandwidth_with_quoted_attributes() {

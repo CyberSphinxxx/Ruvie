@@ -163,7 +163,6 @@ button.text-link:hover {
 .is-sidebar-collapsed .ruvie-brand-name,
 .is-sidebar-collapsed .ruvie-nav-label,
 .is-sidebar-collapsed .ruvie-nav-heading,
-.is-sidebar-collapsed .theme-trigger-label,
 .is-sidebar-collapsed .rui-companion > span,
 .is-sidebar-collapsed .rui-companion > svg {
   display: none;
@@ -175,7 +174,6 @@ button.text-link:hover {
 .is-sidebar-collapsed .ruvie-nav-icon {
   width: 22px;
 }
-.is-sidebar-collapsed .theme-trigger,
 .is-sidebar-collapsed .rui-companion {
   justify-content: center;
   padding-inline: 0;
@@ -194,8 +192,7 @@ button.text-link:hover {
     --rail-width: 220px;
   }
   .ruvie-shell:not(.is-sidebar-collapsed) .ruvie-brand-name,
-  .ruvie-shell:not(.is-sidebar-collapsed) .ruvie-nav-label,
-  .ruvie-shell:not(.is-sidebar-collapsed) .theme-trigger-label {
+  .ruvie-shell:not(.is-sidebar-collapsed) .ruvie-nav-label {
     display: inline;
   }
   .ruvie-shell:not(.is-sidebar-collapsed) .ruvie-nav-heading {
@@ -884,3 +881,23 @@ button.text-link:hover {
     display: none;
   }
 }
+
+/* Route changes fade in place. Async content cannot re-anchor the document. */
+.ruvie-content { overflow-anchor: none; }
+.route-content { min-width: 0; animation: route-content-in 140ms ease-out; }
+@keyframes route-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.feature-loading { background: var(--bg-surface); }
+@media (prefers-reduced-motion: reduce) {
+  .route-content { animation: none; }
+}
+:root[data-reduced-motion="true"] .route-content { animation: none; }
+
+.download-dialog { width: min(560px, calc(100vw - 32px)); padding: 28px; }
+.download-dialog form { display: grid; gap: 16px; }
+.download-dialog .form-field { display: grid; gap: 7px; }
+.download-dialog .form-field input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
+.download-dialog .ruvie-select { width: 100%; }
+.download-dialog h2 { margin-top: 0; padding-inline-end: 32px; }

@@ -79,6 +79,67 @@ struct TmdbDetailResponse {
     genres: Vec<TmdbGenreObj>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamSeason {
+    #[serde(alias = "season_number")]
+    pub season_number: i32,
+    pub name: String,
+    #[serde(alias = "episode_count")]
+    pub episode_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamEpisode {
+    #[serde(alias = "episode_number")]
+    pub episode_number: i32,
+    #[serde(alias = "name")]
+    pub title: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOptions {
+    pub seasons: Vec<StreamSeason>,
+    pub episodes: Vec<StreamEpisode>,
+}
+
+#[derive(Deserialize)]
+struct TmdbSeasons {
+    seasons: Vec<StreamSeason>,
+}
+
+#[derive(Deserialize)]
+struct TmdbEpisodes {
+    episodes: Vec<StreamEpisode>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MovieCollection {
+    pub id: u64,
+    pub name: String,
+    pub items: Vec<MediaItem>,
+}
+
+#[derive(Deserialize)]
+struct MovieCollectionRef {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct MovieCollectionLookup {
+    belongs_to_collection: Option<MovieCollectionRef>,
+}
+
+#[derive(Deserialize)]
+struct TmdbCollection {
+    id: u64,
+    name: String,
+    #[serde(default)]
+    parts: Vec<TmdbRawItem>,
+}
+
 pub struct TmdbMetadataProvider {
     credentials: Arc<CredentialService>,
     db: Arc<Database>,
@@ -311,6 +372,81 @@ impl TmdbMetadataProvider {
         })
     }
 
+    /// Fetch menus on demand, reusing the credential-safe metadata client and cache.
+    pub async fn stream_options(&self, tmdb_id: &str, season: i32) -> CoreResult<StreamOptions> {
+        if tmdb_id.is_empty()
+            || tmdb_id.len() > 12
+            || !tmdb_id.bytes().all(|b| b.is_ascii_digit())
+            || tmdb_id.starts_with('0')
+            || !(0..=999).contains(&season)
+        {
+            return Err(CoreError::InvalidInput("Invalid series or season.".into()));
+        }
+        let show_path = format!("/tv/{tmdb_id}?language=en-US");
+        let season_path = format!("/tv/{tmdb_id}/season/{season}?language=en-US");
+        let (mut show, mut selected) = tokio::try_join!(
+            self.fetch_json::<TmdbSeasons>(&show_path),
+            self.fetch_json::<TmdbEpisodes>(&season_path),
+        )?;
+        show.seasons
+            .retain(|s| (0..=999).contains(&s.season_number) && s.episode_count > 0);
+        show.seasons.sort_by_key(|s| s.season_number);
+        selected
+            .episodes
+            .retain(|e| (1..=9999).contains(&e.episode_number));
+        selected.episodes.sort_by_key(|e| e.episode_number);
+        Ok(StreamOptions {
+            seasons: show.seasons,
+            episodes: selected.episodes,
+        })
+    }
+
+    pub async fn movie_collection(&self, tmdb_id: &str) -> CoreResult<Option<MovieCollection>> {
+        if tmdb_id.is_empty()
+            || tmdb_id.len() > 12
+            || tmdb_id.starts_with('0')
+            || !tmdb_id.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(CoreError::InvalidInput(
+                "Invalid TMDB movie identifier".into(),
+            ));
+        }
+        let movie: MovieCollectionLookup = self
+            .fetch_json(&format!("/movie/{tmdb_id}?language=en-US"))
+            .await?;
+        let Some(collection) = movie.belongs_to_collection else {
+            return Ok(None);
+        };
+        let mut raw: TmdbCollection = self
+            .fetch_json(&format!("/collection/{}?language=en-US", collection.id))
+            .await?;
+        // Undated entries follow dated films; ties have a stable ordering.
+        raw.parts.sort_by(|a, b| {
+            let date = |item: &TmdbRawItem| {
+                item.release_date
+                    .clone()
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_else(|| "9999-12-31".into())
+            };
+            date(a).cmp(&date(b)).then(a.id.cmp(&b.id))
+        });
+        let mut items = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for part in raw.parts {
+            if !seen.insert(part.id) {
+                continue;
+            }
+            if let Some(item) = self.normalize_and_upsert(part, MediaKind::Movie)? {
+                items.push(item);
+            }
+        }
+        Ok(Some(MovieCollection {
+            id: raw.id,
+            name: raw.name,
+            items,
+        }))
+    }
+
     pub async fn fetch_details(&self, tmdb_id: &str, kind: MediaKind) -> CoreResult<MediaItem> {
         if kind == MediaKind::Manga {
             return Err(CoreError::InvalidInput(
@@ -531,6 +667,110 @@ mod tests {
     use crate::error::ErrorCode;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn movie_collections_normalize_release_order_and_handle_standalone_films() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let creds = Arc::new(CredentialService::new(
+            Arc::new(MemoryTestVault::new()),
+            db.clone(),
+        ));
+        creds
+            .set_credential("tmdb", "FAKE_TEST_KEY_0001".into())
+            .unwrap();
+        db.set_cache_entry(
+            "tmdb:v1:/movie/100?language=en-US",
+            "tmdb",
+            r#"{"belongs_to_collection":{"id":10}}"#,
+            900,
+        )
+        .unwrap();
+        db.set_cache_entry(
+            "tmdb:v1:/movie/101?language=en-US",
+            "tmdb",
+            r#"{"belongs_to_collection":null}"#,
+            900,
+        )
+        .unwrap();
+        db.set_cache_entry("tmdb:v1:/collection/10?language=en-US", "tmdb", r#"{"id":10,"name":"Test Collection","parts":[{"id":102,"title":"Sequel","release_date":"2020-01-01"},{"id":103,"title":"Future Film","release_date":""},{"id":100,"title":"Original","release_date":"2010-01-01"},{"id":100,"title":"Duplicate"}]}"#, 900).unwrap();
+        let provider =
+            TmdbMetadataProvider::with_base_url(creds, db.clone(), "http://127.0.0.1:1".into());
+        let result = provider.movie_collection("100").await.unwrap().unwrap();
+        assert_eq!(result.name, "Test Collection");
+        assert_eq!(
+            result
+                .items
+                .iter()
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Original", "Sequel", "Future Film"]
+        );
+        for item in &result.items {
+            assert_eq!(item.kind, MediaKind::Movie);
+            assert!(!item.has_playable_source);
+            assert!(!db
+                .get_media_details(&item.id)
+                .unwrap()
+                .external_refs
+                .is_empty());
+        }
+        assert!(provider.movie_collection("101").await.unwrap().is_none());
+        assert_eq!(
+            provider
+                .movie_collection("../account")
+                .await
+                .unwrap_err()
+                .code(),
+            ErrorCode::InvalidInput
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_options_reads_real_metadata_sorts_specials_and_validates_input() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let creds = Arc::new(CredentialService::new(
+            Arc::new(MemoryTestVault::new()),
+            db.clone(),
+        ));
+        creds
+            .set_credential("tmdb", "FAKE_TEST_KEY_0001".into())
+            .unwrap();
+        db.set_cache_entry("tmdb:v1:/tv/1399?language=en-US", "tmdb",
+            r#"{"seasons":[{"season_number":2,"name":"Season 2","episode_count":1},{"season_number":0,"name":"Specials","episode_count":1},{"season_number":3,"name":"Future season","episode_count":0}]}"#, 900).unwrap();
+        db.set_cache_entry("tmdb:v1:/tv/1399/season/2?language=en-US", "tmdb",
+            r#"{"episodes":[{"episode_number":3,"name":"The Return"},{"episode_number":1,"name":"The Beginning"}]}"#, 900).unwrap();
+        // Cached metadata must work without reaching the deliberately unusable endpoint.
+        let provider = TmdbMetadataProvider::with_base_url(creds, db, "http://127.0.0.1:1".into());
+        let result = provider.stream_options("1399", 2).await.unwrap();
+        assert_eq!(
+            result
+                .seasons
+                .iter()
+                .map(|s| s.season_number)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        assert_eq!(result.episodes[0].title, "The Beginning");
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["episodes"][1]["episodeNumber"], 3);
+        assert_eq!(json["seasons"][0]["episodeCount"], 1);
+        for (id, season) in [
+            ("../account", 1),
+            ("", 1),
+            ("0", 1),
+            ("1399", -1),
+            ("1399", 1000),
+        ] {
+            assert_eq!(
+                provider
+                    .stream_options(id, season)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ErrorCode::InvalidInput
+            );
+        }
+    }
 
     #[tokio::test]
     async fn tmdb_search_normalizes_metadata_without_implying_playability_and_handles_429_401() {

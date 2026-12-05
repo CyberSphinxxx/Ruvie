@@ -24,6 +24,8 @@ struct Request {
     genre: Option<String>,
     mood: Option<String>,
     media_id: Option<String>,
+    tmdb_id: Option<String>,
+    season: Option<i32>,
 }
 
 async fn handle(core: &MediaCore, r: &Request) -> CoreResult<Value> {
@@ -38,6 +40,32 @@ async fn handle(core: &MediaCore, r: &Request) -> CoreResult<Value> {
     if r.op == "novels" {
         return serde_json::to_value(core.novels.search(r.query.as_deref(), page).await?)
             .map_err(|_| CoreError::Internal("Could not read novel metadata.".into()));
+    }
+    if r.op == "movieCollection" {
+        let mut result = core
+            .tmdb
+            .movie_collection(r.tmdb_id.as_deref().unwrap_or(""))
+            .await?;
+        if let Some(collection) = &mut result {
+            for item in &mut collection.items {
+                let detail = core.db.get_media_details(&item.id)?;
+                if let Some(reference) = detail
+                    .external_refs
+                    .iter()
+                    .find(|r| r.provider == "tmdb" && r.namespace == "movie")
+                {
+                    item.id = format!("tmdb:movie:{}", reference.external_id);
+                }
+            }
+        }
+        return Ok(json!(result));
+    }
+    if r.op == "streamOptions" {
+        return Ok(json!(
+            core.tmdb
+                .stream_options(r.tmdb_id.as_deref().unwrap_or(""), r.season.unwrap_or(1),)
+                .await?
+        ));
     }
     if r.op == "details" {
         let id = r.media_id.as_deref().unwrap_or("");

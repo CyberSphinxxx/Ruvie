@@ -113,7 +113,7 @@ export function catalogPreviewPlugin(): Plugin {
             if (Buffer.byteLength(body) > 16384) throw new Error("oversized");
           }
           const input = JSON.parse(body);
-          if (!["search", "browse", "details", "novels"].includes(input.op))
+          if (!["search", "browse", "details", "novels", "streamOptions", "movieCollection"].includes(input.op))
             throw new Error("operation");
           const id = ++sequence;
           const result = await new Promise((resolve, reject) => {

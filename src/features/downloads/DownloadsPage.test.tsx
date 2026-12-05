@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DownloadsPage } from './DownloadsPage';
 import { type PlatformAdapter, setPlatformAdapterForTesting } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
@@ -10,6 +10,28 @@ afterEach(() => {
 });
 
 describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', () => {
+  it('opens the managed file belonging to the completed job for offline playback', async () => {
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter,
+      listDownloads: vi.fn().mockResolvedValue([{
+        id: 'job', mediaItemId: 'film', title: 'Saved Film', episodeId: null, chapterId: null,
+        sourceId: 'remote', jobKind: 'direct_video', state: 'completed', receivedBytes: 100,
+        totalBytes: 100, completedUnits: 1, totalUnits: 1, supportsRange: false,
+        managedRelPath: 'videos/job/media.mp4', errorCode: null, errorMessage: null,
+        createdAt: '', updatedAt: '',
+      }]),
+      getMediaDetails: vi.fn().mockResolvedValue({ sources: [
+        { id: 'other', isManaged: true, allowPlay: true, episodeId: null, chapterId: null, locator: 'C:/downloads/videos/other/media.mp4' },
+        { id: 'saved', isManaged: true, allowPlay: true, episodeId: null, chapterId: null, locator: 'C:/downloads/videos/job/media.mp4' },
+      ] }),
+    });
+    render(<MemoryRouter initialEntries={['/downloads']}><Routes>
+      <Route path="/downloads" element={<DownloadsPage />} />
+      <Route path="/player/saved" element={<h1>Offline player</h1>} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Play offline Saved Film' }));
+    expect(await screen.findByRole('heading', { name: 'Offline player' })).toBeInTheDocument();
+  });
+
   it('renders active/completed jobs, handles pause, and requires confirmation before removing copy', async () => {
     const pauseDownload = vi.fn().mockResolvedValue({});
     const deleteDownload = vi.fn().mockResolvedValue(true);

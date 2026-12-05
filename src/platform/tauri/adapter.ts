@@ -35,6 +35,8 @@ import {
   type SkipSegment,
   type StorageSummary,
   type StreamDescriptor,
+  type StreamOptions,
+  type MovieCollection,
   type UpdateCheckResult,
   type UpdateProgressEvent,
   type UpdaterConfigStatus,
@@ -101,6 +103,9 @@ export const tauriPlatformAdapter: PlatformAdapter = {
     }),
   getMediaDetails: (mediaItemId) =>
     callCommand<MediaDetails>("catalog_details", { mediaItemId }),
+  getMovieCollection: (tmdbId) => callCommand<MovieCollection | null>("movie_collection", { tmdbId }),
+  getStreamOptions: (tmdbId, season) =>
+    callCommand<StreamOptions>("streaming_options", { tmdbId, season }),
   prepareStream: (mediaItemId, season, episode) =>
     callCommand<StreamDescriptor>("streaming_prepare", {
       mediaItemId,
@@ -187,6 +192,7 @@ export const tauriPlatformAdapter: PlatformAdapter = {
   setAlwaysOnTop: (alwaysOnTop) =>
     callCommand<void>("window_set_always_on_top", { alwaysOnTop }),
 
+  downloadPlayerMedia: (request) => callCommand<DownloadJob>("download_player", { request }),
   enqueueDownload: (sourceId) =>
     callCommand<DownloadJob>("download_enqueue", { sourceId }),
   listDownloads: () => callCommand<DownloadJob[]>("download_list"),

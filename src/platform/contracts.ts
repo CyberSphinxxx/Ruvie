@@ -329,6 +329,17 @@ export interface PlaybackDescriptor {
   durationSeconds: number;
 }
 
+export interface MovieCollection {
+  id: number;
+  name: string;
+  items: MediaItem[];
+}
+
+export interface StreamOptions {
+  seasons: { seasonNumber: number; name: string; episodeCount: number }[];
+  episodes: { episodeNumber: number; title: string }[];
+}
+
 export interface StreamDescriptor {
   mediaItemId: string;
   title: string;
@@ -370,6 +381,14 @@ export type DownloadState =
   | "completed"
   | "failed"
   | "cancelled";
+
+export interface PlayerDownloadRequest {
+  mediaItemId: string;
+  season?: number;
+  episode?: number;
+  embedUrl: string;
+  expectedDuration: number;
+}
 
 export interface DownloadJob {
   id: string;
@@ -674,6 +693,8 @@ export interface PlatformAdapter {
     page?: number,
   ): Promise<CatalogPage>;
   getMediaDetails(mediaItemId: string): Promise<MediaDetails>;
+  getMovieCollection(tmdbId: string): Promise<MovieCollection | null>;
+  getStreamOptions(tmdbId: string, season: number): Promise<StreamOptions>;
   prepareStream(
     mediaItemId: string,
     season?: number,
@@ -733,6 +754,7 @@ export interface PlatformAdapter {
 
   // Persistent Download Manager
   enqueueDownload(sourceId: string): Promise<DownloadJob>;
+  downloadPlayerMedia(request: PlayerDownloadRequest): Promise<DownloadJob>;
   listDownloads(): Promise<DownloadJob[]>;
   pauseDownload(jobId: string): Promise<DownloadJob>;
   resumeDownload(jobId: string): Promise<DownloadJob>;

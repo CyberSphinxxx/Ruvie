@@ -21,7 +21,7 @@ import {
   convertClientSrtFallbackToVtt,
 } from '../../features/player/subtitleEngine';
 import { hasLivePreview, getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
-  previewGetEntry, previewRemoveEntry, previewPrepareStream, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
+  previewGetEntry, previewRemoveEntry, previewPrepareStream, previewStreamOptions, previewMovieCollection, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
 
 function unsupported(feature: string): never {
   throw new PlatformError({
@@ -186,6 +186,8 @@ export const browserPlatformAdapter: PlatformAdapter = {
       return previewDetails(id);
     unsupported("Local catalog details");
   },
+  getMovieCollection: previewMovieCollection,
+  getStreamOptions: previewStreamOptions,
   async prepareStream(id, season, episode) {
     if (hasLivePreview() || (await getPreviewCatalog()))
       return previewPrepareStream(id, season, episode);
@@ -251,6 +253,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async setAlwaysOnTop() {
     // No-op in browser preview
   },
+  async downloadPlayerMedia() { unsupported("Automatic player downloads"); },
   async enqueueDownload() {
     unsupported("Native background downloads");
   },

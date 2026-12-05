@@ -12,8 +12,14 @@ use crate::db::Database;
 use crate::domain::{
     now_utc_iso, DownloadJob, DownloadJobKind, DownloadProgressEvent, DownloadState, SourceKind,
 };
-use crate::downloads::hls::{download_clear_hls_vod, HlsDownloadExit};
-use crate::downloads::http::{download_direct_streaming, ControlSignal, DirectTransferExit};
+#[cfg(test)]
+use crate::downloads::hls::download_clear_hls_vod;
+use crate::downloads::hls::{download_clear_hls_vod_with_headers, HlsDownloadExit};
+#[cfg(test)]
+use crate::downloads::http::download_direct_streaming;
+use crate::downloads::http::{
+    download_direct_streaming_with_headers, ControlSignal, DirectTransferExit,
+};
 use crate::error::{CoreError, CoreResult};
 use crate::providers::url_guard::{
     read_bounded_bytes, safe_get_streaming_with_redirects, safe_get_with_redirects, UrlPolicy,
@@ -22,6 +28,54 @@ use crate::providers::url_guard::{
 const MAX_CHAPTER_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHAPTER_IMAGES: usize = 500;
 const MAX_CHAPTER_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+
+/// Only playback context needed by public media CDNs; never cookies or authorization.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlayerRequestContext {
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl PlayerRequestContext {
+    pub fn headers(
+        &self,
+    ) -> CoreResult<Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>> {
+        use reqwest::header::{HeaderValue, REFERER, USER_AGENT};
+        let mut headers = Vec::new();
+        if let Some(value) = &self.referer {
+            let parsed = url::Url::parse(value)
+                .map_err(|_| CoreError::InvalidInput("Invalid player origin".into()))?;
+            if parsed.scheme() != "https"
+                || parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return Err(CoreError::InvalidInput("Invalid player origin".into()));
+            }
+            // Do not persist or forward query tokens from embed URLs in the Referer.
+            let origin = format!("{}/", parsed.origin().ascii_serialization());
+            headers.push((
+                REFERER,
+                HeaderValue::from_str(&origin)
+                    .map_err(|_| CoreError::InvalidInput("Invalid player origin".into()))?,
+            ));
+        }
+        if let Some(value) = &self.user_agent {
+            if value.len() > 1024 {
+                return Err(CoreError::InvalidInput("Invalid player user agent".into()));
+            }
+            headers.push((
+                USER_AGENT,
+                HeaderValue::from_str(value)
+                    .map_err(|_| CoreError::InvalidInput("Invalid player user agent".into()))?,
+            ));
+        }
+        Ok(headers)
+    }
+}
+
+type DownloadTransferRow = (DownloadJob, String, Option<String>, Option<String>, String);
 
 struct ConcurrencyGate {
     max_concurrent: AtomicUsize,
@@ -326,6 +380,63 @@ impl DownloadManager {
         Ok(job)
     }
 
+    /// Queue a source observed in the active player without syncing expiring URLs as library sources.
+    pub async fn enqueue_player_stream(
+        &self,
+        descriptor: &crate::db::streaming::StreamDescriptor,
+        source_url: &str,
+        is_hls: bool,
+        is_webm: bool,
+        mut context: PlayerRequestContext,
+    ) -> CoreResult<DownloadJob> {
+        crate::providers::url_guard::validate_remote_url(source_url, self.url_policy).await?;
+        context.headers()?;
+        context.referer = context
+            .referer
+            .and_then(|value| url::Url::parse(&value).ok())
+            .map(|value| format!("{}/", value.origin().ascii_serialization()));
+        let id = Uuid::new_v4().to_string();
+        let kind = if is_hls {
+            DownloadJobKind::HlsVod
+        } else {
+            DownloadJobKind::DirectVideo
+        };
+        let relative = if is_hls {
+            format!("videos/{id}/hls/index.m3u8")
+        } else {
+            format!("videos/{id}/media.{}", if is_webm { "webm" } else { "mp4" })
+        };
+        let title = match (descriptor.season, descriptor.episode) {
+            (Some(s), Some(e)) => format!("{} - S{s} E{e}", descriptor.title),
+            _ => descriptor.title.clone(),
+        };
+        let now = now_utc_iso();
+        let job_id = {
+            let mut conn = self.db.conn();
+            let tx = conn.transaction()?;
+            let existing: Option<String> = tx.query_row(
+                "SELECT id FROM downloads WHERE media_item_id = ?1 AND episode_id IS ?2 AND source_id IS NULL AND state IN ('queued','downloading','paused','verifying') LIMIT 1",
+                params![descriptor.media_item_id, descriptor.episode_id], |row| row.get(0),
+            ).optional()?;
+            if let Some(existing) = existing {
+                existing
+            } else {
+                tx.execute("INSERT INTO downloads (id, media_item_id, episode_id, source_id, title, job_kind, state, source_url, received_bytes, completed_units, supports_range, managed_rel_path, created_at, updated_at, request_context) VALUES (?1,?2,?3,NULL,?4,?5,'queued',?6,0,0,0,?7,?8,?8,?9)",
+                    params![id, descriptor.media_item_id, descriptor.episode_id, title, kind.as_str(), source_url, relative, now, serde_json::to_string(&context).map_err(|_| CoreError::Internal("Could not save playback context".into()))?])?;
+                tx.commit()?;
+                id.clone()
+            }
+        };
+        let job = self
+            .get_job(&job_id)?
+            .ok_or_else(|| CoreError::Internal("Download was not created".into()))?;
+        if job_id == id {
+            self.emit_job_state(&job, 0);
+            self.spawn_worker(job_id);
+        }
+        Ok(job)
+    }
+
     pub fn pause(&self, job_id: &str) -> CoreResult<DownloadJob> {
         let job = self
             .get_job(job_id)?
@@ -543,7 +654,11 @@ impl DownloadManager {
                 if *ctrl_rx.borrow() == ControlSignal::Run {
                     if let Ok(Some(current)) = mgr.get_job(&job_id) {
                         if current.state == DownloadState::Queued {
-                            let _ = mgr.run_job(&job_id, &mut ctrl_rx).await;
+                            if let Err(error) = mgr.run_job(&job_id, &mut ctrl_rx).await {
+                                // Includes final file registration/database failures, not just HTTP errors.
+                                // Never leave a job permanently appearing to download or verify.
+                                mgr.fail_job(&job_id, &error);
+                            }
                         }
                     }
                 }
@@ -578,26 +693,26 @@ impl DownloadManager {
         job_id: &str,
         ctrl_rx: &mut watch::Receiver<ControlSignal>,
     ) -> CoreResult<()> {
-        let row_data: Option<(DownloadJob, String, Option<String>, Option<String>)> = {
+        let row_data: Option<DownloadTransferRow> = {
             let conn = self.db.conn();
             conn.query_row(
                 r#"
                 SELECT id, media_item_id, episode_id, chapter_id, source_id, title,
                        job_kind, state, received_bytes, total_bytes, completed_units, total_units,
                        supports_range, managed_rel_path, error_code, error_message, created_at, updated_at,
-                       source_url, etag, last_modified
+                       source_url, etag, last_modified, request_context
                 FROM downloads WHERE id = ?1
                 "#,
                 params![job_id],
                 |r| {
                     let job = row_to_download_job(r)?;
-                    Ok((job, r.get(18)?, r.get(19)?, r.get(20)?))
+                    Ok((job, r.get(18)?, r.get(19)?, r.get(20)?, r.get(21)?))
                 },
             )
             .optional()?
         };
 
-        let Some((job, source_url, prior_etag, prior_last_mod)) = row_data else {
+        let Some((job, source_url, prior_etag, prior_last_mod, context_json)) = row_data else {
             return Ok(());
         };
         let Some(ref rel_path) = job.managed_rel_path else {
@@ -621,6 +736,9 @@ impl DownloadManager {
         if transitioned == 0 {
             return Ok(());
         }
+        let request_headers = serde_json::from_str::<PlayerRequestContext>(&context_json)
+            .map_err(|_| CoreError::Internal("Invalid saved playback context".into()))?
+            .headers()?;
         let dest = self.resolve_managed_path(rel_path);
 
         match job.job_kind {
@@ -629,7 +747,7 @@ impl DownloadManager {
                 let tx_clone = self.progress_tx.clone();
                 let jid = job_id.to_string();
 
-                let res = download_direct_streaming(
+                let res = download_direct_streaming_with_headers(
                     &self.http,
                     &source_url,
                     &dest,
@@ -662,6 +780,7 @@ impl DownloadManager {
                             error_message: None,
                         });
                     },
+                    &request_headers,
                 )
                 .await;
 
@@ -726,7 +845,7 @@ impl DownloadManager {
                 let tx_clone = self.progress_tx.clone();
                 let jid = job_id.to_string();
 
-                let res = download_clear_hls_vod(
+                let res = download_clear_hls_vod_with_headers(
                     &self.http,
                     &source_url,
                     &hls_dir,
@@ -755,6 +874,7 @@ impl DownloadManager {
                             error_message: None,
                         });
                     },
+                    &request_headers,
                 )
                 .await;
 
@@ -1266,6 +1386,154 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
         mgr.get_job(job_id).unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn player_download_preserves_context_and_keeps_signed_urls_out_of_sources() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0u8; 8192];
+            let size = socket.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..size]).to_lowercase();
+            assert!(request.contains("referer: https://player.example/"));
+            assert!(!request.contains("ref-secret"));
+            assert!(request.contains("user-agent: test-player"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 4\r\nConnection: close\r\n\r\nTEST").await.unwrap();
+        });
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let item = db
+            .upsert_media_item(&NewMediaItem {
+                kind: MediaKind::Movie,
+                title: "Player Test".into(),
+                original_title: None,
+                overview: None,
+                release_year: None,
+                runtime_minutes: None,
+                poster_url: None,
+                backdrop_url: None,
+                genres: vec![],
+                origin: MediaOrigin::Tmdb,
+                external_ref: Some(("tmdb".into(), "movie".into(), "603".into())),
+            })
+            .unwrap();
+        let descriptor = db.prepare_stream(&item.id, None, None).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = DownloadManager::new(
+            db.clone(),
+            temp.path().join("downloads"),
+            1,
+            UrlPolicy::loopback_for_tests(),
+        );
+        let context = PlayerRequestContext {
+            referer: Some("https://player.example/embed?token=ref-secret".into()),
+            user_agent: Some("Test-Player".into()),
+        };
+        let source_url = format!("http://{addr}/video.mp4?token=stream-secret");
+        let job = manager
+            .enqueue_player_stream(&descriptor, &source_url, false, false, context.clone())
+            .await
+            .unwrap();
+        let same = manager
+            .enqueue_player_stream(&descriptor, &source_url, false, false, context)
+            .await
+            .unwrap();
+        assert_eq!(job.id, same.id);
+        let completed = wait_for_terminal(&manager, &job.id).await;
+        assert_eq!(
+            completed.state,
+            DownloadState::Completed,
+            "{:?}",
+            completed.error_message
+        );
+        let sources = db.list_sources_for_media(&item.id).unwrap();
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].is_managed);
+        assert!(!sources[0].locator.contains("stream-secret"));
+        assert_eq!(std::fs::read(&sources[0].locator).unwrap(), b"TEST");
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn player_context_rejects_header_injection_and_unknown_secrets() {
+        assert!(PlayerRequestContext {
+            referer: Some("file:///secret".into()),
+            user_agent: None
+        }
+        .headers()
+        .is_err());
+        assert!(PlayerRequestContext {
+            referer: None,
+            user_agent: Some("bad\r\nCookie: secret".into())
+        }
+        .headers()
+        .is_err());
+        assert!(serde_json::from_str::<PlayerRequestContext>(r#"{"cookie":"secret"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn added_video_link_downloads_to_a_playable_managed_source() {
+        use crate::providers::source::{AddAuthorizedSourceRequest, SourceService};
+        let payload = vec![42u8; 32768];
+        let expected = payload.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Source validation probes the URL; the download worker then fetches it.
+            for _ in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = vec![0u8; 4096];
+                let _ = socket.read(&mut request).await.unwrap();
+                let header = format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", payload.len());
+                socket.write_all(header.as_bytes()).await.unwrap();
+                let _ = socket.write_all(&payload).await;
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let policy = UrlPolicy::loopback_for_tests();
+        let sources = SourceService::with_url_policy(db.clone(), policy);
+        let added = sources
+            .add_authorized_https_source(AddAuthorizedSourceRequest {
+                media_item_id: None,
+                title: Some("Test download".into()),
+                kind: Some(MediaKind::Movie),
+                genres: None,
+                url: format!("http://{addr}/video.mp4"),
+                source_kind: SourceKind::AuthorizedHttpsVideo,
+                episode_id: None,
+                chapter_id: None,
+                label: None,
+                allow_play: true,
+                allow_download: true,
+                rights_confirmed: true,
+            })
+            .await
+            .unwrap();
+        let manager = DownloadManager::new(db.clone(), tmp.path().join("downloads"), 1, policy);
+        let job = manager.enqueue(&added.source.id).unwrap();
+        let completed = wait_for_terminal(&manager, &job.id).await;
+        assert_eq!(
+            completed.state,
+            DownloadState::Completed,
+            "{:?}",
+            completed.error_message
+        );
+        let details = db.get_media_details(&added.media_item.id).unwrap();
+        let offline = details
+            .sources
+            .iter()
+            .find(|s| s.is_managed && s.source_kind == SourceKind::LocalVideo)
+            .unwrap();
+        assert!(offline.allow_play);
+        assert_eq!(std::fs::read(&offline.locator).unwrap(), expected);
+        db.conn().execute_batch("CREATE TRIGGER reject_managed_source BEFORE INSERT ON sources WHEN NEW.is_managed = 1 BEGIN SELECT RAISE(ABORT, 'Simulated registration failure'); END;").unwrap();
+        let failed_job = manager.enqueue(&added.source.id).unwrap();
+        let failed = wait_for_terminal(&manager, &failed_job.id).await;
+        assert_eq!(failed.state, DownloadState::Failed);
+        assert!(failed.error_message.is_some());
+        server.await.unwrap();
     }
 
     #[tokio::test]

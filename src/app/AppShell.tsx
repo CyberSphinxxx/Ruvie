@@ -4,7 +4,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
   Bookmark,
-  Check,
   ChevronDown,
   Download,
   Film,
@@ -30,11 +29,8 @@ import {
 } from "../features/discover/ImportModals";
 import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
 import { type DownloadState, getPlatform } from "../platform";
-import { THEMES, type ThemeId, getThemeDefinition } from "../styles/themes";
 
 interface AppShellProps {
-  currentTheme: ThemeId;
-  onThemeChange: (theme: ThemeId) => void;
   updater?: AutoUpdaterController;
 }
 
@@ -53,16 +49,11 @@ const COLLECTION_ITEMS = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-export const AppShell: React.FC<AppShellProps> = ({
-  currentTheme,
-  onThemeChange,
-  updater,
-}) => {
+export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDownloads, setActiveDownloads] = useState(0);
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem("ruvie.sidebar.collapsed");
@@ -73,11 +64,6 @@ export const AppShell: React.FC<AppShellProps> = ({
       return false;
     }
   });
-  const [themeCoords, setThemeCoords] = useState<{
-    left: number;
-    bottom: number;
-    width: number;
-  } | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [addCoords, setAddCoords] = useState<{
     top: number;
@@ -93,13 +79,10 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastPath = useRef(pathname);
-  const themeBtnRef = useRef<HTMLButtonElement>(null);
-  const themePopRef = useRef<HTMLDivElement>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const addPopRef = useRef<HTMLDivElement>(null);
   const jobStatesRef = useRef<Map<string, DownloadState>>(new Map());
   const platform = getPlatform();
-  const activeTheme = getThemeDefinition(currentTheme);
   const viewing =
     pathname.startsWith("/stream") ||
     pathname.startsWith("/player") ||
@@ -178,9 +161,9 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   }, [pathname, search]);
 
-  // Keep the reading context useful after client-side route changes.
-  useEffect(() => {
-    window.scrollTo(0, 0);
+  // Reset before paint so the new page never flashes at the previous scroll position.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     if (lastPath.current !== pathname)
       document.getElementById("main-content")?.focus({ preventScroll: true });
     lastPath.current = pathname;
@@ -188,17 +171,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   useEffect(() => {
     document.title = `${currentSection} · Ruvie`;
   }, [currentSection]);
-
-  useLayoutEffect(() => {
-    if (!themeMenuOpen || !themeBtnRef.current) return;
-    const rect = themeBtnRef.current.getBoundingClientRect();
-    const isCollapsed = rect.width < 96;
-    setThemeCoords({
-      left: isCollapsed ? 72 : rect.left,
-      bottom: isCollapsed ? 12 : window.innerHeight - rect.top + 8,
-      width: isCollapsed ? 228 : Math.max(212, rect.width),
-    });
-  }, [themeMenuOpen]);
 
   useLayoutEffect(() => {
     if (!addMenuOpen || !addBtnRef.current) return;
@@ -221,22 +193,14 @@ export const AppShell: React.FC<AppShellProps> = ({
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
-        if (themeMenuOpen || addMenuOpen) {
+        if (addMenuOpen) {
           e.preventDefault();
         }
-        if (themeMenuOpen) setThemeMenuOpen(false);
         if (addMenuOpen) setAddMenuOpen(false);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (
-        themeMenuOpen &&
-        !themeBtnRef.current?.contains(target) &&
-        !themePopRef.current?.contains(target)
-      ) {
-        setThemeMenuOpen(false);
-      }
       if (
         addMenuOpen &&
         !addBtnRef.current?.contains(target) &&
@@ -246,7 +210,6 @@ export const AppShell: React.FC<AppShellProps> = ({
       }
     };
     const onResize = () => {
-      if (themeMenuOpen) setThemeMenuOpen(false);
       if (addMenuOpen) setAddMenuOpen(false);
     };
 
@@ -261,7 +224,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("resize", onResize);
     };
-  }, [themeMenuOpen, addMenuOpen]);
+  }, [addMenuOpen]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -295,7 +258,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={() => {
               const next = !sidebarCollapsed;
               setSidebarCollapsed(next);
-              setThemeMenuOpen(false);
               try {
                 localStorage.setItem("ruvie.sidebar.collapsed", String(next));
               } catch {
@@ -372,27 +334,6 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         <div className="ruvie-sidebar-footer">
           <RuiCompanion />
-          <button
-            ref={themeBtnRef}
-            type="button"
-            className="theme-trigger"
-            aria-label={`Change theme (current: ${activeTheme.name})`}
-            aria-expanded={themeMenuOpen}
-            title={`Theme: ${activeTheme.name}`}
-            onClick={() => setThemeMenuOpen((o) => !o)}
-          >
-            <span
-              className="theme-swatch-dot"
-              style={{ background: activeTheme.swatches.canvas }}
-              aria-hidden="true"
-            >
-              <span
-                className="theme-swatch-dot-accent"
-                style={{ background: activeTheme.swatches.accent }}
-              />
-            </span>
-            <span className="theme-trigger-label">{activeTheme.name}</span>
-          </button>
         </div>
       </aside>
 
@@ -541,67 +482,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               </div>
             )}
-          <Outlet />
+          <div key={pathname} className="route-content">
+            <Outlet />
+          </div>
         </main>
       </div>
-
-      {/* Portal Theme Switcher Popover (never clipped even in 64px rail) */}
-      {themeMenuOpen &&
-        themeCoords &&
-        createPortal(
-          <div
-            ref={themePopRef}
-            className="floating-popover is-above"
-            role="group"
-            aria-label="Choose appearance theme"
-            style={{
-              position: "fixed",
-              left: themeCoords.left,
-              bottom: themeCoords.bottom,
-              width: themeCoords.width,
-            }}
-          >
-            <div className="floating-popover-head">Appearance</div>
-            {THEMES.map((t) => {
-              const selected = t.id === currentTheme;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="floating-popover-item"
-                  aria-pressed={selected}
-                  onClick={() => {
-                    onThemeChange(t.id);
-                    setThemeMenuOpen(false);
-                  }}
-                >
-                  <span
-                    className="theme-swatch-dot"
-                    style={{ background: t.swatches.canvas }}
-                    aria-hidden="true"
-                  >
-                    <span
-                      className="theme-swatch-dot-accent"
-                      style={{ background: t.swatches.accent }}
-                    />
-                  </span>
-                  <span className="floating-popover-item-meta">
-                    <span>{t.name}</span>
-                  </span>
-                  {selected && (
-                    <Check
-                      size={14}
-                      strokeWidth={ICON_STROKE}
-                      className="floating-popover-check"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>,
-          document.body,
-        )}
 
       {/* Portal Topbar Quick-Add Popup Menu */}
       {addMenuOpen &&

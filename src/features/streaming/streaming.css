@@ -17,3 +17,31 @@
   .stream-id { max-width: none; }
   .stream-stage { min-height: 220px; }
 }
+
+/* A compact playback toolbar; episode names get the flexible space. */
+.stream-controls { gap: 12px; padding: 16px 18px; }
+.stream-controls .stream-field { gap: 7px; }
+.stream-season-field { flex: 0 1 145px; }
+.stream-episode-field { flex: 1 1 280px; }
+.stream-server-field { flex: 0 1 215px; margin-inline-start: auto; }
+.stream-controls .ruvie-select { width: 100%; min-width: 0; }
+.stream-controls .ruvie-select-trigger { min-height: 44px; }
+.stream-episode-navigation { display: flex; gap: 4px; }
+.stream-episode-navigation .btn { min-height: 44px; min-width: 44px; padding: 10px; }
+.stream-controls-hint { flex-basis: 100%; margin: 2px 0 0; color: var(--text-muted); font-size: 0.8125rem; line-height: 1.5; }
+.stream-open { min-height: 44px; }
+@media (max-width: 600px) {
+  .stream-controls { padding: 14px; }
+  .stream-season-field { flex: 1 1 120px; }
+  .stream-episode-field { flex: 2 1 200px; }
+  .stream-server-field { flex: 1 1 160px; margin-inline-start: 0; }
+  .stream-open { flex: 1; }
+}
+
+@media (max-width: 600px) {
+  .stream-controls .ruvie-select-trigger { font-size: 16px; }
+}
+
+/* Movies have no episode controls: keep the single server picker compact. */
+.stream-controls.stream-controls-movie { justify-content: flex-start; padding: 0; border: 0; background: transparent; }
+.stream-controls-movie .stream-server-field { flex: 0 1 260px; margin-inline-start: 0; }

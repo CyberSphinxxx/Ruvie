@@ -1,3 +1,4 @@
+import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -1870,6 +1871,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
           )}
         </aside>
       )}
+      <MovieCollectionShelf details={details} />
     </section>
   );
 };

@@ -12,8 +12,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Film,
-  Link2,
-  Plus,
   Settings,
   X,
 } from "lucide-react";
@@ -25,15 +23,11 @@ import { Select, type SelectOption } from "../../components/Select";
 import { humanizeError } from "../../lib/humanize";
 import {
   type CatalogPage,
+  type MediaItem,
   type MediaKind,
   type MoodDefinition,
   getPlatform,
 } from "../../platform";
-import {
-  AddAuthorizedSourceModal,
-  ImportMangaModal,
-  ImportVideoModal,
-} from "./ImportModals";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 interface DiscoverPageProps {
@@ -92,7 +86,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const providerChosen = useRef(false);
   const lastRouteScopeRef = useRef(`${kind ?? ""}|${urlCatalog}`);
   const loadVersion = useRef(0);
-  const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
+  const { savedIds, onSavedChange } = useSavedMediaIds();
   const [moods, setMoods] = useState<MoodDefinition[]>([]);
   const moodsRef = useRef<MoodDefinition[]>([]);
   moodsRef.current = moods;
@@ -104,15 +98,37 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [sort, setSort] = useState<"updated" | "title" | "year">("updated");
   const [page, setPage] = useState<number>(1);
   const [catalog, setCatalog] = useState<CatalogPage | null>(null);
+  const spotlightScope = `${kind ?? "all"}:${provider}`;
+  const [spotlight, setSpotlight] = useState<{ scope: string; items: MediaItem[] } | null>(null);
+  const pendingSpotlight = useRef<{ scope: string; request: Promise<CatalogPage> } | null>(null);
+  const loadSpotlight = useCallback(() => {
+    if (pendingSpotlight.current?.scope === spotlightScope) return pendingSpotlight.current.request;
+    const request = platform.browseCatalog({ kind, page: 1, availability: "all", sort: "updated" }, provider);
+    pendingSpotlight.current = { scope: spotlightScope, request };
+    const clear = () => {
+      if (pendingSpotlight.current?.request === request) pendingSpotlight.current = null;
+    };
+    void request.then(clear, clear);
+    return request;
+  }, [platform, kind, provider, spotlightScope]);
+
+  useEffect(() => {
+    if (!providerResolved || isSearchPage) return;
+    let active = true;
+    void loadSpotlight().then((result) => {
+      if (active) setSpotlight({ scope: spotlightScope, items: result.items.filter((item) => item.backdropUrl || item.posterUrl).slice(0, 5) });
+    }).catch(() => {
+      if (active) setSpotlight({ scope: spotlightScope, items: [] });
+    });
+    return () => { active = false; };
+  }, [providerResolved, isSearchPage, loadSpotlight, spotlightScope]);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<{
     title: string;
     message: string;
     needsSettings: boolean;
   } | null>(null);
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [showMangaModal, setShowMangaModal] = useState(false);
-  const [showAuthUrlModal, setShowAuthUrlModal] = useState(false);
 
   const providerOptions = useMemo<SelectOption[]>(() => {
     const opts: SelectOption[] = [{ value: "local", label: "My Library" }];
@@ -251,6 +267,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             items: filtered,
           };
         }
+      } else if (!isSearchPage && !trimmedQuery && !selectedMood && !selectedGenre && availability === "all" && sort === "updated" && page === 1) {
+        res = await loadSpotlight();
       } else {
         res = await platform.browseCatalog(
           {
@@ -276,6 +294,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     }
   }, [
     platform,
+    loadSpotlight,
     isSearchPage,
     urlQuery,
     kind,
@@ -321,71 +340,28 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
   return (
     <section className="catalog-page">
-      <div className="page-header">
-        <div>
-          <p className="eyebrow">
-            {isSearchPage ? "FIND YOUR NEXT STORY" : "THE RUVIE COLLECTION"}
-          </p>
-          <h1 className="page-title">
-            {isSearchPage && urlQuery ? `Results for “${urlQuery}”` : title}
-          </h1>
-          <p className="page-subtitle">{subtitle}</p>
+      {isSearchPage ? (
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">{urlQuery ? `Results for ${urlQuery}` : title}</h1>
+            <p className="page-subtitle">{subtitle}</p>
+          </div>
         </div>
+      ) : <h1 className="sr-only">{title}</h1>}
 
-        <div className="header-actions">
-          {kind === "manga" ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setShowMangaModal(true)}
-            >
-              <BookOpen
-                size={15}
-                strokeWidth={ICON_STROKE}
-                aria-hidden="true"
-              />
-              Add manga
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setShowImportModal(true)}
-            >
-              <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              Add video
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setShowAuthUrlModal(true)}
-          >
-            <Link2 size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
-            Add web link
-          </button>
-        </div>
-      </div>
-
-      {!loading &&
-        !urlQuery &&
-        !selectedMood &&
-        !selectedGenre &&
-        page === 1 &&
-        Boolean(catalog?.items.length) && (
-          <FeaturedHero
-            key={kind ?? "all"}
-            items={catalog!.items
-              .filter((item) => item.backdropUrl || item.posterUrl)
-              .slice(0, 5)}
+      {!isSearchPage && (
+        spotlight?.scope === spotlightScope ? (
+          spotlight.items.length > 0 && <FeaturedHero
+            key={spotlightScope}
+            items={spotlight.items}
             compact
-            label={
-              kind === "anime"
-                ? "Animation in the spotlight"
-                : "In the spotlight"
-            }
+            label={kind === "anime" ? "Animation in the spotlight" : "In the spotlight"}
           />
-        )}
+        ) : (
+          <div className="feature-hero spotlight feature-hero-compact feature-loading"
+            aria-label="Loading spotlight" aria-busy="true" />
+        )
+      )}
 
       <div className="catalog-section-heading">
         <h2>
@@ -621,37 +597,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               <p>
                 {provider === "local"
                   ? kind === "manga"
-                    ? "Add a manga archive or image folder from your computer to start reading offline."
-                    : "Add a video from your computer, paste a stream link, or choose an online catalog above."
+                    ? "Use Add media in the top bar to add a manga archive or image folder."
+                    : "Use Add media in the top bar to add a video or web link, or choose an online catalog above."
                   : catalog.totalPages > 1
                     ? "No titles on this page matched your current filter."
                     : "No titles matched your current search or filters."}
               </p>
               <div className="header-actions" style={{ marginTop: 6 }}>
-                {kind === "manga" ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setShowMangaModal(true)}
-                  >
-                    <BookOpen
-                      size={15}
-                      strokeWidth={ICON_STROKE}
-                      aria-hidden="true"
-                    />
-                    Add manga
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setShowImportModal(true)}
-                  >
-                    <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                    Add video
-                  </button>
-                )}
-                {provider !== "local" && (
+            {provider !== "local" && (
                   <button
                     type="button"
                     className="btn"
@@ -713,34 +666,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           <p>
             {provider === "local"
               ? kind === "manga"
-                ? "Add a manga archive or image folder from your computer to start reading offline."
-                : "Add a video from your computer, paste a stream link, or choose an online catalog above."
+                ? "Use Add media in the top bar to add a manga archive or image folder."
+                : "Use Add media in the top bar to add a video or web link, or choose an online catalog above."
               : "No titles matched your current search or filters."}
           </p>
           <div className="header-actions" style={{ marginTop: 6 }}>
-            {kind === "manga" ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowMangaModal(true)}
-              >
-                <BookOpen
-                  size={15}
-                  strokeWidth={ICON_STROKE}
-                  aria-hidden="true"
-                />
-                Add manga
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowImportModal(true)}
-              >
-                <Plus size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Add video
-              </button>
-            )}
             {provider !== "local" && (
               <button
                 type="button"
@@ -758,58 +688,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         </div>
       ) : null}
 
-      {showImportModal && (
-        <ImportVideoModal
-          defaultKind={kind && kind !== "manga" ? kind : "movie"}
-          onClose={() => setShowImportModal(false)}
-          onImported={() => {
-            setShowImportModal(false);
-            providerChosen.current = true;
-            setPage(1);
-            void refreshSavedIds();
-            if (provider === "local") {
-              void loadCatalog();
-            } else {
-              setProvider("local");
-            }
-          }}
-        />
-      )}
 
-      {showMangaModal && (
-        <ImportMangaModal
-          onClose={() => setShowMangaModal(false)}
-          onImported={() => {
-            setShowMangaModal(false);
-            providerChosen.current = true;
-            setPage(1);
-            void refreshSavedIds();
-            if (provider === "local") {
-              void loadCatalog();
-            } else {
-              setProvider("local");
-            }
-          }}
-        />
-      )}
-
-      {showAuthUrlModal && (
-        <AddAuthorizedSourceModal
-          defaultKind={kind ?? "movie"}
-          onClose={() => setShowAuthUrlModal(false)}
-          onAdded={() => {
-            setShowAuthUrlModal(false);
-            providerChosen.current = true;
-            setPage(1);
-            void refreshSavedIds();
-            if (provider === "local") {
-              void loadCatalog();
-            } else {
-              setProvider("local");
-            }
-          }}
-        />
-      )}
     </section>
   );
 };

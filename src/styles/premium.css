@@ -1369,3 +1369,11 @@
 [data-reduced-motion="true"] .title-card:hover .title-card-poster img {
   transform: none;
 }
+
+.movie-collection { margin-block: 32px; min-width: 0; }
+.movie-collection-entry { position: relative; min-width: 0; padding-bottom: 28px; }
+.movie-collection-current { position: absolute; bottom: 0; inset-inline-start: 0; color: var(--accent); font-size: 0.75rem; font-weight: 700; }
+.movie-collection-entry[aria-current="true"] .title-card-poster { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.player-layout:not(:has(> .player-episode-rail)) { grid-template-columns: minmax(0, 1fr); }
+.player-layout > .movie-collection { grid-column: 1 / -1; }

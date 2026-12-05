@@ -1,3 +1,5 @@
+import { DownloadButton } from "../downloads/DownloadButton";
+import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
 import { plainSynopsis } from "../../lib/text";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -374,6 +376,8 @@ export const DetailsPage: React.FC = () => {
             )}
 
             <div className="details-toolbar">
+              {item.kind === "movie" && !item.hasOfflineCopy && <DownloadButton mediaItemId={item.id} title={item.title} />}
+
               {streamTarget && (
                 <Link to={`/stream/${item.id}`} className="btn btn-primary">
                   <Play
@@ -902,6 +906,8 @@ export const DetailsPage: React.FC = () => {
           </ul>
         </div>
       )}
+
+      <MovieCollectionShelf details={details} />
 
       {related.length > 0 && (
         <section className="discovery-shelf details-related">
