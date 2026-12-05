@@ -69,8 +69,8 @@ async function publishRelease({ github, context, core, tag, releaseId, buildRunI
   }
   const verified = new Set();
   for (const [key, entry] of Object.entries(data.platforms)) {
-    const asset = assets.find(item => item.browser_download_url === entry.url);
-    if (!entry.signature || !asset?.size || !entry.url.includes(`/releases/download/${tag}/`)) throw new Error(`Invalid signed updater for ${key}`);
+    if (!entry.signature) throw new Error(`Missing updater signature for ${key}`);
+    const asset = findUpdaterAsset(assets, entry.url, context.repo, tag);
     const identity = `${entry.url}:${entry.signature}`;
     if (!verified.has(identity)) {
       verifySignature(await download(asset), entry.signature, config.plugins.updater.pubkey);
@@ -91,4 +91,15 @@ async function publishRelease({ github, context, core, tag, releaseId, buildRunI
   core.info(`Published ${tag} after verifying ${verified.size} signed updater packages`);
 }
 
-module.exports = { publishRelease, verifySignature };
+function findUpdaterAsset(assets, url, repo, tag) {
+  const prefix = `https://github.com/${repo.owner}/${repo.repo}/releases/download/${tag}/`;
+  if (typeof url !== 'string' || !url.startsWith(prefix)) throw new Error('Invalid updater download URL');
+  // GitHub uses an untagged-* download URL for draft assets. Match the exact
+  // canonical filename now; publishing switches that asset to the tag URL.
+  const name = decodeURIComponent(url.slice(prefix.length));
+  const asset = assets.find(item => item.name === name);
+  if (!asset?.size) throw new Error('Updater asset is missing or empty');
+  return asset;
+}
+
+module.exports = { publishRelease, verifySignature, findUpdaterAsset };
