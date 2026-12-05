@@ -10,7 +10,6 @@ import {
   Film,
   Home,
   Link2,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -43,7 +42,6 @@ const BROWSE_ITEMS = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/movies", label: "Movies", icon: Film },
   { to: "/series", label: "Series", icon: Tv },
-  { to: "/stream", label: "Stream", icon: Play },
   { to: "/anime", label: "Anime", icon: AnimeCelIcon },
   { to: "/manga", label: "Manga", icon: BookOpen },
   { to: "/novels", label: "Light novels", icon: BookText },
@@ -112,6 +110,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? "Discover"
       : pathname === "/search"
         ? "Search"
+        : pathname.startsWith("/stream")
+          ? "Now playing"
         : pathname.startsWith("/details")
           ? "Title details"
           : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
