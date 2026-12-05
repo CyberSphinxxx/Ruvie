@@ -156,8 +156,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install signature verifier
-        run: sudo apt-get update && sudo apt-get install -y minisign
       - name: Verify complete updater manifest and publish
         uses: actions/github-script@v7
         env:
@@ -165,41 +163,6 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         with:
           script: |
-            const fs = require('fs');
-            const os = require('os');
-            const path = require('path');
-            const { execFileSync } = require('child_process');
-            const release_id = Number(process.env.RELEASE_ID);
-            const tag = process.env.RELEASE_TAG;
-            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id });
-            const manifest = assets.find(asset => asset.name === 'latest.json');
-            if (!manifest) throw new Error('Missing latest.json');
-            const response = await github.rest.repos.getReleaseAsset({ ...context.repo, asset_id: manifest.id, headers: { accept: 'application/octet-stream' } });
-            const data = JSON.parse(Buffer.from(response.data).toString());
-            if (data.version !== tag.slice(1)) throw new Error('Updater version does not match release tag');
-            const notes = fs.readFileSync(`releases/${tag}.md`, 'utf8');
-            data.notes = notes;
-            const config = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-            const publicKey = Buffer.from(config.plugins.updater.pubkey, 'base64').toString().trim().split(/\r?\n/).at(-1);
-            const verificationDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruvie-signatures-'));
-            for (const key of ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64', 'linux-x86_64']) {
-              if (!data.platforms?.[key]) throw new Error(`Missing updater platform ${key}`);
-            }
-            const verifiedUrls = new Set();
-            for (const [key, entry] of Object.entries(data.platforms)) {
-              if (!entry?.signature || !entry?.url) throw new Error(`Missing signed updater for ${key}`);
-              const asset = assets.find(asset => asset.browser_download_url === entry.url);
-              if (!asset || asset.size === 0 || !entry.url.includes(`/releases/download/${tag}/`)) throw new Error(`Invalid updater download for ${key}`);
-              if (verifiedUrls.has(`${entry.url}:${entry.signature}`)) continue;
-              const payload = await github.rest.repos.getReleaseAsset({ ...context.repo, asset_id: asset.id, headers: { accept: 'application/octet-stream' } });
-              const file = path.join(verificationDir, String(verifiedUrls.size));
-              fs.writeFileSync(file, Buffer.from(payload.data));
-              fs.writeFileSync(`${file}.sig`, Buffer.from(entry.signature, 'base64'));
-              execFileSync('minisign', ['-Vm', file, '-P', publicKey, '-x', `${file}.sig`]);
-              verifiedUrls.add(`${entry.url}:${entry.signature}`);
-              core.info(`Verified updater signature for ${key}`);
-            }
-            await github.rest.repos.deleteReleaseAsset({ ...context.repo, asset_id: manifest.id });
-            const updated = Buffer.from(JSON.stringify(data, null, 2));
-            await github.rest.repos.uploadReleaseAsset({ ...context.repo, release_id, name: 'latest.json', data: updated, headers: { 'content-type': 'application/json', 'content-length': updated.length } });
-            await github.rest.repos.updateRelease({ ...context.repo, release_id, body: notes, draft: false, prerelease: false, make_latest: 'true' });
+            const { publishRelease } = require('./scripts/publish-release.cjs');
+            await publishRelease({ github, context, core, tag: process.env.RELEASE_TAG,
+              releaseId: process.env.RELEASE_ID });

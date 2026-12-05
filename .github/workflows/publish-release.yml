@@ -1,0 +1,51 @@
+name: Finish a verified release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable version tag of the complete draft
+        required: true
+        type: string
+      build_run_id:
+        description: Tag-triggered release run with all four signed builds successful
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          path: release-source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify immutable release source
+        working-directory: release-source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/release.mjs check --tag "$RELEASE_TAG"
+      - name: Verify publication tools
+        run: npm run test:release
+      - name: Verify all builds, package signatures, and publish
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        with:
+          script: |
+            const { publishRelease } = require('./scripts/publish-release.cjs');
+            await publishRelease({ github, context, core, tag: process.env.RELEASE_TAG,
+              buildRunId: process.env.BUILD_RUN_ID, sourceRoot: 'release-source' });

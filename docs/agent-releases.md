@@ -45,3 +45,11 @@ branch is the shipping source; discover its name rather than assuming it.
 For a failed run, fix the cause and rerun the workflow for the same immutable tag
 only if source changes are unnecessary. If code needs changing, ship a new version.
 Never publish an incomplete draft manually to work around failed checks.
+
+If all four tag-triggered signed builds passed and publication failed because of
+the runner environment, use **Finish a verified release** on `main`, supplying the
+immutable tag and original build run ID. It reads version, notes, and the public
+key from that tag, verifies the build run matches its commit, requires every
+platform job to have passed, and cryptographically verifies every updater package
+before publishing. It never rebuilds or replaces the release tag. Application
+source or packaging failures still require a new version.
