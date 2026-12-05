@@ -319,6 +319,25 @@ pub async fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_frames_keep_their_scoped_renderer_session() {
+        let tree = json!({
+            "frame": { "id": "player", "url": "https://vidsrc.sh/embed/movie/603" },
+            "childFrames": [{ "frame": {
+                "id": "video", "parentId": "player", "url": "https://video.example/player"
+            }}]
+        });
+        let mut frames = Vec::new();
+        collect_frames(&tree, Some("renderer-session"), &mut frames);
+        assert_eq!(frames.len(), 2);
+        assert!(frames
+            .iter()
+            .all(|frame| frame.session.as_deref() == Some("renderer-session")));
+        frames.clear();
+        collect_frames(&tree, None, &mut frames);
+        assert!(frames.iter().all(|frame| frame.session.is_none()));
+    }
     fn video(src: &str, duration: f64) -> Video {
         Video {
             duration,
