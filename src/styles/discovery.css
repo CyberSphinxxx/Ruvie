@@ -74,11 +74,34 @@
   margin-top: 8px;
   color: var(--text-secondary);
 }
-.notification-bell {
-  position: relative;
-  gap: 6px;
+.anime-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
 }
-.notification-bell span {
+.anime-section-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-weight: 600;
+}
+.anime-section-nav a:hover,
+.anime-section-nav a[aria-current="page"] {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+.anime-section-nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.anime-update-count {
   color: var(--accent);
   font: 600 var(--type-caption) var(--font-sans);
 }
@@ -286,8 +309,5 @@
   }
   .trailer-story h2 {
     overflow-wrap: anywhere;
-  }
-  .notification-bell {
-    min-width: 32px;
   }
 }

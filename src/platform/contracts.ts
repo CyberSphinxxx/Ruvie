@@ -90,6 +90,7 @@ export interface AppSettings {
   readerDirection: "ltr" | "rtl";
   readerMode: ReaderMode;
   maxConcurrentDownloads: number;
+  /** Legacy preference retained for backup compatibility; public browsing needs no opt-in. */
   anilistEnabled: boolean;
   reducedMotionOverride: boolean;
   autoCheckUpdates: boolean;

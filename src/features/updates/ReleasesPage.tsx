@@ -34,6 +34,9 @@ export function ReleaseNotes({ text }: { text: string }) {
 
 export function ReleasesPage({ updater }: { updater: AutoUpdaterController }) {
   const [releases, setReleases] = useState<Release[]>([]);
+  const [latest, setLatest] = useState<Release | null>(null);
+  const latestRef = useRef<Release | null>(null);
+  const [expanded, setExpanded] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -52,7 +55,12 @@ export function ReleasesPage({ updater }: { updater: AutoUpdaterController }) {
     let active = true;
     fetchReleases(page, controller.signal).then((result) => {
       if (!active) return;
-      setReleases((previous) => page === 1 ? result.releases : [...previous, ...result.releases.filter((release) => !previous.some((item) => item.id === release.id))]);
+      if ((page === 1 || !latestRef.current) && result.releases[0]) {
+        latestRef.current = result.releases[0];
+        setLatest(result.releases[0]);
+      }
+      setReleases(result.releases.filter((release) => release.id !== latestRef.current?.id));
+      setExpanded(null);
       setHasMore(result.hasMore);
     }).catch((err: unknown) => {
       if (active) setError(err instanceof Error && err.name !== 'AbortError' ? err.message : 'Release history took too long to load. Please try again.');
@@ -86,15 +94,26 @@ export function ReleasesPage({ updater }: { updater: AutoUpdaterController }) {
     <h2 className="release-history-heading">Release history</h2>
     {busy && <p role="status">Loading releases…</p>}
     {error && <div className="notice-bar tone-danger" role="alert"><div>{error}</div><button className="btn" onClick={() => setAttempt((value) => value + 1)}>Try again</button></div>}
-    {!busy && !error && releases.length === 0 && <p className="muted-copy">No releases have been published yet. Check back here for what’s new.</p>}
-    <div className="release-timeline">{releases.map((release) => <article className="release-entry" key={release.id}>
+    {!busy && !error && !latest && !hasMore && releases.length === 0 && <p className="muted-copy">No releases have been published yet. Check back here for what’s new.</p>}
+    {latest && <article className="release-entry latest-release">
+      <div className="release-entry-meta"><span className="status-label tone-accent">Latest release</span><span className="mono">{latest.tag_name}</span>
+        {latest.tag_name.replace(/^v/, '') === currentVersion && <span className="status-label tone-positive">Installed</span>}
+      </div><h2>{latest.name || `Ruvie ${latest.tag_name}`}</h2><ReleaseNotes text={latest.body?.trim() || 'No release notes were included for this version.'} />
+    </article>}
+    {(releases.length > 0 || page > 1 || hasMore) && <details className="older-releases"><summary>Browse older releases</summary>
+    <div className="release-timeline">{releases.map((release) => <details className="release-entry" key={release.id} open={expanded === release.id} onToggle={(event) => {
+      if (event.currentTarget.open) setExpanded(release.id);
+      else setExpanded((id) => id === release.id ? null : id);
+    }}>
+      <summary><span>{release.name || `Ruvie ${release.tag_name}`}</span><span className="mono">{release.tag_name}</span></summary>
       <div className="release-entry-meta"><span className="mono">{release.tag_name}</span>
         {release.tag_name.replace(/^v/, '') === currentVersion && <span className="status-label tone-positive">Installed</span>}
         {release.published_at && !Number.isNaN(Date.parse(release.published_at)) && <time dateTime={release.published_at}>{new Date(release.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</time>}
       </div>
-      <h2>{release.name || `Ruvie ${release.tag_name}`}</h2>
-      <ReleaseNotes text={release.body?.trim() || 'No release notes were included for this version.'} />
-    </article>)}</div>
+      {expanded === release.id && <ReleaseNotes text={release.body?.trim() || 'No release notes were included for this version.'} />}
+    </details>)}</div>
+    <div className="header-actions"><button className="btn" disabled={busy || page === 1} onClick={() => setPage((value) => value - 1)}>Newer releases</button><span>History page {page}</span>
     {hasMore && !error && <button className="btn" disabled={busy} onClick={() => { if (!requestRef.current) { requestRef.current = true; setPage((value) => value + 1); } }}>Load older releases</button>}
+    </div></details>}
   </section>;
 }

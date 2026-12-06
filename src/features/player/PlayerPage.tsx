@@ -1274,7 +1274,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 type="button"
                 className={`btn btn-sm${alwaysOnTop ? " btn-accent" : ""}`}
                 aria-pressed={alwaysOnTop}
-                title="Keep player floating on top of other windows"
+                data-tooltip="Keep player floating on top of other windows"
                 onClick={async () => {
                   const next = !alwaysOnTop;
                   try {
@@ -1709,7 +1709,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   type="button"
                   className="btn btn-ghost btn-sm"
                   aria-label={`Quick skip ${quickSkipSeconds} seconds`}
-                  title={`Skip forward ${quickSkipSeconds}s (S)`}
+                  data-tooltip={`Skip forward ${quickSkipSeconds}s (S)`}
                   onClick={() => seekBy(quickSkipSeconds)}
                 >
                   <span className="tabular">+{quickSkipSeconds}s</span>
@@ -1756,7 +1756,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   type="button"
                   className={`btn btn-ghost btn-sm${boost2x ? " btn-accent" : ""}`}
                   aria-label="Hold for 2x speed"
-                  title="Hold to fast-forward at 2× speed"
+                  data-tooltip="Hold to fast-forward at 2× speed"
                   onPointerDown={(e) => {
                     try {
                       e.currentTarget.setPointerCapture(e.pointerId);
@@ -1807,7 +1807,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                     type="button"
                     className="btn btn-ghost btn-icon"
                     aria-label="Bookmark current timestamp"
-                    title="Save scene bookmark at current time"
+                    data-tooltip="Save scene bookmark at current time"
                     onClick={async () => {
                       if (!descriptor) return;
                       try {
@@ -1837,7 +1837,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                     type="button"
                     className="btn btn-ghost btn-icon"
                     aria-label="Capture frame screenshot"
-                    title="Save frame screenshot (Ctrl+S)"
+                    data-tooltip="Save frame screenshot (Ctrl+S)"
                     onClick={() => void handleCaptureScreenshot()}
                   >
                     <Camera size={15} strokeWidth={ICON_STROKE} />
@@ -1848,7 +1848,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   type="button"
                   className="btn btn-ghost btn-icon"
                   aria-label="Picture in Picture"
-                  title="Picture-in-Picture (P)"
+                  data-tooltip="Picture-in-Picture (P)"
                   onClick={() => void togglePiP()}
                 >
                   <PictureInPicture2 size={15} strokeWidth={ICON_STROKE} />
@@ -1858,7 +1858,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   type="button"
                   className="btn btn-ghost btn-icon"
                   aria-label="Playback studio settings"
-                  title="Subtitles, audio equalizer, picture & tools"
+                  data-tooltip="Subtitles, audio equalizer, picture & tools"
                   onClick={() => setDrawerOpen((d) => !d)}
                 >
                   <SlidersHorizontal size={15} strokeWidth={ICON_STROKE} />

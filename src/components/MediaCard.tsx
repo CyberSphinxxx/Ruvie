@@ -78,7 +78,7 @@ export const MediaCard: React.FC<{
         type="button"
         className="title-card-quick"
         aria-label={`Quick look at ${item.title}`}
-        title="Quick look"
+        data-tooltip="Quick look"
         onClick={() => setPreview(true)}
       >
         <Info size={17} aria-hidden="true" />

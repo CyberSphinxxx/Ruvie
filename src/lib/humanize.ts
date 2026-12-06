@@ -35,24 +35,10 @@ export function humanizeError(err: unknown): {
         needsSettings: false,
       };
     }
-    if (lower.includes('anilist')) {
-      if (lower.includes('rejected') || lower.includes('token')) {
-        return {
-          title: 'AniList key rejected',
-          message: 'Update or remove your personal AniList key in Settings, then try again.',
-          needsSettings: true,
-        };
-      }
-      return {
-        title: 'AniList is turned off',
-        message: 'Turn on AniList catalog search in Settings to browse online anime and manga.',
-        needsSettings: true,
-      };
-    }
     return {
-      title: 'Online catalog key needed',
-      message: 'Add your free TMDB access key in Settings to search online movies and shows.',
-      needsSettings: true,
+      title: 'Catalog temporarily unavailable',
+      message: 'The online catalog could not be reached. Please try again in a moment.',
+      needsSettings: false,
     };
   }
 
@@ -118,7 +104,7 @@ export function humanizeError(err: unknown): {
       return {
         title: 'Available in the desktop app',
         message:
-          'Open the Ruvie desktop app to play local files, save downloads, and store catalog keys.',
+          'Open the Ruvie desktop app to play local files and save downloads.',
         needsSettings: false,
       };
     }

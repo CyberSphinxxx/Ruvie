@@ -1,8 +1,12 @@
 # Third-party notices
 
-## Yorumi adaptations
+## FFmpeg
 
-Batch selection, follow-update comparisons, anime relation ordering, trailer discovery query patterns, Discord presence integration, and the HiAnime, MangaKatana, and AllNovelFull / NovelFire adapters in `src/features/content/sources` are adapted from [Yorumi](https://github.com/davenarchives/Yorumi), revision `e28b33b1cefe5714363d619e9ec5d047b66a534f`.
+Offline MP4 export uses a separate FFmpeg executable distributed through ffmpeg-static (binary release b6.1.1). Its full license and build documentation are included under `licenses/ffmpeg` in the application bundle. Corresponding source and build instructions: https://github.com/eugeneware/ffmpeg-static/tree/b6.1.1 and https://ffmpeg.org/download.html.
+
+## Content and discovery adapters
+
+The content adapters and discovery helpers include software by Daven Austhine Sumagang, under the license below. Source provenance is recorded in the repository's engineering documentation.
 
 MIT License
 

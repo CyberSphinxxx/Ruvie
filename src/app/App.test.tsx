@@ -10,8 +10,10 @@ describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
     expect(screen.getAllByRole('link', { name: 'Manga' }).length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: 'Downloads' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Title updates/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Statistics' })).not.toBeInTheDocument();
     expect(
-      await screen.findByText(/Make room for/i),
+      await screen.findByText(/Your stories,/i),
     ).toBeInTheDocument();
 
     // Appearance changes are available through Settings only.
@@ -19,5 +21,14 @@ describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
     fireEvent.click(await screen.findByRole('button', { name: /Celluloid Sepia/i }));
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('sepia'));
+    fireEvent.click(screen.getByRole('link', { name: 'View statistics' }));
+    expect(await screen.findByRole('heading', { name: 'Statistics', level: 1 })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/settings/statistics');
+    fireEvent.click(screen.getByRole('link', { name: 'Anime' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Title updates' }));
+    expect(await screen.findByRole('heading', { name: 'Title updates', level: 1 })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/anime/updates');
+    expect(screen.getByRole('link', { name: 'Anime' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Title updates' })).toHaveAttribute('aria-current', 'page');
   });
 });

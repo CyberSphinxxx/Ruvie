@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { ArrowDownUp, BookOpen, Download, Play, RefreshCw } from "lucide-react";
 import type { MediaDetails, NovelBook } from "../../platform";
 import { Select } from "../../components/Select";
+import { DownloadFolderButton } from "../../components/DownloadFolderButton";
 import { humanizeError } from "../../lib/humanize";
 import { getLocalHiAnimeEpisodes } from "./sources/hianime";
 import { mangaKatanaSource } from "./sources/mangakatana";
@@ -139,6 +140,9 @@ export function OnlineContentPanel({
     setSourceId("");
     setMatches([]);
     const load = async () => {
+      if (!getPlatform().supportsNativeFeatures && kind !== "anime") {
+        throw new Error("Open this title in the desktop app to load its online chapters.");
+      }
       if (kind === "anime") {
         let episodes = await getLocalHiAnimeEpisodes(title, [
           details?.item.originalTitle ?? "",
@@ -215,12 +219,19 @@ export function OnlineContentPanel({
       active = false;
     };
   }, [sourceId, kind]);
-  const path = (entry: Entry) =>
+  const path = (entry: Entry) => {
+    if (kind === "anime" && details) {
+      const episode = details.episodes.find((episode) => episode.episodeNumber === Number(entry.id));
+      const source = episode && details.sources.find((source) => source.episodeId === episode.id && source.allowPlay && !source.fileMissing);
+      if (source) return `/player/${encodeURIComponent(source.id)}`;
+    }
+    return (
     kind === "anime"
       ? `/anime/watch/${encodeURIComponent(mediaId)}?episode=${entry.id}`
       : kind === "manga"
         ? mangaReaderPath({ mediaId, sourceId, title, chapterUrl: entry.url })
-        : novelReaderPath(book!, sourceId, entries.indexOf(entry));
+          : novelReaderPath(book!, sourceId, entries.indexOf(entry)));
+  };
   const download = async (entry: Entry) => {
     if (pending.current) return;
     pending.current = true;
@@ -332,6 +343,7 @@ export function OnlineContentPanel({
       )}
       <div className="content-list-tools">
         <input
+          className="text-input"
           aria-label={kind === "anime" ? "Search episodes" : "Search chapters"}
           placeholder={
             kind === "anime" ? "Search episodes…" : "Search chapters…"
@@ -360,6 +372,7 @@ export function OnlineContentPanel({
         <span className="caption-copy">
           {entries.length} {kind === "anime" ? "episodes" : "chapters"}
         </span>
+        {kind === "anime" && <DownloadFolderButton mediaId={mediaId} />}
       </div>
       {loading && (
         <p role="status">

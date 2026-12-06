@@ -1,16 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { Link } from "react-router-dom";
-import { Bell } from "lucide-react";
+import { useEffect } from "react";
 import { startBatches } from "../content/batches";
 import {
   checkFollowing,
   loadFollowing,
-  followingSnapshot,
-  subscribeFollowing,
 } from "./following";
 import type { AppSettings } from "../../platform";
 export function DiscoveryServices({ settings }: { settings: AppSettings }) {
-  const data = useSyncExternalStore(subscribeFollowing, followingSnapshot);
   useEffect(() => {
     void startBatches().catch(() => {});
     void loadFollowing().catch(() => {});
@@ -26,15 +21,5 @@ export function DiscoveryServices({ settings }: { settings: AppSettings }) {
       window.removeEventListener("online", check);
     };
   }, [settings.titleNotifications, settings.incognitoMode]);
-  const count = data.notices.filter((n) => !n.read).length;
-  return (
-    <Link
-      className="btn btn-ghost notification-bell"
-      to="/following"
-      aria-label={`Title updates${count ? `, ${count} unread` : ""}`}
-    >
-      <Bell size={18} />
-      {count > 0 && <span>{count}</span>}
-    </Link>
-  );
+  return null;
 }

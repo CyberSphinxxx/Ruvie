@@ -50,8 +50,11 @@ describe('Release history', () => {
       .mockResolvedValueOnce({ ok: true, json: async () => [release(11, { name: 'Older release' })] });
     vi.stubGlobal('fetch', fetch);
     render(<MemoryRouter><ReleasesPage updater={controller()} /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Browse older releases'));
     fireEvent.click(await screen.findByRole('button', { name: 'Load older releases' }));
-    expect(await screen.findByRole('heading', { name: 'Older release' })).toBeInTheDocument();
+    expect(await screen.findByText('Older release')).toBeInTheDocument();
+    expect(document.querySelectorAll('.release-entry')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Older release'));
     expect(screen.getByRole('heading', { name: 'Release 1' })).toBeInTheDocument();
     await waitFor(() => expect(fetch).toHaveBeenLastCalledWith(expect.stringContaining('page=2'), expect.anything()));
   });

@@ -53,6 +53,7 @@ macro_rules! build_invoke_handler {
             commands::activity::activity_record,
             commands::activity::activity_summary,
             commands::system::app_info,
+            commands::system::downloads_open_folder,
             commands::system::settings_get,
             commands::system::settings_update,
             commands::credentials::credential_set,

@@ -185,7 +185,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   }, [urlQuery]);
 
   useEffect(() => {
-    let active = true;
     const scope = `${kind ?? ""}|${urlCatalog}`;
     if (lastRouteScopeRef.current !== scope) {
       lastRouteScopeRef.current = scope;
@@ -205,42 +204,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     } else if (urlCatalog === "local") {
       setProvider("local");
       setProviderResolved(true);
-    } else if (kind === "manga") {
-      setProviderResolved(false);
-      void platform
-        .getSettings()
-        .then((settings) => {
-          if (!active || providerChosen.current) return;
-          setProvider(settings.anilistEnabled ? "anilist" : "local");
-        })
-        .catch(() => {
-          if (active) setProvider("local");
-        })
-        .finally(() => {
-          if (active) setProviderResolved(true);
-        });
+    } else if (kind === "manga" || kind === "anime") {
+      if (!providerChosen.current) setProvider("anilist");
+      setProviderResolved(true);
     } else {
-      setProviderResolved(false);
-      void platform
-        .listCredentials()
-        .then((credentials) => {
-          if (!active || providerChosen.current) return;
-          setProvider(
-            credentials.some(
-              (item) => item.provider === "tmdb" && item.configured,
-            )
-              ? "tmdb"
-              : "local",
-          );
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setProviderResolved(true);
-        });
+      if (!providerChosen.current) setProvider("tmdb");
+      setProviderResolved(true);
     }
-    return () => {
-      active = false;
-    };
   }, [kind, urlCatalog, platform]);
 
   useEffect(() => {
@@ -388,6 +358,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <FeaturedHero
               key={spotlightScope}
               items={spotlight.items}
+              inlineDetails={kind === "movie" || kind === "series" || kind === "anime"}
               compact
               label={
                 kind === "anime"
@@ -445,7 +416,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               type="button"
               className={`tab-btn${selectedMood === m.id ? " active" : ""}`}
               aria-pressed={selectedMood === m.id}
-              title={m.description}
+              data-tooltip={m.description}
               onClick={() => {
                 setSelectedMood(selectedMood === m.id ? "" : m.id);
                 updateFacet("mood", selectedMood === m.id ? "" : m.id);
@@ -696,7 +667,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             </div>
           )}
 
-          {catalog.attribution && (
+          {catalog.attribution && provider !== "tmdb" && (
             <p className="attribution-footer">{catalog.attribution}</p>
           )}
         </>

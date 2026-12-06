@@ -88,7 +88,7 @@ export function WatchlistButton({
         aria-pressed={saved}
         disabled={pending}
         onClick={() => void toggle()}
-        title={label}
+        data-tooltip={label}
       >
         {pending ? (
           <LoaderCircle size={17} aria-hidden="true" className="pending-icon" />

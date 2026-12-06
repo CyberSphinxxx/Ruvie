@@ -21,6 +21,24 @@ afterEach(() => {
 });
 
 describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth guidance (T02.4 / R19)", () => {
+  it.each(["anime", "manga"] as const)("opens the public %s catalog without a key or opt-in", async (kind) => {
+    const browseCatalog = vi.fn().mockResolvedValue({
+      items: [], page: 1, totalPages: 1, totalResults: 0, provider: "anilist",
+    });
+    const listCredentials = vi.fn().mockResolvedValue([]);
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, browseCatalog, listCredentials });
+    render(
+      <MemoryRouter>
+        <DiscoverPage kind={kind} title={kind} subtitle="Find a story" />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(browseCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ kind }), "anilist",
+    ));
+    expect(listCredentials).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox", { name: "Catalog source" })).toHaveTextContent("AniList");
+  });
+
   it("keeps the same spotlight and slide across moods, genre changes, and empty results", async () => {
     const item = {
       id: "spotlight",
@@ -243,7 +261,7 @@ describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth g
     ).toBeInTheDocument();
   });
 
-  it("shows friendly plain-English guidance with Settings link when provider key is missing", async () => {
+  it("treats a catalog authentication failure as a service issue without asking for a personal key", async () => {
     const browseCatalog = vi.fn().mockRejectedValue(
       new PlatformError({
         code: "AUTH_REQUIRED",
@@ -265,11 +283,11 @@ describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth g
 
     await waitFor(() => {
       const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(/Online catalog key needed/i);
+      expect(alert).toHaveTextContent(/Catalog temporarily unavailable/i);
       expect(alert).not.toHaveTextContent(/AUTH_REQUIRED/);
     });
     expect(
-      screen.getByRole("link", { name: /Open Settings/i }),
-    ).toBeInTheDocument();
+      screen.queryByRole("link", { name: /Open Settings/i }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,13 +1,13 @@
 import { contentGet } from "../content/storage";
+import type { OnlineNovelSession } from "../content/online";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Film, Play, ArrowUpRight } from "lucide-react";
+import { BookOpen, Play, ArrowUpRight } from "lucide-react";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
 import { FeaturedHero } from "../../components/FeaturedHero";
 import { Artwork } from "../../components/Artwork";
 import { Rui } from "../../components/Rui";
-import { MovieNight } from "../../components/MovieNight";
 import { LIBRARY_CHANGE } from "../../lib/libraryEvents";
 import { formatMediaKind } from "../../lib/humanize";
 import {
@@ -18,32 +18,6 @@ import {
 } from "../../platform";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
-const MOOD_ENTRIES = [
-  {
-    id: "exciting",
-    name: "An adrenaline rush",
-    caption: "Action & adventure",
-    genres: ["Action", "Adventure"],
-  },
-  {
-    id: "cozy",
-    name: "A lighter kind of night",
-    caption: "Comedy & comfort",
-    genres: ["Comedy", "Family", "Animation"],
-  },
-  {
-    id: "dark",
-    name: "On the edge of your seat",
-    caption: "Thrillers & mysteries",
-    genres: ["Thriller", "Crime", "Mystery", "Horror"],
-  },
-  {
-    id: "thoughtful",
-    name: "Something that stays",
-    caption: "Drama & big ideas",
-    genres: ["Drama", "Science Fiction", "Sci-Fi"],
-  },
-];
 function PosterShelf({
   title,
   kicker,
@@ -91,11 +65,6 @@ function PosterShelf({
   );
 }
 
-function pickHeroItems(list: MediaItem[]): MediaItem[] {
-  const withBackdrop = list.filter((item) => item.backdropUrl);
-  return (withBackdrop.length ? withBackdrop : list).slice(0, 4);
-}
-
 export const HomePage: React.FC = () => {
   const platform = getPlatform();
   const { savedIds, onSavedChange } = useSavedMediaIds();
@@ -111,18 +80,15 @@ export const HomePage: React.FC = () => {
   const [watching, setWatching] = useState<ContinueWatchingItem[]>([]);
   const [reading, setReading] = useState<ContinueReadingItem[]>([]);
   const [recent, setRecent] = useState<MediaItem[]>([]);
+  const [novels, setNovels] = useState<OnlineNovelSession[]>([]);
   const [favorites, setFavorites] = useState<MediaItem[]>([]);
-  const [movies, setMovies] = useState<MediaItem[]>([]);
-  const [series, setSeries] = useState<MediaItem[]>([]);
-  const [anime, setAnime] = useState<MediaItem[]>([]);
   const [resumeItem, setResumeItem] = useState<MediaItem | null>(null);
   const [loading, setLoading] = useState(true);
-  const [onlineError, setOnlineError] = useState(false);
   const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
-    const [cw, cr, favs, local, credentials] = await Promise.all([
+    const [cw, cr, favs, local, onlineNovels] = await Promise.all([
       platform.listContinueWatching(10).catch(() => []),
       platform
         .listContinueReading(10)
@@ -145,17 +111,29 @@ export const HomePage: React.FC = () => {
             .slice(0, 10);
         })
         .catch(() => []),
-      platform.listLibraryEntries({ favoritesOnly: true }).catch(() => []),
+      platform.listLibraryEntries({}).catch(() => []),
       platform
         .browseCatalog({ sort: "updated", pageSize: 16 }, "local")
         .catch(() => null),
-      platform.listCredentials().catch(() => []),
+      Promise.all([
+        contentGet<OnlineNovelSession[]>("continue-novels").catch(() => undefined),
+        platform.listNovels().catch(() => []),
+      ]).then(async ([online, books]) => {
+        const local = await Promise.all(books.map(async (book) => {
+          const progress = await platform.getNovelProgress(book.id).catch(() => null);
+          return progress ? { book, readerId: book.id, progress } : null;
+        }));
+        return [...new Map([...(online ?? []), ...local.filter((entry): entry is OnlineNovelSession => entry !== null)]
+          .sort((a, b) => b.progress.updatedAt.localeCompare(a.progress.updatedAt))
+          .map((entry) => [entry.book.id, entry])).values()];
+      }),
     ]);
     if (loadVersion.current !== version) return;
-    setWatching(cw);
+    setWatching(cw.filter((item) => !item.progress.completed));
     setReading(cr);
-    setFavorites(favs.map((x) => x.item));
-    setRecent(local?.items ?? []);
+    setFavorites(favs.filter((x) => x.entry.isFavorite).map((x) => x.item));
+    setRecent([...new Map([...favs.map((x) => x.item), ...(local?.items ?? []).filter((item) => item.origin === "local" || item.hasOfflineCopy)].map((item) => [item.id, item])).values()]);
+    setNovels(onlineNovels ?? []);
     const activeResume = cw.find((item) => !item.progress.completed) ?? null;
     if (activeResume) {
       const known = local?.items.find(
@@ -173,24 +151,6 @@ export const HomePage: React.FC = () => {
       setResumeItem(resolvedResume);
     } else {
       setResumeItem(null);
-    }
-    if (credentials.some((c) => c.provider === "tmdb" && c.configured)) {
-      const results = await Promise.allSettled(
-        ["movie", "series", "anime"].map((kind) =>
-          platform.browseCatalog(
-            { kind: kind as "movie" | "series" | "anime", pageSize: 20 },
-            "tmdb",
-          ),
-        ),
-      );
-      if (loadVersion.current !== version) return;
-      const lists = results.map((result) =>
-        result.status === "fulfilled" ? result.value.items : [],
-      );
-      setMovies(lists[0]);
-      setSeries(lists[1]);
-      setAnime(lists[2]);
-      setOnlineError(results.some((r) => r.status === "rejected"));
     }
     if (loadVersion.current === version) setLoading(false);
   }, [platform]);
@@ -212,11 +172,11 @@ export const HomePage: React.FC = () => {
         platform
           .browseCatalog({ sort: "updated", pageSize: 16 }, "local")
           .catch(() => null),
-        platform.listLibraryEntries({ favoritesOnly: true }).catch(() => []),
+        platform.listLibraryEntries({}).catch(() => []),
       ]);
       if (active && version === request) {
-        setRecent(local?.items ?? []);
-        setFavorites(favs.map((entry) => entry.item));
+        setRecent([...new Map([...favs.map((x) => x.item), ...(local?.items ?? []).filter((item) => item.origin === "local" || item.hasOfflineCopy)].map((item) => [item.id, item])).values()]);
+        setFavorites(favs.filter((x) => x.entry.isFavorite).map((entry) => entry.item));
       }
     };
     window.addEventListener(LIBRARY_CHANGE, refreshCollection);
@@ -225,37 +185,11 @@ export const HomePage: React.FC = () => {
       window.removeEventListener(LIBRARY_CHANGE, refreshCollection);
     };
   }, [platform]);
-  const featured = resumeItem
-    ? [
-        resumeItem,
-        ...movies
-          .filter((item) => item.id !== resumeItem.id && item.backdropUrl)
-          .slice(0, 3),
-      ]
-    : movies.length
-      ? pickHeroItems(movies)
-      : series.length
-        ? pickHeroItems(series)
-        : anime.length
-          ? pickHeroItems(anime)
-          : recent.slice(0, 4);
-  const connected = movies.length + series.length + anime.length > 0;
-  const shorterFilms = movies.filter(
-    (item) => item.runtimeMinutes && item.runtimeMinutes <= 120,
-  );
+  const featured = resumeItem ? [resumeItem] : [];
 
   return (
-    <div className="discovery-home">
-      <h1 className="sr-only">Home</h1>
-      <nav className="discovery-tabs" aria-label="Discover categories">
-        <span className="is-active" aria-current="page">
-          For you
-        </span>
-        <Link to="/movies?catalog=tmdb">Movies</Link>
-        <Link to="/series?catalog=tmdb">Series</Link>
-        <Link to="/anime?catalog=tmdb">Anime</Link>
-        <Link to="/library">My list</Link>
-      </nav>
+    <div className="discovery-home personal-home">
+      <div className="page-header"><div><p className="eyebrow">YOUR SPACE</p><h1 className="page-title">Home</h1><p className="page-subtitle">Pick up your stories, right where you left them.</p></div><Link className="btn" to="/library">Your library</Link></div>
       {loading ? (
         <div
           className="feature-hero spotlight feature-loading"
@@ -267,27 +201,27 @@ export const HomePage: React.FC = () => {
           key={featured.map((item) => item.id).join(",")}
           items={featured}
           resume={activeResume}
-          label={connected ? "Tonight’s spotlight" : "From your library"}
+          label="Pick up where you left off" compact
         />
-      ) : (
+      ) : recent.length || reading.length || novels.length ? null : (
         <section className="welcome-cinema">
           <div className="welcome-copy">
             <p className="eyebrow">THIS IS YOUR SCREENING ROOM</p>
             <h2>
-              Make room for
-              <br />a good story.
+              Your stories,
+              <br />right here.
             </h2>
             <p>
-              Films to fall into. Series to stay up for. Your favorite stories,
+              Continue watching and reading, saved titles, and favorites,
               all in one place.
             </p>
             <div className="feature-actions">
-              <Link to="/settings" className="btn btn-primary btn-lg">
-                Connect your catalog
+              <Link to="/anime" className="btn btn-primary btn-lg">
+                Browse anime
               </Link>
-              <Link to="/stream" className="btn btn-lg">
+              <Link to="/movies" className="btn btn-lg">
                 <Play size={18} />
-                Watch online
+                Browse movies
               </Link>
             </div>
           </div>
@@ -354,188 +288,23 @@ export const HomePage: React.FC = () => {
       )}
 
       <PosterShelf
-        title="Movies for your watchlist"
-        kicker="THE BIG SCREEN, YOUR SCREEN"
-        items={movies}
-        to="/movies?catalog=tmdb"
-        savedIds={savedIds}
-        onSavedChange={handleSavedChange}
-      />
-      {connected && (
-        <section
-          className="mood-discovery"
-          aria-labelledby="mood-discovery-title"
-        >
-          <div className="shelf-heading">
-            <div>
-              <p className="eyebrow">FOLLOW THE FEELING</p>
-              <h2 id="mood-discovery-title">What’s the mood tonight?</h2>
-            </div>
-          </div>
-          <div className="mood-discovery-grid">
-            {MOOD_ENTRIES.map((mood) => {
-              const art = [...movies, ...series].find(
-                (item) =>
-                  item.backdropUrl &&
-                  item.genres.some((genre) => mood.genres.includes(genre)),
-              );
-              return (
-                <Link
-                  key={mood.id}
-                  to={`/movies?catalog=tmdb&mood=${mood.id}`}
-                  className="mood-discovery-link"
-                >
-                  {art && <Artwork src={art.backdropUrl} title={art.title} />}
-                  <span>
-                    <small>{mood.caption}</small>
-                    <strong>{mood.name}</strong>
-                  </span>
-                  <ArrowUpRight size={19} aria-hidden="true" />
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-      )}
-      <PosterShelf
-        title="Your next binge"
-        kicker="SETTLE IN FOR A WHILE"
-        items={series}
-        to="/series?catalog=tmdb"
-        savedIds={savedIds}
-        onSavedChange={handleSavedChange}
-      />
-      <PosterShelf
-        title="Anime & animation"
-        kicker="BEYOND THE EVERYDAY"
-        items={anime}
-        to="/anime?catalog=tmdb"
-        savedIds={savedIds}
-        onSavedChange={handleSavedChange}
-      />
-      <MovieNight
-        items={
-          movies.length
-            ? movies
-            : recent.filter((item) => item.kind === "movie")
-        }
-      />
-      {shorterFilms.length > 0 && (
-        <PosterShelf
-          title="A great story. Under two hours."
-          kicker="SMALL COMMITMENT, BIG ESCAPE"
-          items={shorterFilms}
-          to="/movies?catalog=tmdb"
-          linkLabel="Browse movies"
-          variant="landscape"
-          savedIds={savedIds}
-          onSavedChange={onSavedChange}
-        />
-      )}
-      {onlineError && (
-        <div className="notice-bar tone-warning" role="status">
-          Some catalog shelves could not load.
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void load()}
-          >
-            Try again
-          </button>
-        </div>
-      )}
-      <PosterShelf
         title="Your favorites"
         items={favorites}
         to="/library"
         savedIds={savedIds}
         onSavedChange={handleSavedChange}
       />
-      <PosterShelf
-        title="Recently added"
-        items={recent}
-        to="/library"
-        savedIds={savedIds}
-        onSavedChange={handleSavedChange}
-      />
-      {reading.length > 0 && (
-        <section className="discovery-shelf">
-          <div className="shelf-heading">
-            <h2>Continue reading</h2>
-            <Link to="/manga" className="text-link">
-              Browse manga
-            </Link>
-          </div>
-          <MediaRail label="Continue reading" variant="landscape">
-            {reading.map((entry) => (
-              <Link
-                className="resume-card"
-                key={entry.progress.id}
-                to={
-                  entry.preferredSourceId
-                    ? `/reader/${encodeURIComponent(entry.preferredSourceId)}`
-                    : `/details/${entry.progress.mediaItemId}`
-                }
-              >
-                <div className="resume-art">
-                  <Artwork src={entry.posterUrl} title={entry.mediaTitle} />
-                  <span className="resume-play">
-                    <BookOpen size={22} />
-                  </span>
-                </div>
-                <h3>{entry.mediaTitle}</h3>
-                <p>
-                  {entry.chapterLabel} · Page {entry.progress.pageIndex + 1} of{" "}
-                  {entry.progress.totalPages}
-                </p>
-              </Link>
-            ))}
-          </MediaRail>
-        </section>
-      )}
-      <div className="personal-library-callout">
-        <div>
-          <p className="eyebrow">
-            <Film size={14} aria-hidden="true" />
-            MAKE IT YOURS
-          </p>
-          <h2>Your collection. Your kind of cinema.</h2>
-          <p>
-            Keep a watchlist, watch a film, or pick up a manga chapter. There’s
-            room for every story.
-          </p>
-        </div>
-        <div className="header-actions">
-          <Link className="btn" to="/movies">
-            <Film size={17} />
-            Discover movies
-          </Link>
-          <Link className="btn" to="/manga">
-            <BookOpen size={17} />
-            Read manga
-          </Link>
-        </div>
-      </div>
-      {connected && (
-        <footer className="catalog-attribution">
-          <img
-            className="tmdb-wordmark"
-            src="/branding/tmdb.svg"
-            alt="TMDB"
-            width="80"
-            height="11"
-          />
-          <p>
-            This product uses the TMDB API but is not endorsed or certified by
-            TMDB.
-          </p>
-          {platform.runtime === "browser" && (
-            <span>
-              Browser preview · saved lists and progress last for this session
-            </span>
-          )}
-        </footer>
-      )}
+      {(reading.length > 0 || novels.length > 0) && <section className="discovery-shelf">
+        <div className="shelf-heading"><h2>Continue reading</h2></div>
+        <MediaRail label="Continue reading" variant="landscape">
+          {reading.filter((entry) => !entry.progress.completed).map((entry) => <Link key={entry.progress.id} className="resume-card" to={entry.preferredSourceId ? `/reader/${encodeURIComponent(entry.preferredSourceId)}` : `/details/${encodeURIComponent(entry.progress.mediaItemId)}`}>
+            <div className="resume-art"><Artwork src={entry.posterUrl} title={entry.mediaTitle} /><span className="resume-play"><BookOpen size={22} /></span></div><h3>{entry.mediaTitle}</h3><p>{entry.chapterLabel} · Page {entry.progress.pageIndex + 1}</p>
+          </Link>)}
+          {novels.map((session) => <Link key={session.readerId} className="resume-card" to={`/novels/read/${encodeURIComponent(session.readerId)}`}><div className="resume-art"><Artwork src={session.book.coverUrl} title={session.book.title} /><span className="resume-play"><BookOpen size={22} /></span></div><h3>{session.book.title}</h3><p>Chapter {session.progress.chapterIndex + 1} · Continue novel</p></Link>)}
+        </MediaRail>
+      </section>}
+      <PosterShelf title="Your list" items={recent} to="/library" savedIds={savedIds} onSavedChange={handleSavedChange} />
+
     </div>
   );
 };

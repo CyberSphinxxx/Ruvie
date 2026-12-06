@@ -16,6 +16,8 @@ signing-password.txt
 # Tauri generated artifacts
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/binaries/
+src-tauri/resources/ffmpeg/
 
 # OS & editor junk
 .DS_Store

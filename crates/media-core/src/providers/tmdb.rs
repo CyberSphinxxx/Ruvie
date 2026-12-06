@@ -145,6 +145,7 @@ pub struct TmdbMetadataProvider {
     db: Arc<Database>,
     http: reqwest::Client,
     base_url: String,
+    use_credentials: bool,
 }
 
 impl TmdbMetadataProvider {
@@ -153,7 +154,10 @@ impl TmdbMetadataProvider {
             credentials,
             db,
             http: build_credential_safe_http_client(),
-            base_url: TMDB_API_BASE.to_string(),
+            base_url: option_env!("RUVIE_TMDB_PROXY_URL")
+                .unwrap_or("https://ruvie-catalog.vercel.app/3")
+                .to_string(),
+            use_credentials: false,
         }
     }
 
@@ -168,6 +172,7 @@ impl TmdbMetadataProvider {
             db,
             http: build_credential_safe_http_client(),
             base_url,
+            use_credentials: true,
         }
     }
 
@@ -175,17 +180,22 @@ impl TmdbMetadataProvider {
         &self,
         path_and_query: &str,
     ) -> CoreResult<T> {
-        let token = self
-            .credentials
-            .get_secret_internal("tmdb")?
-            .ok_or_else(|| {
-                CoreError::AuthRequired(
+        let token = if self.use_credentials {
+            Some(
+                self.credentials
+                    .get_secret_internal("tmdb")?
+                    .ok_or_else(|| {
+                        CoreError::AuthRequired(
                     "TMDB Read Access Token is not configured. Add your own key in Settings."
                         .to_string(),
                 )
-            })?;
+                    })?,
+            )
+        } else {
+            None
+        };
 
-        let cache_key = format!("tmdb:v1:{}", path_and_query);
+        let cache_key = format!("tmdb:v2:{}:{}", self.base_url, path_and_query);
         if let Ok(Some(cached)) = self.db.get_cache_entry(&cache_key) {
             if let Ok(parsed) = serde_json::from_str::<T>(&cached) {
                 return Ok(parsed);
@@ -193,22 +203,24 @@ impl TmdbMetadataProvider {
         }
 
         let url = format!("{}{}", self.base_url.trim_end_matches('/'), path_and_query);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token.expose())
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(|_| {
-                CoreError::Offline(
-                    "Unable to reach TMDB metadata API. Local catalog remains available offline."
-                        .to_string(),
-                )
-            })?;
+        let mut request = self.http.get(&url).header("Accept", "application/json");
+        if let Some(token) = token {
+            request = request.bearer_auth(token.expose());
+        }
+        let resp = request.send().await.map_err(|_| {
+            CoreError::Offline(
+                "Unable to reach TMDB metadata API. Local catalog remains available offline."
+                    .to_string(),
+            )
+        })?;
 
         let status = resp.status();
         if status.as_u16() == 401 || status.as_u16() == 403 {
+            if !self.use_credentials {
+                return Err(CoreError::SourceUnavailable(
+                    "The catalog service is temporarily unavailable. Try again later.".into(),
+                ));
+            }
             return Err(CoreError::AuthRequired(
                 "TMDB rejected your credential (HTTP 401/403). Update your key in Settings."
                     .to_string(),
@@ -307,7 +319,7 @@ impl TmdbMetadataProvider {
         Ok(CatalogPage {
             items,
             page: raw.page.max(1),
-            total_pages: raw.total_pages.max(1),
+            total_pages: raw.total_pages.clamp(1, 500),
             total_results: raw.total_results,
             provider: "tmdb".to_string(),
             attribution: Some(TMDB_ATTRIBUTION.to_string()),
@@ -364,7 +376,7 @@ impl TmdbMetadataProvider {
         Ok(CatalogPage {
             items,
             page: raw.page.max(1),
-            total_pages: raw.total_pages.max(1),
+            total_pages: raw.total_pages.clamp(1, 500),
             total_results: raw.total_results,
             provider: "tmdb".to_string(),
             attribution: Some(TMDB_ATTRIBUTION.to_string()),
@@ -669,6 +681,45 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
+    async fn application_catalog_needs_no_user_key_and_never_forwards_one_to_the_proxy() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = vec![0; 8192];
+            let n = socket.read(&mut buffer).await.unwrap();
+            assert!(!String::from_utf8_lossy(&buffer[..n])
+                .to_lowercase()
+                .contains("authorization:"));
+            let body = r#"{"page":1,"total_pages":1,"total_results":1,"results":[{"id":771,"title":"Public Movie","genre_ids":[]}]}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let credentials = Arc::new(CredentialService::new(
+            Arc::new(MemoryTestVault::new()),
+            db.clone(),
+        ));
+        let mut provider = TmdbMetadataProvider::new(credentials, db);
+        provider.base_url = endpoint;
+        let page = provider
+            .search("Public", Some(MediaKind::Movie), 1)
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].title, "Public Movie");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn movie_collections_normalize_release_order_and_handle_standalone_films() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let creds = Arc::new(CredentialService::new(
@@ -679,20 +730,20 @@ mod tests {
             .set_credential("tmdb", "FAKE_TEST_KEY_0001".into())
             .unwrap();
         db.set_cache_entry(
-            "tmdb:v1:/movie/100?language=en-US",
+            "tmdb:v2:http://127.0.0.1:1:/movie/100?language=en-US",
             "tmdb",
             r#"{"belongs_to_collection":{"id":10}}"#,
             900,
         )
         .unwrap();
         db.set_cache_entry(
-            "tmdb:v1:/movie/101?language=en-US",
+            "tmdb:v2:http://127.0.0.1:1:/movie/101?language=en-US",
             "tmdb",
             r#"{"belongs_to_collection":null}"#,
             900,
         )
         .unwrap();
-        db.set_cache_entry("tmdb:v1:/collection/10?language=en-US", "tmdb", r#"{"id":10,"name":"Test Collection","parts":[{"id":102,"title":"Sequel","release_date":"2020-01-01"},{"id":103,"title":"Future Film","release_date":""},{"id":100,"title":"Original","release_date":"2010-01-01"},{"id":100,"title":"Duplicate"}]}"#, 900).unwrap();
+        db.set_cache_entry("tmdb:v2:http://127.0.0.1:1:/collection/10?language=en-US", "tmdb", r#"{"id":10,"name":"Test Collection","parts":[{"id":102,"title":"Sequel","release_date":"2020-01-01"},{"id":103,"title":"Future Film","release_date":""},{"id":100,"title":"Original","release_date":"2010-01-01"},{"id":100,"title":"Duplicate"}]}"#, 900).unwrap();
         let provider =
             TmdbMetadataProvider::with_base_url(creds, db.clone(), "http://127.0.0.1:1".into());
         let result = provider.movie_collection("100").await.unwrap().unwrap();
@@ -735,9 +786,9 @@ mod tests {
         creds
             .set_credential("tmdb", "FAKE_TEST_KEY_0001".into())
             .unwrap();
-        db.set_cache_entry("tmdb:v1:/tv/1399?language=en-US", "tmdb",
+        db.set_cache_entry("tmdb:v2:http://127.0.0.1:1:/tv/1399?language=en-US", "tmdb",
             r#"{"seasons":[{"season_number":2,"name":"Season 2","episode_count":1},{"season_number":0,"name":"Specials","episode_count":1},{"season_number":3,"name":"Future season","episode_count":0}]}"#, 900).unwrap();
-        db.set_cache_entry("tmdb:v1:/tv/1399/season/2?language=en-US", "tmdb",
+        db.set_cache_entry("tmdb:v2:http://127.0.0.1:1:/tv/1399/season/2?language=en-US", "tmdb",
             r#"{"episodes":[{"episode_number":3,"name":"The Return"},{"episode_number":1,"name":"The Beginning"}]}"#, 900).unwrap();
         // Cached metadata must work without reaching the deliberately unusable endpoint.
         let provider = TmdbMetadataProvider::with_base_url(creds, db, "http://127.0.0.1:1".into());

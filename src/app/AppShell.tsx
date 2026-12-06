@@ -14,19 +14,16 @@ import {
   Tv,
   WifiOff,
   X,
-  PanelLeftClose,
-  PanelLeftOpen,
   BookText,
-  ChartNoAxesColumn,
   EyeOff,
   Compass,
-  Bell,
 } from "lucide-react";
 import { useIncognito } from "../lib/privacy";
 import { PersistentPlayback } from "../features/player/PersistentPlayback";
 import { DEFAULT_APP_SETTINGS, type AppSettings } from "../platform";
 import { AnimeCelIcon, ICON_STROKE, RuvieMark } from "../components/Icons";
 import { RuiCompanion } from "../components/Rui";
+import { Tooltips } from "../components/Tooltips";
 import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
 import { type DownloadState, getPlatform } from "../platform";
 
@@ -46,10 +43,8 @@ const BROWSE_ITEMS = [
 ];
 
 const COLLECTION_ITEMS = [
-  { to: "/following", label: "Title updates", icon: Bell },
   { to: "/library", label: "Library", icon: Bookmark },
   { to: "/downloads", label: "Downloads", icon: Download },
-  { to: "/statistics", label: "Statistics", icon: ChartNoAxesColumn },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -89,7 +84,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     pathname.startsWith("/reader");
   const currentSection =
     pathname === "/"
-      ? "Discover"
+      ? "Home"
       : pathname === "/search"
         ? "Search"
         : pathname.startsWith("/stream")
@@ -210,12 +205,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       <aside className="ruvie-sidebar" aria-label="Primary navigation">
         <div className="ruvie-brand">
-          <span className="ruvie-brand-icon">
-            <RuvieMark size={36} />
-          </span>
-          <span className="ruvie-brand-name">Ruvie</span>
           <button
-            className="sidebar-collapse"
+            className="ruvie-brand-toggle"
             type="button"
             aria-label={
               sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
@@ -231,12 +222,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               }
             }}
           >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen size={18} aria-hidden="true" />
-            ) : (
-              <PanelLeftClose size={18} aria-hidden="true" />
-            )}
+            <RuvieMark size={36} />
           </button>
+          <span className="ruvie-brand-name">Ruvie</span>
         </div>
 
         <nav className="ruvie-nav">
@@ -247,7 +235,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 key={to}
                 to={to}
                 end={end}
-                title={label}
+                data-tooltip={label}
                 aria-label={label}
                 className={({ isActive }) =>
                   `ruvie-nav-link${isActive ? " active" : ""}`
@@ -271,7 +259,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <NavLink
                 key={to}
                 to={to}
-                title={label}
+                data-tooltip={label}
                 aria-label={label}
                 className={({ isActive }) =>
                   `ruvie-nav-link${isActive ? " active" : ""}`
@@ -301,6 +289,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="ruvie-sidebar-footer">
           <RuiCompanion />
         </div>
+        <Tooltips />
       </aside>
 
       <div className="ruvie-main-column">

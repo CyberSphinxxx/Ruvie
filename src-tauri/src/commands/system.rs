@@ -2,8 +2,50 @@ use ruvie_core::domain::AppSettings;
 use ruvie_core::error::ApiError;
 use serde::Serialize;
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::state::AppState;
+
+#[tauri::command]
+pub async fn downloads_open_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    media_item_id: Option<String>,
+) -> Result<(), ApiError> {
+    if let Some(id) = media_item_id {
+        let root = std::fs::canonicalize(&state.paths.downloads_dir).ok();
+        if let Some(root) = root {
+            for job in state.downloads.list_jobs().map_err(ApiError::from)? {
+                if job.media_item_id != id
+                    || job.state != ruvie_core::domain::DownloadState::Completed
+                {
+                    continue;
+                }
+                if let Some(relative) = job.managed_rel_path {
+                    if let Ok(path) = std::fs::canonicalize(root.join(relative)) {
+                        if path.starts_with(&root) && path.is_file() {
+                            return app.opener().reveal_item_in_dir(path).map_err(|_| {
+                                ApiError::from(ruvie_core::error::CoreError::SourceUnavailable(
+                                    "The downloaded file could not be shown.".into(),
+                                ))
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    app.opener()
+        .open_path(
+            state.paths.downloads_dir.to_string_lossy().to_string(),
+            None::<&str>,
+        )
+        .map_err(|_| {
+            ApiError::from(ruvie_core::error::CoreError::SourceUnavailable(
+                "The downloads folder could not be opened.".into(),
+            ))
+        })
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

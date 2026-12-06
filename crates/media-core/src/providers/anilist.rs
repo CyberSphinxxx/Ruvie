@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::credentials::{build_credential_safe_http_client, CredentialService};
+use crate::credentials::build_credential_safe_http_client;
 use crate::db::catalog::NewMediaItem;
 use crate::db::Database;
 use crate::domain::{MediaKind, MediaOrigin};
@@ -14,7 +14,7 @@ use crate::providers::url_guard::read_bounded_bytes;
 pub const ANILIST_GRAPHQL_URL: &str = "https://graphql.anilist.co";
 const MAX_ANILIST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const ANILIST_ATTRIBUTION: &str =
-    "Optional anime/manga metadata via AniList GraphQL API (read-only metadata; user opt-in).";
+    "Anime and manga metadata by AniList (public, read-only catalog).";
 
 #[derive(Debug, Deserialize)]
 struct GqlResp {
@@ -40,8 +40,8 @@ struct GqlPage {
 struct GqlPageInfo {
     #[serde(rename = "currentPage")]
     current_page: Option<u32>,
-    #[serde(rename = "lastPage")]
-    last_page: Option<u32>,
+    #[serde(rename = "hasNextPage")]
+    has_next_page: Option<bool>,
     total: Option<u32>,
 }
 
@@ -77,16 +77,14 @@ struct GqlCover {
 }
 
 pub struct AniListMetadataProvider {
-    credentials: Arc<CredentialService>,
     db: Arc<Database>,
     http: reqwest::Client,
     endpoint: String,
 }
 
 impl AniListMetadataProvider {
-    pub fn new(credentials: Arc<CredentialService>, db: Arc<Database>) -> Self {
+    pub fn new(db: Arc<Database>) -> Self {
         Self {
-            credentials,
             db,
             http: build_credential_safe_http_client(),
             endpoint: ANILIST_GRAPHQL_URL.to_string(),
@@ -106,14 +104,6 @@ impl AniListMetadataProvider {
                 "AniList only supports anime and manga metadata".to_string(),
             ));
         }
-        let settings = self.db.get_settings()?;
-        if !settings.anilist_enabled {
-            return Err(CoreError::AuthRequired(
-                "Optional AniList metadata adapter is disabled. Enable it in Settings to query AniList."
-                    .to_string(),
-            ));
-        }
-
         let media_type = if kind == MediaKind::Manga {
             "MANGA"
         } else {
@@ -130,7 +120,7 @@ impl AniListMetadataProvider {
         let gql = r#"
             query ($search: String, $type: MediaType, $page: Int, $genreIn: [String]) {
               Page(page: $page, perPage: 20) {
-                pageInfo { currentPage lastPage total }
+                pageInfo { currentPage hasNextPage total }
                 media(search: $search, type: $type, genre_in: $genreIn, isAdult: false, sort: POPULARITY_DESC) {
                   id
                   idMal
@@ -145,7 +135,8 @@ impl AniListMetadataProvider {
             }
         "#;
 
-        let mut req = self.http.post(&self.endpoint).json(&serde_json::json!({
+        // Public metadata never needs an account token, including any saved by older versions.
+        let req = self.http.post(&self.endpoint).json(&serde_json::json!({
             "query": gql,
             "variables": {
                 "search": clean_search,
@@ -155,19 +146,14 @@ impl AniListMetadataProvider {
             }
         }));
 
-        if let Ok(Some(token)) = self.credentials.get_secret_internal("anilist") {
-            req = req.bearer_auth(token.expose());
-        }
-
         let resp = req.send().await.map_err(|_| {
             CoreError::Offline("Unable to reach AniList GraphQL endpoint".to_string())
         })?;
 
         let status = resp.status().as_u16();
         if status == 401 || status == 403 {
-            return Err(CoreError::AuthRequired(
-                "AniList rejected your personal access token (HTTP 401/403). Update or remove it in Settings."
-                    .to_string(),
+            return Err(CoreError::SourceUnavailable(
+                "AniList is temporarily refusing catalog requests. Try again later.".to_string(),
             ));
         }
         if status == 429 {
@@ -199,8 +185,8 @@ impl AniListMetadataProvider {
                     || lower.contains("unauthorized")
                     || lower.contains("auth")
                 {
-                    return Err(CoreError::AuthRequired(
-                        "AniList rejected your personal access token. Update or remove it in Settings."
+                    return Err(CoreError::SourceUnavailable(
+                        "AniList is temporarily refusing catalog requests. Try again later."
                             .to_string(),
                     ));
                 }
@@ -218,7 +204,11 @@ impl AniListMetadataProvider {
                 .as_ref()
                 .and_then(|i| i.current_page)
                 .unwrap_or(1);
-            let lp = p.page_info.as_ref().and_then(|i| i.last_page).unwrap_or(1);
+            let lp = if p.page_info.as_ref().and_then(|i| i.has_next_page) == Some(true) {
+                cp + 1
+            } else {
+                cp
+            };
             let tot = p.page_info.as_ref().and_then(|i| i.total).unwrap_or(0);
             for m in p.media {
                 if clean_genre.is_some() {
@@ -281,7 +271,9 @@ impl AniListMetadataProvider {
             }
             (cp, lp, tot)
         } else {
-            (1, 1, 0)
+            return Err(CoreError::SourceUnavailable(
+                "Incomplete anime metadata. Try again.".into(),
+            ));
         };
 
         Ok(CatalogPage {
@@ -291,10 +283,7 @@ impl AniListMetadataProvider {
             total_results,
             provider: "anilist".to_string(),
             attribution: Some(ANILIST_ATTRIBUTION.to_string()),
-            notice: Some(
-                "Metadata from AniList — playable video/chapter sources are separate and must be linked locally or authorized explicitly."
-                    .to_string(),
-            ),
+            notice: None,
         })
     }
 }
@@ -307,11 +296,6 @@ impl AniListMetadataProvider {
         page: u32,
         ids: Vec<u64>,
     ) -> CoreResult<serde_json::Value> {
-        if !self.db.get_settings()?.anilist_enabled {
-            return Err(CoreError::AuthRequired(
-                "Enable AniList in Settings to discover trailers and anime seasons.".into(),
-            ));
-        }
         if ids.len() > 50
             || ids.iter().any(|id| *id == 0 || *id > i32::MAX as u64)
             || !(1..=100).contains(&page)
@@ -347,25 +331,28 @@ impl AniListMetadataProvider {
             read_bounded_bytes(response, MAX_ANILIST_RESPONSE_BYTES, "Anime discovery").await?;
         let mut value: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|_| CoreError::SourceUnavailable("Invalid anime metadata".into()))?;
-        if value.get("errors").is_some() {
+        if value.get("errors").is_some_and(|errors| {
+            !errors.is_null() && errors.as_array().is_none_or(|errors| !errors.is_empty())
+        }) {
             return Err(CoreError::SourceUnavailable(
                 "Anime metadata is temporarily unavailable. Try again.".into(),
             ));
         }
-        if let Some(media) = value
+        let media = value
             .pointer_mut("/data/Page/media")
             .and_then(|v| v.as_array_mut())
-        {
-            for node in media {
-                self.ingest_discovery_node(node)?;
-                if let Some(edges) = node
-                    .pointer_mut("/relations/edges")
-                    .and_then(|v| v.as_array_mut())
-                {
-                    for edge in edges {
-                        if let Some(related) = edge.get_mut("node") {
-                            self.ingest_discovery_node(related)?;
-                        }
+            .ok_or_else(|| {
+                CoreError::SourceUnavailable("Incomplete anime metadata. Try again.".into())
+            })?;
+        for node in media {
+            self.ingest_discovery_node(node)?;
+            if let Some(edges) = node
+                .pointer_mut("/relations/edges")
+                .and_then(|v| v.as_array_mut())
+            {
+                for edge in edges {
+                    if let Some(related) = edge.get_mut("node") {
+                        self.ingest_discovery_node(related)?;
                     }
                 }
             }
@@ -404,6 +391,60 @@ impl AniListMetadataProvider {
 
 #[cfg(test)]
 mod discovery_tests {
+    use super::*;
+    use crate::credentials::{CredentialService, MemoryTestVault};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn public_catalog_and_discovery_work_with_default_settings_and_ignore_saved_tokens() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = vec![0; 16384];
+                let count = socket.read(&mut buffer).await.unwrap();
+                let request = String::from_utf8_lossy(&buffer[..count]).to_ascii_lowercase();
+                assert!(!request.contains("authorization:"));
+                assert!(!request.contains("expired_test_token"));
+                let body = r#"{"data":{"Page":{"pageInfo":{"currentPage":1,"hasNextPage":true,"lastPage":1,"total":1},"media":[{"id":123,"type":"ANIME","title":{"english":"Public Story"},"genres":[],"trailer":{"id":"abcdefgh_12","site":"youtube"}}]}}}"#;
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}", body.len(), body);
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        assert!(!db.get_settings().unwrap().anilist_enabled);
+        let credentials = Arc::new(CredentialService::new(
+            Arc::new(MemoryTestVault::new()),
+            db.clone(),
+        ));
+        let mut provider = AniListMetadataProvider::new(db.clone());
+        provider.endpoint = endpoint;
+        for with_old_token in [false, true] {
+            if with_old_token {
+                credentials
+                    .set_credential("anilist", "EXPIRED_TEST_TOKEN".into())
+                    .unwrap();
+            }
+            let page = provider
+                .search(None, MediaKind::Anime, 1, None, None)
+                .await
+                .unwrap();
+            assert_eq!(page.items[0].title, "Public Story");
+            assert_eq!(
+                page.total_pages, 2,
+                "hasNextPage must keep browsing available even when lastPage is inaccurate"
+            );
+            let discovery = provider.discovery("feed", 1, vec![]).await.unwrap();
+            assert_eq!(
+                discovery["data"]["Page"]["media"][0]["ruvieId"],
+                page.items[0].id
+            );
+        }
+        server.await.unwrap();
+    }
+
     #[tokio::test]
     async fn discovery_preserves_exact_season_identity_and_rejects_unknown_queries() {
         let dir = tempfile::tempdir().unwrap();
@@ -418,10 +459,6 @@ mod discovery_tests {
             .external_refs
             .iter()
             .any(|r| r.provider == "anilist" && r.external_id == "123"));
-        assert!(core.anilist.discovery("feed", 1, vec![]).await.is_err());
-        let mut settings = core.db.get_settings().unwrap();
-        settings.anilist_enabled = true;
-        core.db.update_settings(&settings).unwrap();
         assert!(core.anilist.discovery("mutation", 1, vec![]).await.is_err());
         assert!(core
             .anilist

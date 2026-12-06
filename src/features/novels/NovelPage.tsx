@@ -163,7 +163,7 @@ export function NovelPage() {
             Discover your next world. Read at your own pace.
           </p>
         </div>
-        <div className="header-actions">
+        {tab === "library" && <div className="header-actions">
           <button
             className="btn btn-ghost"
             disabled={busy}
@@ -175,7 +175,7 @@ export function NovelPage() {
             <Upload size={16} />
             Import book
           </button>
-        </div>
+        </div>}
       </div>
       <div
         className="tab-bar novel-tabs"
@@ -413,20 +413,13 @@ export function NovelPage() {
               <p className="text-muted">{selected.genres.join(" · ")}</p>
               <p className="novel-description">
                 {plainSynopsis(selected.description) ||
-                  "Your own copy, ready for a quiet reading session."}
+                  "Browse available chapters below to start reading."}
               </p>
               {selected.chapterCount > 0 ? (
                 <Link className="btn btn-primary" to={readingPath(selected)}>
                   Read book
                 </Link>
-              ) : (
-                <button
-                  className="btn btn-primary"
-                  onClick={() => startImport(selected)}
-                >
-                  Import your own copy
-                </button>
-              )}
+              ) : null}
             </div>
           </div>
           <OnlineContentPanel key={selected.id} book={selected} />

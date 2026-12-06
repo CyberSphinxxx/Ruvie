@@ -4,7 +4,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
 import {
   DEFAULT_APP_SETTINGS,
-  type PlatformAdapter,
   setPlatformAdapterForTesting,
 } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
@@ -16,58 +15,32 @@ afterEach(() => {
 });
 
 describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', () => {
-  it('saves catalog key via masked input, clears it after saving, and switches themes', async () => {
-    const setCredential = vi.fn().mockResolvedValue({
-      provider: 'tmdb',
-      configured: true,
-      maskedHint: '••••9999',
-      lastValidatedAt: null,
-      vaultBackend: 'windows-credential-manager',
-    });
-    const updateSettings = vi.fn().mockImplementation(async (s) => s);
-    const onSettingsChanged = vi.fn();
-
-    const mockAdapter: PlatformAdapter = {
+  it('explains keyless AniList browsing and lets existing users remove an unused key', async () => {
+    const removeCredential = vi.fn().mockResolvedValue({ provider: 'anilist', configured: false });
+    setPlatformAdapterForTesting({
       ...browserPlatformAdapter,
-      runtime: 'tauri',
       supportsNativeFeatures: true,
-      listCredentials: vi.fn().mockResolvedValue([
-        {
-          provider: 'tmdb',
-          configured: false,
-          maskedHint: null,
-          lastValidatedAt: null,
-          vaultBackend: 'windows-credential-manager',
-        },
-      ]),
-      setCredential,
-      updateSettings,
-    };
-    setPlatformAdapterForTesting(mockAdapter);
+      listCredentials: vi.fn().mockResolvedValue([{ provider: 'anilist', configured: true }]),
+      removeCredential,
+    });
+    renderSettings(<SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={vi.fn()} />);
+    expect(screen.getAllByText('No setup needed')).toHaveLength(2);
+    expect(screen.queryByLabelText('AniList access key')).not.toBeInTheDocument();
+    expect(screen.queryByText('Allow searching anime and manga info on AniList')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove unused AniList key' }));
+    await waitFor(() => expect(removeCredential).toHaveBeenCalledWith('anilist'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove unused AniList key' })).not.toBeInTheDocument());
+  });
 
-    renderSettings(
-      <SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />,
-    );
-
-    // Visual theme gallery switches cleanly across themes
+  it('works without key entry and keeps theme preferences working', async () => {
+    const updateSettings = vi.fn().mockImplementation(async (settings) => settings);
+    const setCredential = vi.fn();
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true, updateSettings, setCredential });
+    renderSettings(<SettingsPage settings={DEFAULT_APP_SETTINGS} onSettingsChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Archival Paper/i }));
-    await waitFor(() => {
-      expect(updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ theme: 'paper' }),
-      );
-    });
-
-    const input = (await screen.findByLabelText(/The Movie Database \(TMDB\) access key/i)) as HTMLInputElement;
-    expect(input.type).toBe('password');
-
-    fireEvent.change(input, { target: { value: 'FAKE_SECRET_TOKEN_9999' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
-
-    await waitFor(() => {
-      expect(setCredential).toHaveBeenCalledWith('tmdb', 'FAKE_SECRET_TOKEN_9999');
-    });
-    await waitFor(() => expect(input.value).toBe(''));
-    expect(await screen.findByText(/Connected \(••••9999\)/i)).toBeInTheDocument();
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ theme: 'paper' })));
+    expect(screen.queryByLabelText(/access key/i)).not.toBeInTheDocument();
+    expect(setCredential).not.toHaveBeenCalled();
   });
 
   it('skips duplicate updater subscriptions when an external updater controller is provided', async () => {

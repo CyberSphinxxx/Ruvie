@@ -322,7 +322,7 @@ export const Select: React.FC<SelectProps> = ({
           </div>,
           document.fullscreenElement instanceof HTMLElement
             ? document.fullscreenElement
-            : document.body,
+            : triggerRef.current?.closest('dialog[open]') ?? document.body,
         )}
     </div>
   );

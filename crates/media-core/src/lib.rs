@@ -100,10 +100,7 @@ impl MediaCore {
         let vault = Arc::new(OsKeyringVault::default());
         let credentials = Arc::new(CredentialService::new(vault, db.clone()));
         let tmdb = Arc::new(TmdbMetadataProvider::new(credentials.clone(), db.clone()));
-        let anilist = Arc::new(AniListMetadataProvider::new(
-            credentials.clone(),
-            db.clone(),
-        ));
+        let anilist = Arc::new(AniListMetadataProvider::new(db.clone()));
         let sources = Arc::new(SourceService::new(db.clone()));
         let novels = Arc::new(novels::NovelService::new(db.clone()));
         let downloads = Arc::new(DownloadManager::new(

@@ -1403,7 +1403,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               className={`btn btn-ghost btn-icon${isCurrentBookmarked ? " tone-accent" : ""}`}
               aria-label="Bookmark current page"
               aria-pressed={isCurrentBookmarked}
-              title="Bookmark page (B)"
+              data-tooltip="Bookmark page (B)"
               onClick={() => void handleToggleBookmark()}
             >
               <Bookmark
@@ -1417,7 +1417,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label="Chapters and page grid"
-              title="Chapters, pages & bookmarks"
+              data-tooltip="Chapters, pages & bookmarks"
               onClick={() => {
                 setSettingsOpen(false);
                 setChaptersOpen((o) => !o);
@@ -1430,7 +1430,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label="Reader display settings"
-              title="Reader settings"
+              data-tooltip="Reader settings"
               onClick={() => {
                 setChaptersOpen(false);
                 setSettingsOpen((o) => !o);
@@ -1443,7 +1443,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-              title="Fullscreen (F)"
+              data-tooltip="Fullscreen (F)"
               onClick={() => void toggleFullscreen()}
             >
               {isFullscreen ? (
@@ -1457,7 +1457,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label="Hide reading toolbar"
-              title="Hide toolbar (H)"
+              data-tooltip="Hide toolbar (H)"
               onClick={() => setToolbarVisible(false)}
             >
               <EyeOff size={15} strokeWidth={ICON_STROKE} />

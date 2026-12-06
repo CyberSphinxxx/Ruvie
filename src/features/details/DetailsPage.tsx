@@ -1,5 +1,6 @@
 import { OnlineContentPanel } from "../content/OnlineContentPanel";
-import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
+import { TitleLogo } from "../../components/TitleLogo";
+import { TitleSections } from "./TitleSections";
 import { plainSynopsis } from "../../lib/text";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -19,8 +20,6 @@ import {
 import { ICON_STROKE } from "../../components/Icons";
 import { catalogStreamTarget } from "../streaming/providers";
 import { wideArtwork } from "../../components/Artwork";
-import { MediaCard } from "../../components/MediaCard";
-import { MediaRail } from "../../components/MediaRail";
 import { announceLibraryChange } from "../../lib/libraryEvents";
 import { Select } from "../../components/Select";
 import {
@@ -34,7 +33,6 @@ import {
   type LibraryEntry,
   type LibraryStatus,
   type MediaDetails,
-  type MediaItem,
   type MediaSource,
   type Playlist,
   getPlatform,
@@ -51,11 +49,11 @@ const STATUS_OPTIONS = [
   { value: "dropped", label: "Dropped" },
 ];
 
-export const DetailsPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+export const DetailsPage: React.FC<{ mediaId?: string; inline?: boolean }> = ({ mediaId, inline = false }) => {
+  const { id: routeId } = useParams<{ id: string }>();
+  const id = mediaId ?? routeId;
   const platform = getPlatform();
   const [details, setDetails] = useState<MediaDetails | null>(null);
-  const [related, setRelated] = useState<MediaItem[]>([]);
   const [libraryEntry, setLibraryEntry] = useState<LibraryEntry | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>("");
@@ -68,7 +66,7 @@ export const DetailsPage: React.FC = () => {
   const [mutationBusy, setMutationBusy] = useState(false);
   const sourcesInitIdRef = useRef<string | null>(null);
   const loadVersion = useRef(0);
-  const { savedIds, onSavedChange } = useSavedMediaIds();
+  const { onSavedChange } = useSavedMediaIds();
 
   useEffect(() => {
     setDetails(null);
@@ -126,35 +124,6 @@ export const DetailsPage: React.FC = () => {
       requests.current++;
     };
   }, [loadDetails]);
-
-  const itemId = details?.item.id;
-  const itemOrigin = details?.item.origin;
-  const itemKind = details?.item.kind;
-  const itemPrimaryGenre = details?.item.genres[0];
-
-  useEffect(() => {
-    let active = true;
-    setRelated([]);
-    if (itemOrigin === "tmdb" && itemKind && itemId) {
-      void platform
-        .browseCatalog(
-          {
-            kind: itemKind,
-            genre: itemPrimaryGenre,
-            pageSize: 12,
-          },
-          "tmdb",
-        )
-        .then((result) => {
-          if (active)
-            setRelated(result.items.filter((entry) => entry.id !== itemId));
-        })
-        .catch(() => {});
-    }
-    return () => {
-      active = false;
-    };
-  }, [itemId, itemOrigin, itemKind, itemPrimaryGenre, platform]);
 
   const handleRelink = async (source: MediaSource) => {
     try {
@@ -229,8 +198,8 @@ export const DetailsPage: React.FC = () => {
   const streamTarget = catalogStreamTarget(details);
 
   return (
-    <section className="title-details-page">
-      <div className="back-row">
+    <section className={`title-details-page${inline ? " inline-details" : ""}`}>
+      {!inline && <div className="back-row">
         <Link
           to={`/${item.kind === "movie" ? "movies" : item.kind}`}
           className="btn btn-ghost btn-sm"
@@ -238,7 +207,7 @@ export const DetailsPage: React.FC = () => {
           <ArrowLeft size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
           Back to {formatMediaKind(item.kind)}
         </Link>
-      </div>
+      </div>}
 
       {error && (
         <div className="notice-bar tone-danger" role="alert">
@@ -322,17 +291,21 @@ export const DetailsPage: React.FC = () => {
                 </span>
               ) : (
                 <span
-                  className={`status-label ${streamTarget ? "tone-accent" : "tone-warning"}`}
+                  className={`status-label ${streamTarget || item.kind === "anime" || isManga ? "tone-accent" : "tone-warning"}`}
                 >
                   <span className="status-dot" aria-hidden="true" />
                   {streamTarget
                     ? "Online player"
-                    : "Info only — no file attached yet"}
+                    : item.kind === "anime"
+                      ? "Find episodes online"
+                      : isManga
+                        ? "Find chapters online"
+                        : "Info only — no file attached yet"}
                 </span>
               )}
             </div>
 
-            <h1 className="page-title detail-title">{item.title}</h1>
+            <h1 className="page-title detail-title"><TitleLogo item={item} /></h1>
             {item.runtimeMinutes != null && item.runtimeMinutes > 0 && (
               <p className="detail-runtime">
                 {Math.floor(item.runtimeMinutes / 60) > 0
@@ -363,36 +336,26 @@ export const DetailsPage: React.FC = () => {
             )}
 
             <div className="details-toolbar">
-              {item.kind === "movie" &&
-                !item.hasOfflineCopy &&
-                streamTarget && (
-                  <Link
-                    className="btn"
-                    to={`/stream/${encodeURIComponent(item.id)}?download=1`}
-                  >
-                    <Download size={15} />
-                    Download
-                  </Link>
-                )}
-              {(item.kind === "anime" || item.kind === "manga") && (
+              {item.kind === "manga" && (
                 <a className="btn btn-primary" href="#online-chapters">
-                  {item.kind === "anime" ? (
-                    <Play size={15} />
-                  ) : (
-                    <BookOpen size={15} />
-                  )}
-                  {item.kind === "anime" ? "Watch anime" : "Read manga"}
+                  <BookOpen size={15} />
+                  Read manga
                 </a>
               )}
+              {item.kind === "anime" && !primaryPlayable && (
+                <Link className="btn btn-primary" to={`/anime/watch/${encodeURIComponent(item.id)}?episode=1`}>
+                  <Play size={15} />Play
+                </Link>
+              )}
 
-              {streamTarget && (
+              {streamTarget && !primaryPlayable && (
                 <Link to={`/stream/${item.id}`} className="btn btn-primary">
                   <Play
                     size={15}
                     strokeWidth={ICON_STROKE}
                     aria-hidden="true"
                   />
-                  Stream on VidSrc
+                  Play
                 </Link>
               )}
               {primaryPlayable && (
@@ -420,7 +383,12 @@ export const DetailsPage: React.FC = () => {
                       aria-hidden="true"
                     />
                   )}
-                  {isManga ? "Start reading" : "Play now"}
+                  {isManga ? "Start reading" : "Play"}
+                </Link>
+              )}
+              {item.kind === "movie" && !item.hasOfflineCopy && streamTarget && (
+                <Link className="btn" to={`/stream/${encodeURIComponent(item.id)}?download=1`}>
+                  <Download size={15} />Download
                 </Link>
               )}
 
@@ -560,21 +528,16 @@ export const DetailsPage: React.FC = () => {
               )}
             </div>
 
-            {item.origin === "tmdb" && (
-              <p className="attribution-footer" style={{ marginTop: 8 }}>
-                Info provided by The Movie Database (TMDB). This product uses
-                the TMDB API but is not endorsed or certified by TMDB.
-              </p>
-            )}
           </div>
         </div>
       </div>
 
-      {(item.kind === "anime" || item.kind === "manga") && (
+      {item.kind === "manga" && (
         <div id="online-chapters">
           <OnlineContentPanel key={item.id} details={details} />
         </div>
       )}
+      {["movie", "series", "anime"].includes(item.kind) && <TitleSections key={item.id} details={details} />}
       {/* Existing offline copies */}
       {sources.length > 0 && (
         <>
@@ -596,7 +559,7 @@ export const DetailsPage: React.FC = () => {
                   <h2>No file attached yet</h2>
                   <p>
                     {streamTarget
-                      ? "Use Stream on VidSrc to watch online, or attach a local file for offline playback."
+                      ? "Choose Play to watch online."
                       : "Attach a file from your computer or paste a media link you own above to start watching or reading."}
                   </p>
                 </div>
@@ -742,7 +705,7 @@ export const DetailsPage: React.FC = () => {
         </>
       )}
 
-      {episodes.length > 0 && (
+      {episodes.length > 0 && !streamTarget && item.kind !== "anime" && (
         <div style={{ marginBottom: 32 }}>
           <div className="section-header">
             <h2 className="section-title">Episodes</h2>
@@ -792,20 +755,6 @@ export const DetailsPage: React.FC = () => {
                         aria-hidden="true"
                       />
                       Play
-                    </Link>
-                  ) : streamTarget?.mediaType === "tv" &&
-                    ep.seasonNumber != null &&
-                    ep.episodeNumber != null ? (
-                    <Link
-                      to={`/stream/${item.id}?season=${ep.seasonNumber}&episode=${ep.episodeNumber}`}
-                      className="btn btn-sm"
-                    >
-                      <Play
-                        size={14}
-                        strokeWidth={ICON_STROKE}
-                        aria-hidden="true"
-                      />
-                      Stream on VidSrc
                     </Link>
                   ) : (
                     <span className="caption-copy">No file attached</span>
@@ -876,28 +825,6 @@ export const DetailsPage: React.FC = () => {
         </div>
       )}
 
-      <MovieCollectionShelf details={details} />
-
-      {related.length > 0 && (
-        <section className="discovery-shelf details-related">
-          <div className="shelf-heading">
-            <div>
-              <p className="eyebrow">KEEP EXPLORING</p>
-              <h2>More to discover</h2>
-            </div>
-          </div>
-          <MediaRail label="More to discover">
-            {related.map((entry) => (
-              <MediaCard
-                key={entry.id}
-                item={entry}
-                savedOverride={savedIds.has(entry.id)}
-                onSavedChange={onSavedChange}
-              />
-            ))}
-          </MediaRail>
-        </section>
-      )}
     </section>
   );
 };

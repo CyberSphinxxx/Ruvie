@@ -1,5 +1,6 @@
 import { ExplorePage } from "../features/discovery/ExplorePage";
 import { FollowingPage } from "../features/discovery/FollowingPage";
+import { AnimeSection } from "../features/discovery/AnimeSection";
 import { StatisticsPage } from "../features/statistics/StatisticsPage";
 import { setIncognito } from "../lib/privacy";
 import { NovelPage } from "../features/novels/NovelPage";
@@ -86,17 +87,20 @@ export const App: React.FC = () => {
               />
             }
           />
-          <Route
-            path="/anime"
-            element={
-              <DiscoverPage
-                key="anime"
-                kind="anime"
-                title="Anime"
-                subtitle="Your anime collection and optional anime catalog"
-              />
-            }
-          />
+          <Route path="/anime" element={<AnimeSection />}>
+            <Route
+              index
+              element={
+                <DiscoverPage
+                  key="anime"
+                  kind="anime"
+                  title="Anime"
+                  subtitle="Your anime collection and optional anime catalog"
+                />
+              }
+            />
+            <Route path="updates" element={<FollowingPage />} />
+          </Route>
           <Route
             path="/manga"
             element={
@@ -132,10 +136,17 @@ export const App: React.FC = () => {
           <Route path="/anime/watch/:id" element={null} />
           <Route
             path="/explore"
-            element={<ExplorePage settings={settings} />}
+            element={<ExplorePage />}
           />
-          <Route path="/following" element={<FollowingPage />} />
-          <Route path="/statistics" element={<StatisticsPage />} />
+          <Route
+            path="/following"
+            element={<Navigate to="/anime/updates" replace />}
+          />
+          <Route
+            path="/statistics"
+            element={<Navigate to="/settings/statistics" replace />}
+          />
+          <Route path="/settings/statistics" element={<StatisticsPage />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/downloads" element={<DownloadsPage />} />
           <Route

@@ -37,7 +37,7 @@ describe("featured title decisions", () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("link", { name: "Watch now" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Play" })).toHaveAttribute(
       "href",
       "/stream/a",
     );
@@ -47,7 +47,7 @@ describe("featured title decisions", () => {
     expect(
       screen.getByRole("heading", { name: "A very different story" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Watch now" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Play" })).toHaveAttribute(
       "href",
       "/stream/b",
     );

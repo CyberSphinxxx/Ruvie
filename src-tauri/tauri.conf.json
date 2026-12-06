@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Ruvie",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "identifier": "com.ruvie.app",
   "build": {
     "frontendDist": "../dist",
@@ -33,6 +33,12 @@
     }
   },
   "bundle": {
+    "externalBin": [
+      "binaries/ruvie-ffmpeg"
+    ],
+    "resources": {
+      "resources/ffmpeg/": "licenses/ffmpeg/"
+    },
     "active": true,
     "createUpdaterArtifacts": false,
     "targets": [

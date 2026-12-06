@@ -884,11 +884,43 @@ impl DownloadManager {
                         total_bytes,
                         segment_count,
                     }) => {
+                        // Keep the verified HLS copy if this title's codecs cannot be remuxed.
+                        let mp4 = super::remux::offline_mp4(&manifest_path, ctrl_rx.clone()).await;
+                        if *ctrl_rx.borrow() != ControlSignal::Run {
+                            return Ok(());
+                        }
+                        let final_path = mp4.as_deref().unwrap_or(&manifest_path);
+                        if let Some(path) = &mp4 {
+                            let relative = path
+                                .strip_prefix(&self.downloads_root)
+                                .map_err(|_| {
+                                    CoreError::Internal(
+                                        "MP4 output escaped download storage".into(),
+                                    )
+                                })?
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            self.db.conn().execute(
+                                "UPDATE downloads SET managed_rel_path = ?1 WHERE id = ?2",
+                                params![relative, job.id],
+                            )?;
+                        }
                         self.commit_completed_offline_source(
                             &job,
-                            &manifest_path,
-                            SourceKind::LocalHls,
-                            Some("application/vnd.apple.mpegurl".to_string()),
+                            final_path,
+                            if mp4.is_some() {
+                                SourceKind::LocalVideo
+                            } else {
+                                SourceKind::LocalHls
+                            },
+                            Some(
+                                if mp4.is_some() {
+                                    "video/mp4"
+                                } else {
+                                    "application/vnd.apple.mpegurl"
+                                }
+                                .to_string(),
+                            ),
                             total_bytes,
                             segment_count,
                             segment_count,

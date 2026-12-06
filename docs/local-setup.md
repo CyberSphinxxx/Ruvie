@@ -18,7 +18,9 @@ npm run dev:web       # Browser preview on http://127.0.0.1:5173
 npm run tauri:build   # Native release executable and installer
 ```
 
-For online playback, open **Stream**, enter a TMDB/IMDb ID and click **Load player**. For catalog-linked history, configure a TMDB key in desktop Settings, choose the TMDB catalog under Movies/Series, open a title and select **Stream on VidSrc**. The key stays in the OS vault. Streaming needs internet; the direct-ID page does not require a key and does not save history.
+For online playback, browse Movies/Series, open a title and select **Play**. Movie and TV catalogs use Ruvie's hosted metadata service automatically; users do not enter a TMDB key. The application token stays in the service's production environment. Alternatively, open **Stream**, enter a TMDB/IMDb ID and click **Load player**. Streaming needs internet; direct-ID mode does not save catalog-linked history.
+
+Explore, anime, and manga browsing use AniList's public catalog without a key or account. No Settings setup is required. Older saved AniList keys are unused and can be removed in Settings.
 
 On this managed machine SWC's native binary cache cannot initialize inside the restricted filesystem sandbox. The frontend commands were verified with approved execution outside that sandbox; this is a tooling/cache permission issue, not an application runtime requirement. A normal user terminal can use the commands above.
 
@@ -38,4 +40,4 @@ Native tests cover SQLite persistence; the initial live browser playback session
 
 ## UI overhaul follow-up
 
-The later UI overhaul uses the user-supplied TMDB read token, saved in the OS vault. A real metadata-only development snapshot enables browser review without exposing that credential. Frontend coverage now totals 46 tests across 16 files. See [research, theme extension and verification](ui-overhaul-research.md) for the current interface and preview boundaries. Run `npm run dev:web` for the review preview or `npm run dev` for native features and persistent storage.
+The initial UI overhaul used a TMDB read token saved in the OS vault and a metadata-only development snapshot. The current implementation uses the deployed public catalog service, a personal Home, and a shared spotlight/details flow. See [current research and verification](experience-overhaul.md) for the implementation and boundaries, and [earlier theme research](ui-overhaul-research.md) for historical context. Run `npm run dev:web` for the review preview or `npm run dev` for native features and persistent storage. `npm ci` also prepares FFmpeg; the native build copies the matching helper and license into the app bundle for MP4 exports.

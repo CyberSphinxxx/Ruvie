@@ -3,21 +3,26 @@ import type { ContinueWatchingItem, MediaItem } from "../platform";
 import { formatMediaKind } from "../lib/humanize";
 import { WatchlistButton } from "./WatchlistButton";
 import { SpotlightCarousel } from "./SpotlightCarousel";
+import { TitleLogo } from "./TitleLogo";
+import { DetailsPage } from "../features/details/DetailsPage";
 export function FeaturedHero({
   items,
   resume,
   label = "In the spotlight",
   compact = false,
+  inlineDetails = false,
 }: {
   items: MediaItem[];
   resume?: ContinueWatchingItem | null;
   label?: string;
   compact?: boolean;
+  inlineDetails?: boolean;
 }) {
   return (
     <SpotlightCarousel
       label={label}
       compact={compact}
+      renderDetails={inlineDetails ? (slide) => <DetailsPage mediaId={slide.id} inline /> : undefined}
       slides={items.slice(0, 5).map((item) => {
         const isResume = resume?.progress.mediaItemId === item.id;
         const streamable =
@@ -28,6 +33,8 @@ export function FeaturedHero({
           ? resume.preferredSourceId
             ? `/player/${resume.preferredSourceId}`
             : (resume.streamPath ?? `/details/${item.id}`)
+          : item.kind === "anime"
+            ? `/anime/watch/${encodeURIComponent(item.id)}?episode=1`
           : streamable
             ? `/stream/${item.id}`
             : `/details/${item.id}`;
@@ -37,6 +44,7 @@ export function FeaturedHero({
         return {
           id: item.id,
           title: item.title,
+          titleContent: <TitleLogo item={item} />,
           description:
             plainSynopsis(item.overview) ||
             "Discover the story, explore the details, and make it part of your collection.",
@@ -53,8 +61,8 @@ export function FeaturedHero({
           href,
           action: isResume
             ? "Resume"
-            : streamable
-              ? "Watch now"
+            : streamable || item.kind === "anime"
+              ? "Play"
               : item.kind === "manga"
                 ? "Explore manga"
                 : "Explore title",

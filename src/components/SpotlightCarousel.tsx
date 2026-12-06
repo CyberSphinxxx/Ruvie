@@ -16,18 +16,25 @@ export interface SpotlightSlide {
   infoHref?: string;
   extra?: ReactNode;
   note?: string;
+  titleContent?: ReactNode;
 }
 export function SpotlightCarousel({
   slides,
   label = "In the spotlight",
   compact = false,
+  renderDetails,
 }: {
   slides: SpotlightSlide[];
   label?: string;
   compact?: boolean;
+  renderDetails?: (slide: SpotlightSlide) => ReactNode;
 }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detailTrigger = useRef<HTMLButtonElement>(null);
+  const wasDetailsOpen = useRef(false);
   const [hover, setHover] = useState(false);
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(document.hidden);
@@ -35,6 +42,11 @@ export function SpotlightCarousel({
   const root = useRef<HTMLElement>(null);
   const count = slides.length;
   const current = index % Math.max(count, 1);
+  useEffect(() => {
+    if (detailsOpen) root.current?.querySelector<HTMLElement>('.spotlight-detail-body')?.focus();
+    else if (wasDetailsOpen.current) detailTrigger.current?.focus({ preventScroll: true });
+    wasDetailsOpen.current = detailsOpen;
+  }, [detailsOpen]);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const update = () =>
@@ -58,13 +70,13 @@ export function SpotlightCarousel({
     };
   }, []);
   useEffect(() => {
-    if (count < 2 || paused || hover || focused || hidden || reduced) return;
+    if (count < 2 || paused || hover || focused || hidden || reduced || detailsOpen) return;
     const timer = window.setInterval(() => {
       if (!document.querySelector("dialog[open]"))
         setIndex((i) => (i + 1) % count);
     }, 7000);
     return () => window.clearInterval(timer);
-  }, [count, paused, hover, focused, hidden, reduced, index]);
+  }, [count, paused, hover, focused, hidden, reduced, index, detailsOpen]);
   useEffect(() => {
     const src = slides[(current + 1) % Math.max(count, 1)]?.image;
     if (src) {
@@ -78,7 +90,7 @@ export function SpotlightCarousel({
   return (
     <section
       ref={root}
-      className={`feature-hero spotlight${compact ? " feature-hero-compact" : ""}${item.portrait ? " spotlight-portrait" : ""}`}
+      className={`feature-hero spotlight${compact ? " feature-hero-compact" : ""}${item.portrait ? " spotlight-portrait" : ""}${detailsOpen ? " is-details-open" : ""}`}
       aria-roledescription="carousel"
       aria-label={label}
       onMouseEnter={() => setHover(true)}
@@ -96,6 +108,15 @@ export function SpotlightCarousel({
         className="feature-art"
       />
       <div className="feature-shade" aria-hidden="true" />
+      {detailsOpen && renderDetails ? <div className="spotlight-detail-body" tabIndex={-1} onClickCapture={(event) => {
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const link = event.target instanceof Element ? event.target.closest('a') : null;
+        const href = link?.getAttribute('href');
+        if (href?.startsWith('/details/')) { event.preventDefault(); setDetailId(decodeURIComponent(href.slice(9))); event.currentTarget.scrollTo({ top: 0 }); }
+      }}>
+        <button className="btn spotlight-back" onClick={() => setDetailsOpen(false)}>Back to spotlight</button>
+        {renderDetails(detailId ? { ...item, id: detailId } : item)}
+      </div> : <>
       <div
         className="feature-copy"
         aria-live={paused || focused ? "polite" : "off"}
@@ -106,7 +127,7 @@ export function SpotlightCarousel({
           {label}
         </p>
         <h2 className="feature-title" title={item.title}>
-          {item.title}
+          {item.titleContent ?? item.title}
         </h2>
         <div className="feature-meta">
           {item.meta.filter(Boolean).map((v, i) => (
@@ -135,13 +156,13 @@ export function SpotlightCarousel({
             </Link>
           )}
           {item.infoHref && (
-            <Link
+            renderDetails ? <button ref={detailTrigger} className="btn feature-secondary btn-lg" onClick={() => { setDetailId(null); setDetailsOpen(true); }}>Details</button> : <Link
               className="btn feature-secondary btn-lg"
               aria-label="More info"
               to={item.infoHref}
             >
               <Info size={18} aria-hidden="true" />
-              More info
+              Details
             </Link>
           )}
           {item.extra}
@@ -151,7 +172,7 @@ export function SpotlightCarousel({
       {count > 1 && (
         <div className="feature-navigation">
           <div
-            className="feature-pagination feature-thumbnails"
+            className="feature-pagination feature-dots"
             role="group"
             aria-label="Featured titles"
           >
@@ -163,14 +184,7 @@ export function SpotlightCarousel({
                 aria-pressed={i === current}
                 onClick={() => setIndex(i)}
               >
-                <Artwork
-                  src={wideArtwork(slide.image, "w300") ?? null}
-                  title={slide.title}
-                />
-                <span className="feature-thumbnail-copy">
-                  <small>{String(i + 1).padStart(2, "0")} / SPOTLIGHT</small>
-                  <strong>{slide.title}</strong>
-                </span>
+                <span className="sr-only">{slide.title}</span>
               </button>
             ))}
           </div>
@@ -205,6 +219,7 @@ export function SpotlightCarousel({
           </div>
         </div>
       )}
+      </>}
     </section>
   );
 }

@@ -3,6 +3,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { Select } from './Select';
 
 describe('Custom portal Select dropdown (R21)', () => {
+  it('keeps a novel batch menu inside the modal top layer and commits a selection', () => {
+    const onChange = vi.fn();
+    render(<dialog open aria-label="Novel chapters"><Select ariaLabel="Batch download size" value="5" options={[{value:'5',label:'Next 5 unread'},{value:'10',label:'Next 10 unread'}]} onChange={onChange} /></dialog>);
+    fireEvent.click(screen.getByRole('combobox', {name:'Batch download size'}));
+    const menu = screen.getByRole('listbox', {name:'Batch download size'});
+    expect(menu.closest('dialog')).toBe(screen.getByRole('dialog'));
+    fireEvent.mouseDown(screen.getByRole('option', {name:'Next 10 unread'}), {button:0});
+    expect(onChange).toHaveBeenCalledWith('10');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
   const OPTIONS = [
     { value: 'local', label: 'My Library' },
     { value: 'tmdb', label: 'The Movie Database' },

@@ -77,7 +77,7 @@ export function DownloadButton(props: Props) {
         type="button"
         className="btn btn-sm"
         disabled={!platform.supportsNativeFeatures || busy}
-        title={
+        data-tooltip={
           !platform.supportsNativeFeatures
             ? "Downloads are available in the desktop app"
             : undefined

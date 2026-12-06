@@ -98,14 +98,6 @@ const PROVIDER_META: Record<
     docsNote:
       "This product uses the TMDB API but is not endorsed or certified by TMDB.",
   },
-  anilist: {
-    title: "AniList",
-    placeholder:
-      "Optional personal AniList key (leave blank for public search)",
-    description:
-      "Optional online catalog for anime and manga details. Turn on AniList search below whenever you want to use it.",
-    docsNote: "Used only for browsing anime and manga info when you enable it.",
-  },
 };
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -276,8 +268,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-subtitle">
-            Customize appearance, connect optional online catalogs, and manage
-            your library
+            Customize appearance, playback, and your personal library
           </p>
         </div>
       </div>
@@ -305,6 +296,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       <div className="settings-layout">
+        <section
+          className="settings-section"
+          aria-labelledby="settings-statistics-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-statistics-heading">Statistics</h2>
+            <p>
+              See your watch time, chapters read, downloads, and library breakdown.
+            </p>
+          </div>
+          <Link className="btn" to="/settings/statistics">
+            View statistics
+          </Link>
+        </section>
         {/* 1. Scalable Visual Theme Gallery */}
         <section
           className="settings-section"
@@ -436,14 +441,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="settings-section-head">
             <h2 id="settings-catalogs-heading">Online catalogs</h2>
             <p>
-              Connect optional online movie and anime catalogs to browse artwork
-              and descriptions. Keys are kept private in your computer&apos;s
-              security storage and are never shared or included in backups.
+              Movies, shows, anime, and manga work automatically. No account or
+              personal catalog key is needed.
             </p>
           </div>
 
           <div>
             {credentials.map((cred) => {
+              if (cred.provider === "anilist" || cred.provider === "tmdb") return null;
               const meta = PROVIDER_META[cred.provider] ?? {
                 title: cred.provider,
                 placeholder: "Enter your personal key",
@@ -560,17 +565,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             })}
           </div>
 
-          <div className="checkbox-stack" style={{ marginTop: 4 }}>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={localSettings.anilistEnabled}
-                onChange={(e) =>
-                  void handleSettingUpdate({ anilistEnabled: e.target.checked })
+          <div className="provider-row">
+            <div className="provider-row-head"><h3>Movies &amp; TV</h3><span className="status-label">No setup needed</span></div>
+            <p className="muted-copy">Artwork, seasons, and episodes are supplied through Ruvie&apos;s catalog service.</p>
+            {credentials.some((cred) => cred.provider === "tmdb" && cred.configured) && <button type="button" className="btn" disabled={busyProviders.tmdb || !platform.supportsNativeFeatures} onClick={() => void handleRemoveKey("tmdb")}>Remove unused TMDB key</button>}
+          </div>
+          <div className="provider-row">
+            <div className="provider-row-head">
+              <h3>AniList</h3>
+              <span className="status-label">No setup needed</span>
+            </div>
+            <p className="muted-copy">
+              Explore trailers, browse anime and manga, and check title updates
+              using AniList&apos;s public catalog. No personal key is used.
+            </p>
+            {credentials.some(
+              (cred) => cred.provider === "anilist" && cred.configured,
+            ) && (
+              <button
+                type="button"
+                className="btn"
+                disabled={
+                  busyProviders.anilist || !platform.supportsNativeFeatures
                 }
-              />
-              <span>Allow searching anime and manga info on AniList</span>
-            </label>
+                onClick={() => void handleRemoveKey("anilist")}
+              >
+                Remove unused AniList key
+              </button>
+            )}
           </div>
         </section>
 
@@ -595,7 +617,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             Check followed titles for new episodes and chapters
           </label>
           <p className="muted-copy">
-            Updates appear in the bell and Title updates. Checks run every 15
+            Updates appear in <Link to="/anime/updates">Anime → Title updates</Link>.
+            Checks run every 15
             minutes while Ruvie is open and pause in incognito.
           </p>
           <label className="checkbox-row">
@@ -1345,17 +1368,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </p>
           <details className="third-party-notices">
             <summary>Open source credits and licenses</summary>
-            <p>
-              Online anime and reading adapters are adapted from{" "}
-              <a
-                href="https://github.com/davenarchives/Yorumi"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Yorumi
-              </a>
-              .
-            </p>
             <pre>{thirdPartyNotices}</pre>
           </details>
         </section>

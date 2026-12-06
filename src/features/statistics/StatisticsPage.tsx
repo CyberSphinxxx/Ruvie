@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Clock3,
   BookOpen,
@@ -92,6 +93,9 @@ export function StatisticsPage() {
   const genreMax = Math.max(1, ...genres.map((genre) => genre[1]));
   return (
     <section className="statistics-page">
+      <Link className="btn btn-ghost btn-sm" to="/settings">
+        ← Settings
+      </Link>
       <div className="page-header">
         <div>
           <p className="eyebrow">YOUR TIME, YOUR STORIES</p>

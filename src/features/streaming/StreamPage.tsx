@@ -695,7 +695,7 @@ const StreamScreen: React.FC<{
                   type="button"
                   className="btn btn-ghost"
                   aria-label="Previous episode"
-                  title="Previous episode"
+                  data-tooltip="Previous episode"
                   disabled={
                     controlsDisabled || optionsLoading || !previousEpisode
                   }
@@ -710,7 +710,7 @@ const StreamScreen: React.FC<{
                   type="button"
                   className="btn btn-ghost"
                   aria-label="Next episode"
-                  title="Next episode"
+                  data-tooltip="Next episode"
                   disabled={controlsDisabled || optionsLoading || !nextEpisode}
                   onClick={() =>
                     nextEpisode &&

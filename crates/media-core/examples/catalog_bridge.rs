@@ -118,9 +118,6 @@ async fn handle(core: &MediaCore, r: &Request) -> CoreResult<Value> {
                 .await?
         }
         "anilist" => {
-            let mut settings = core.db.get_settings()?;
-            settings.anilist_enabled = true;
-            core.db.update_settings(&settings)?;
             core.anilist
                 .search(
                     r.query.as_deref(),

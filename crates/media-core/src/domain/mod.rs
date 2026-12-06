@@ -447,6 +447,7 @@ pub struct AppSettings {
     pub reader_direction: String,
     pub reader_mode: String,
     pub max_concurrent_downloads: u32,
+    /// Legacy backup preference; public AniList browsing does not require opt-in.
     pub anilist_enabled: bool,
     pub reduced_motion_override: bool,
     #[serde(default = "default_true")]

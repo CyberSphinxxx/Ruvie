@@ -45,7 +45,7 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
       </MemoryRouter>,
     );
     expect(
-      await screen.findByRole("link", { name: "Stream on VidSrc" }),
+      await screen.findByRole("link", { name: "Play" }),
     ).toHaveAttribute("href", "/stream/catalog-film");
     expect(
       screen.queryByRole("link", { name: "Play now" }),
