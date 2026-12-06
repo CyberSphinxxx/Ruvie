@@ -73,7 +73,7 @@ export function Dialog({
       <button
         type="button"
         className="dialog-close"
-        aria-label="Close preview"
+        aria-label={`Close ${label}`}
         onClick={onDismiss}
       >
         <X size={20} aria-hidden="true" />

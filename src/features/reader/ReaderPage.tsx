@@ -1076,7 +1076,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     primaryIndex: pageIndex,
   };
   const displayedPagedPages =
-    config.mode === "double" &&
+    config.mode !== "double"
+      ? (chapter.pages[pageIndex] ? [chapter.pages[pageIndex]] : [])
+      :
     config.direction === "rtl" &&
     currentSpread.pages.length === 2
       ? [currentSpread.pages[1], currentSpread.pages[0]]

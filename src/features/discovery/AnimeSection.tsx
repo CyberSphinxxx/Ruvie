@@ -7,7 +7,7 @@ export function AnimeSection() {
   const data = useSyncExternalStore(subscribeFollowing, followingSnapshot);
   const unread = data.notices.filter((notice) => !notice.read).length;
   return (
-    <>
+    <div className="anime-section">
       <nav className="anime-section-nav" aria-label="Anime sections">
         <NavLink to="/anime" end>
           <Compass size={16} aria-hidden="true" />
@@ -24,6 +24,6 @@ export function AnimeSection() {
         </NavLink>
       </nav>
       <Outlet />
-    </>
+    </div>
   );
 }

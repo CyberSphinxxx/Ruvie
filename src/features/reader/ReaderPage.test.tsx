@@ -110,6 +110,8 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
     );
 
     expect(await screen.findByText('Synthetic Manga')).toBeInTheDocument();
+    expect(screen.getAllByRole('img')).toHaveLength(1);
+    expect(screen.getByRole('img')).toHaveAttribute('alt', 'Ch. 1 — Page 2 of 3');
     expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Next chapter/i })).toBeInTheDocument();
 

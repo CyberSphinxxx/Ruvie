@@ -338,7 +338,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   }
 
   return (
-    <section className="catalog-page">
+    <section className={`catalog-page${isSearchPage ? " search-page" : " cinematic-catalog"}`}>
       {isSearchPage ? (
         <div className="page-header">
           <div>
@@ -431,7 +431,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
       <div className="filter-row">
         <div className="filter-controls">
-          <div className="filter-inline">
+          {(isSearchPage || provider === "local") && <div className="filter-inline">
             <span>Catalog</span>
             <Select
               size="sm"
@@ -444,7 +444,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                 setPage(1);
               }}
             />
-          </div>
+          </div>}
 
           {!isSearchPage && (
             <div className="filter-inline">

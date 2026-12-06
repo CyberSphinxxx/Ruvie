@@ -18,7 +18,7 @@ export function FollowingPage() {
     void loadFollowing().catch(() => setError("Updates could not be loaded."));
   }, []);
   return (
-    <section>
+    <section className="following-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">STORIES YOU FOLLOW</p>
@@ -27,7 +27,7 @@ export function FollowingPage() {
             New episodes and chapters, all in one place.
           </p>
         </div>
-        <div className="content-player-actions">
+        <div className="header-actions">
           <button
             className="btn"
             disabled={busy || privateMode}

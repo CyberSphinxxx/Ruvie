@@ -1,9 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 /** One themed tooltip layer for named controls, including controls in native dialogs. */
 export function Tooltips() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; parent: Element } | null>(null);
+  const [tip, setTip] = useState<{ text: string; anchor: HTMLElement; beside: boolean; parent: Element } | null>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!tip || !bubble.current) return;
+    const anchor = tip.anchor.getBoundingClientRect();
+    const bounds = bubble.current.getBoundingClientRect();
+    const gap = 10;
+    const x = tip.beside ? anchor.right + gap : anchor.left + (anchor.width - bounds.width) / 2;
+    const y = tip.beside ? anchor.top + (anchor.height - bounds.height) / 2
+      : anchor.bottom + gap + bounds.height <= window.innerHeight - 8 ? anchor.bottom + gap : anchor.top - bounds.height - gap;
+    bubble.current.style.left = `${Math.max(8, Math.min(window.innerWidth - bounds.width - 8, x))}px`;
+    bubble.current.style.top = `${Math.max(8, Math.min(window.innerHeight - bounds.height - 8, y))}px`;
+    bubble.current.style.visibility = "visible";
+  }, [tip]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let target: HTMLElement | null = null;
@@ -13,14 +26,13 @@ export function Tooltips() {
         ? event.target.closest<HTMLElement>('button, a[aria-label], a[data-tooltip], [role="combobox"]') : null;
       if (!next || next === target) return;
       hide();
-      const text = next.dataset.tooltip || next.getAttribute("aria-label") || next.textContent?.trim();
+      const text = next.dataset.tooltip || next.getAttribute("aria-label");
       if (!text || text.length > 120 || (next.matches(':disabled, [aria-disabled="true"]') && !next.dataset.tooltip)) return;
       target = next;
       const reveal = () => {
         if (!next.isConnected) return;
-        const rect = next.getBoundingClientRect();
-        setTip({ text, x: Math.max(140, Math.min(window.innerWidth - 140, rect.left + rect.width / 2)),
-          y: Math.min(window.innerHeight - 64, rect.bottom + 8), parent: next.closest('dialog[open]') ?? document.body });
+        setTip({ text, anchor: next, beside: Boolean(next.closest('.ruvie-sidebar')),
+          parent: next.closest('dialog[open]') ?? document.fullscreenElement ?? document.body });
       };
       if (event.type === 'focusin') reveal(); else timer = setTimeout(reveal, 400);
     };
@@ -36,8 +48,9 @@ export function Tooltips() {
     document.addEventListener('pointerdown', hide);
     document.addEventListener('keydown', escape);
     document.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
     return () => {
-      hide();
+      clearTimeout(timer);
       document.removeEventListener('pointerover', show);
       document.removeEventListener('focusin', show);
       document.removeEventListener('pointerout', leave);
@@ -45,7 +58,8 @@ export function Tooltips() {
       document.removeEventListener('pointerdown', hide);
       document.removeEventListener('keydown', escape);
       document.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
     };
   }, []);
-  return tip ? createPortal(<div className="ruvie-tooltip" role="tooltip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>, tip.parent) : null;
+  return tip ? createPortal(<div ref={bubble} className="ruvie-tooltip" role="tooltip" style={{ visibility: "hidden" }}>{tip.text}</div>, tip.parent) : null;
 }

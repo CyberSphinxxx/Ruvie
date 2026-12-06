@@ -33,8 +33,8 @@ interface AppShellProps {
 }
 
 const BROWSE_ITEMS = [
-  { to: "/explore", label: "Explore", icon: Compass },
   { to: "/", label: "Home", icon: Home, end: true },
+  { to: "/explore", label: "Explore", icon: Compass },
   { to: "/movies", label: "Movies", icon: Film },
   { to: "/series", label: "Series", icon: Tv },
   { to: "/anime", label: "Anime", icon: AnimeCelIcon },
@@ -176,7 +176,10 @@ export const AppShell: React.FC<AppShellProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         if (document.fullscreenElement) return;
         e.preventDefault();
-        searchInputRef.current?.focus();
+        if (viewing || document.querySelector('.spotlight.is-details-open')) {
+          navigate('/search');
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        } else searchInputRef.current?.focus();
       }
     };
 
@@ -187,7 +190,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [viewing, navigate]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,12 +296,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       <div className="ruvie-main-column">
-        <header className="ruvie-topbar">
-          <div className="topbar-context">
-            <span>Your cinema</span>
-            <span aria-hidden="true">/</span>
-            <strong>{currentSection}</strong>
-          </div>
+        <header className="ruvie-topbar" aria-label="Search and quick actions">
           <form
             className="ruvie-search-form"
             onSubmit={handleSearchSubmit}

@@ -14,6 +14,11 @@
   font-display: swap;
 }
 :root {
+  --layout-gutter: clamp(20px, 3.3vw, 64px);
+  --layout-max: 1600px;
+  --control-height: 42px;
+  --poster-card-width: 174px;
+  --hero-panel: color-mix(in srgb, var(--bg-stage) 88%, transparent);
   color-scheme: dark;
   --bg-rail: #0d0e14;
   --bg-canvas: #111218;

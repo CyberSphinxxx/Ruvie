@@ -5,6 +5,7 @@ import { WatchlistButton } from "./WatchlistButton";
 import { SpotlightCarousel } from "./SpotlightCarousel";
 import { TitleLogo } from "./TitleLogo";
 import { DetailsPage } from "../features/details/DetailsPage";
+import { BookOpen } from "lucide-react";
 export function FeaturedHero({
   items,
   resume,
@@ -59,15 +60,16 @@ export function FeaturedHero({
             item.genres.slice(0, 2).join(" · "),
           ],
           href,
+          icon: item.kind === "manga" ? <BookOpen size={18} aria-hidden="true" /> : undefined,
           action: isResume
             ? "Resume"
             : streamable || item.kind === "anime"
               ? "Play"
               : item.kind === "manga"
-                ? "Explore manga"
+                ? "Find chapters"
                 : "Explore title",
-          infoHref: `/details/${item.id}`,
-          extra: <WatchlistButton key={item.id} item={item} />,
+          infoHref: item.kind === "manga" ? undefined : `/details/${item.id}`,
+          extra: isResume ? undefined : <WatchlistButton key={item.id} item={item} />,
           note: isResume
             ? `${resume.episodeLabel ?? "Continue watching"} · ${minutes <= 0 ? "Just started" : `${minutes} minutes watched`}`
             : undefined,

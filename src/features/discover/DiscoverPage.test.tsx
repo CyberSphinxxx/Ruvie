@@ -36,7 +36,7 @@ describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth g
       expect.objectContaining({ kind }), "anilist",
     ));
     expect(listCredentials).not.toHaveBeenCalled();
-    expect(screen.getByRole("combobox", { name: "Catalog source" })).toHaveTextContent("AniList");
+    expect(screen.queryByRole("combobox", { name: "Catalog source" })).not.toBeInTheDocument();
   });
 
   it("keeps the same spotlight and slide across moods, genre changes, and empty results", async () => {

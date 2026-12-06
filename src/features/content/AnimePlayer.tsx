@@ -90,6 +90,10 @@ export function AnimePlayer({ settings }: { settings: AppSettings }) {
     void getPlatform()
       .getMediaDetails(id)
       .then(async (details) => {
+        if (active) setDetails(details);
+        if (!isTauriRuntime()) {
+          throw new Error("Open this episode in the Ruvie desktop app to load video sources.");
+        }
         const prepared = await invoke<{
           episodeId: string;
           resumePositionSeconds: number;

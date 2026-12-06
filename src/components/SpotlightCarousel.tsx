@@ -43,7 +43,10 @@ export function SpotlightCarousel({
   const count = slides.length;
   const current = index % Math.max(count, 1);
   useEffect(() => {
-    if (detailsOpen) root.current?.querySelector<HTMLElement>('.spotlight-detail-body')?.focus();
+    if (detailsOpen) {
+      root.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      root.current?.querySelector<HTMLElement>('.spotlight-detail-body')?.focus({ preventScroll: true });
+    }
     else if (wasDetailsOpen.current) detailTrigger.current?.focus({ preventScroll: true });
     wasDetailsOpen.current = detailsOpen;
   }, [detailsOpen]);
@@ -108,15 +111,16 @@ export function SpotlightCarousel({
         className="feature-art"
       />
       <div className="feature-shade" aria-hidden="true" />
-      {detailsOpen && renderDetails ? <div className="spotlight-detail-body" tabIndex={-1} onClickCapture={(event) => {
+      {detailsOpen && renderDetails ? <>
+      <div className="spotlight-detail-nav"><button className="btn spotlight-back" onClick={() => setDetailsOpen(false)}>Back to spotlight</button></div>
+      <div className="spotlight-detail-body" tabIndex={-1} onClickCapture={(event) => {
         if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         const link = event.target instanceof Element ? event.target.closest('a') : null;
         const href = link?.getAttribute('href');
         if (href?.startsWith('/details/')) { event.preventDefault(); setDetailId(decodeURIComponent(href.slice(9))); event.currentTarget.scrollTo({ top: 0 }); }
       }}>
-        <button className="btn spotlight-back" onClick={() => setDetailsOpen(false)}>Back to spotlight</button>
         {renderDetails(detailId ? { ...item, id: detailId } : item)}
-      </div> : <>
+      </div></> : <>
       <div
         className="feature-copy"
         aria-live={paused || focused ? "polite" : "off"}

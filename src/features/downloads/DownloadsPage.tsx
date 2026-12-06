@@ -218,7 +218,7 @@ export const DownloadsPage: React.FC = () => {
     .reduce((sum, j) => sum + j.receivedBytes, 0);
 
   return (
-    <section>
+    <section className="downloads-page">
       <div className="page-header">
         <div>
           <h1 className="page-title">Downloads</h1>
@@ -254,7 +254,14 @@ export const DownloadsPage: React.FC = () => {
       )}
 
       <BatchQueue /><OfflineChapters />
-      <div className="tab-bar" role="tablist" aria-label="Filter downloads">
+      <div className="tab-bar" role="tablist" aria-label="Filter downloads" onKeyDown={(event) => {
+        const index = TABS.findIndex((tab) => tab.id === filter);
+        const next = event.key === 'ArrowRight' ? (index + 1) % TABS.length : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        setFilter(TABS[next].id);
+        document.getElementById(`downloads-tab-${TABS[next].id}`)?.focus();
+      }}>
         {TABS.map((tab) => {
           const count = countFor(tab.id);
           return (
@@ -262,6 +269,8 @@ export const DownloadsPage: React.FC = () => {
               key={tab.id}
               type="button"
               role="tab"
+              id={`downloads-tab-${tab.id}`}
+              tabIndex={filter === tab.id ? 0 : -1}
               aria-selected={filter === tab.id}
               className={`tab-btn${filter === tab.id ? " active" : ""}`}
               onClick={() => setFilter(tab.id)}
@@ -284,9 +293,8 @@ export const DownloadsPage: React.FC = () => {
           </div>
           <h2>No downloads here</h2>
           <p>
-            Choose New download to save a video link, or choose Download on a
-            title or player. Completed copies are available here for offline
-            playback.
+            Choose Download on a title or player to save it for later.
+            Completed copies appear here for offline playback.
           </p>
         </div>
       ) : (

@@ -7,7 +7,7 @@ import "./styles/premium.css";
 import "./styles/refinements.css";
 import "./styles/content.css";
 import "./styles/discovery.css";
-import "./styles/experience.css";
+import "./styles/composition.css";
 import { App } from "./app/App";
 import { maybeRunNativeSmokeChecks } from "./app/smokeRunner";
 

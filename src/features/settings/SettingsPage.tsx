@@ -263,7 +263,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const activeThemeId: ThemeId = resolveThemeId(localSettings.theme);
 
   return (
-    <section>
+    <section className="settings-page">
       <div className="page-header">
         <div>
           <h1 className="page-title">Settings</h1>
@@ -295,22 +295,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
+      <nav className="settings-index" aria-label="Settings sections">
+        {[["appearance", "Appearance"], ["playback", "Playback & reading"], ["privacy", "Privacy"], ["connected", "Connections"], ["storage", "Storage"], ["backup", "Backup"], ["updates", "Updates"], ["catalogs", "Catalogs"], ["statistics", "Statistics"], ["credits", "Credits"]].map(([id, label]) => <a key={id} href={`#settings-${id}-heading`}>{label}</a>)}
+      </nav>
       <div className="settings-layout">
-        <section
-          className="settings-section"
-          aria-labelledby="settings-statistics-heading"
-        >
-          <div className="settings-section-head">
-            <h2 id="settings-statistics-heading">Statistics</h2>
-            <p>
-              See your watch time, chapters read, downloads, and library breakdown.
-            </p>
-          </div>
-          <Link className="btn" to="/settings/statistics">
-            View statistics
-          </Link>
-        </section>
-        {/* 1. Scalable Visual Theme Gallery */}
         <section
           className="settings-section"
           aria-labelledby="settings-appearance-heading"
@@ -433,330 +421,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* 2. Online Catalogs & Personal Access Keys */}
-        <section
-          className="settings-section"
-          aria-labelledby="settings-catalogs-heading"
-        >
-          <div className="settings-section-head">
-            <h2 id="settings-catalogs-heading">Online catalogs</h2>
-            <p>
-              Movies, shows, anime, and manga work automatically. No account or
-              personal catalog key is needed.
-            </p>
-          </div>
-
-          <div>
-            {credentials.map((cred) => {
-              if (cred.provider === "anilist" || cred.provider === "tmdb") return null;
-              const meta = PROVIDER_META[cred.provider] ?? {
-                title: cred.provider,
-                placeholder: "Enter your personal key",
-                description: "",
-                docsNote: "",
-              };
-              const busy = Boolean(busyProviders[cred.provider]);
-              const testRes = testResults[cred.provider];
-
-              return (
-                <div key={cred.provider} className="provider-row">
-                  <div className="provider-row-head">
-                    <h3>{meta.title}</h3>
-                    {cred.configured ? (
-                      <span className="status-label tone-positive">
-                        <span className="status-dot" aria-hidden="true" />
-                        Connected ({cred.maskedHint ?? "••••"})
-                      </span>
-                    ) : (
-                      <span className="status-label">
-                        <span className="status-dot" aria-hidden="true" />
-                        Not connected
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="muted-copy" style={{ marginTop: 0 }}>
-                    {meta.description}
-                  </p>
-
-                  <div className="provider-input-row">
-                    <label
-                      htmlFor={`cred-input-${cred.provider}`}
-                      className="sr-only"
-                    >
-                      {meta.title} access key
-                    </label>
-                    <input
-                      id={`cred-input-${cred.provider}`}
-                      type="password"
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="text-input"
-                      placeholder={
-                        cred.configured
-                          ? "Enter a new key to replace the saved one"
-                          : meta.placeholder
-                      }
-                      value={inputs[cred.provider] ?? ""}
-                      onChange={(e) =>
-                        setInputs((prev) => ({
-                          ...prev,
-                          [cred.provider]: e.target.value,
-                        }))
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy || !platform.supportsNativeFeatures}
-                      onClick={() => void handleSaveKey(cred.provider)}
-                    >
-                      {cred.configured ? "Replace key" : "Save key"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={
-                        busy ||
-                        !platform.supportsNativeFeatures ||
-                        (!cred.configured &&
-                          !(inputs[cred.provider] || "").trim())
-                      }
-                      onClick={() => void handleTestKey(cred.provider)}
-                    >
-                      Test
-                    </button>
-                    {cred.configured && (
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        disabled={busy || !platform.supportsNativeFeatures}
-                        aria-label={`Remove ${meta.title} key`}
-                        onClick={() => void handleRemoveKey(cred.provider)}
-                      >
-                        <Trash2
-                          size={14}
-                          strokeWidth={ICON_STROKE}
-                          aria-hidden="true"
-                        />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-
-                  {testRes && (
-                    <p
-                      role="status"
-                      style={{
-                        margin: "2px 0 0",
-                        fontSize: 13,
-                        color: testRes.valid
-                          ? "var(--tone-positive)"
-                          : "var(--tone-danger)",
-                      }}
-                    >
-                      {testRes.message}
-                    </p>
-                  )}
-
-                  <p className="caption-copy">{meta.docsNote}</p>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="provider-row">
-            <div className="provider-row-head"><h3>Movies &amp; TV</h3><span className="status-label">No setup needed</span></div>
-            <p className="muted-copy">Artwork, seasons, and episodes are supplied through Ruvie&apos;s catalog service.</p>
-            {credentials.some((cred) => cred.provider === "tmdb" && cred.configured) && <button type="button" className="btn" disabled={busyProviders.tmdb || !platform.supportsNativeFeatures} onClick={() => void handleRemoveKey("tmdb")}>Remove unused TMDB key</button>}
-          </div>
-          <div className="provider-row">
-            <div className="provider-row-head">
-              <h3>AniList</h3>
-              <span className="status-label">No setup needed</span>
-            </div>
-            <p className="muted-copy">
-              Explore trailers, browse anime and manga, and check title updates
-              using AniList&apos;s public catalog. No personal key is used.
-            </p>
-            {credentials.some(
-              (cred) => cred.provider === "anilist" && cred.configured,
-            ) && (
-              <button
-                type="button"
-                className="btn"
-                disabled={
-                  busyProviders.anilist || !platform.supportsNativeFeatures
-                }
-                onClick={() => void handleRemoveKey("anilist")}
-              >
-                Remove unused AniList key
-              </button>
-            )}
-          </div>
-        </section>
-
-        <section
-          className="settings-section"
-          aria-labelledby="settings-connected-heading"
-        >
-          <div className="settings-section-head">
-            <h2 id="settings-connected-heading">Title updates &amp; Discord</h2>
-            <p>Follow new chapters and episodes, and choose what you share.</p>
-          </div>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={localSettings.titleNotifications !== false}
-              onChange={(e) =>
-                void handleSettingUpdate({
-                  titleNotifications: e.target.checked,
-                })
-              }
-            />
-            Check followed titles for new episodes and chapters
-          </label>
-          <p className="muted-copy">
-            Updates appear in <Link to="/anime/updates">Anime → Title updates</Link>.
-            Checks run every 15
-            minutes while Ruvie is open and pause in incognito.
-          </p>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={localSettings.discordPresenceEnabled ?? false}
-              onChange={(e) =>
-                void handleSettingUpdate({
-                  discordPresenceEnabled: e.target.checked,
-                })
-              }
-            />
-            Share watching and reading activity on Discord
-          </label>
-          <p className="muted-copy">
-            Shows your title, episode or chapter, and playback state. Incognito
-            clears presence automatically. Discord desktop must be running with
-            activity sharing enabled.
-          </p>
-          <p className="caption-copy" role="status">
-            Discord:{" "}
-            {!platform.supportsNativeFeatures
-              ? "Available in the desktop app"
-              : ({
-                  connected: "Connected",
-                  rejected: "Discord rejected the Application ID or activity",
-                  needs_setup: "Enter an Application ID",
-                  not_running: "Waiting for Discord desktop",
-                  unavailable: "Connection unavailable",
-                  inactive: localSettings.incognitoMode
-                    ? "Hidden by incognito"
-                    : "No active title",
-                }[discordStatus] ?? "Waiting for activity")}
-          </p>
-          <label className="form-field">
-            Discord Application ID
-            <input
-              aria-label="Discord Application ID"
-              inputMode="numeric"
-              maxLength={22}
-              value={
-                localSettings.discordApplicationId ?? "1579066098379399299"
-              }
-              onChange={(e) =>
-                void handleSettingUpdate({
-                  discordApplicationId: e.target.value.replace(/[^0-9]/g, ""),
-                })
-              }
-            />
-          </label>
-          <button
-            className="btn btn-sm"
-            disabled={
-              !platform.supportsNativeFeatures ||
-              testingDiscord ||
-              localSettings.incognitoMode
-            }
-            onClick={async () => {
-              setTestingDiscord(true);
-              try {
-                const result = await invoke<string>("discord_probe");
-                setDiscordTest(
-                  result === "connected"
-                    ? "Connected to Discord. No activity was published."
-                    : result === "not_running"
-                      ? "Discord is not reachable. Open Discord desktop, then retry."
-                      : result === "inactive"
-                        ? "Incognito is hiding Discord activity."
-                        : "Check the Application ID.",
-                );
-              } catch {
-                setDiscordTest(
-                  "Discord connection could not be tested. Try again.",
-                );
-              } finally {
-                setTestingDiscord(false);
-              }
-            }}
-          >
-            {testingDiscord ? "Connecting…" : "Test Discord connection"}
-          </button>
-          {discordTest && (
-            <p role="status" className="caption-copy">
-              {discordTest}
-            </p>
-          )}
-          <p className="caption-copy">
-            Ruvie’s public application identifier. This is not a password or bot
-            token.
-          </p>
-        </section>
-        <section
-          className="settings-section"
-          aria-labelledby="settings-privacy-heading"
-        >
-          <div className="settings-section-head">
-            <h2 id="settings-privacy-heading">Privacy &amp; mini player</h2>
-            <p>Choose what Ruvie remembers while you watch and read.</p>
-          </div>
-          <div className="checkbox-stack">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={localSettings.incognitoMode ?? false}
-                onChange={(event) =>
-                  void handleSettingUpdate({
-                    incognitoMode: event.target.checked,
-                  })
-                }
-              />
-              <span>Incognito mode</span>
-            </label>
-            <p className="muted-copy">
-              Pause watch history, reading progress, and activity statistics.
-              Library changes and downloads you choose to save remain on this
-              device. Content providers can still see requests.
-            </p>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={localSettings.autoPictureInPicture ?? true}
-                onChange={(event) =>
-                  void handleSettingUpdate({
-                    autoPictureInPicture: event.target.checked,
-                  })
-                }
-              />
-              <span>Picture in picture when switching away</span>
-            </label>
-            <p className="muted-copy">
-              Keep watching when you switch tabs. Browsing within Ruvie keeps a
-              mini player open; your browser may require using the picture in
-              picture button once.
-            </p>
-          </div>
-        </section>
-
-        {/* 3. Playback & Reading Preferences (Custom Themed Select Dropdowns) */}
         <section
           className="settings-section"
           aria-labelledby="settings-playback-heading"
@@ -891,7 +555,167 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* 4. Storage & Moved Files */}
+        <section
+          className="settings-section"
+          aria-labelledby="settings-privacy-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-privacy-heading">Privacy &amp; mini player</h2>
+            <p>Choose what Ruvie remembers while you watch and read.</p>
+          </div>
+          <div className="checkbox-stack">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={localSettings.incognitoMode ?? false}
+                onChange={(event) =>
+                  void handleSettingUpdate({
+                    incognitoMode: event.target.checked,
+                  })
+                }
+              />
+              <span>Incognito mode</span>
+            </label>
+            <p className="muted-copy">
+              Pause watch history, reading progress, and activity statistics.
+              Library changes and downloads you choose to save remain on this
+              device. Content providers can still see requests.
+            </p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={localSettings.autoPictureInPicture ?? true}
+                onChange={(event) =>
+                  void handleSettingUpdate({
+                    autoPictureInPicture: event.target.checked,
+                  })
+                }
+              />
+              <span>Picture in picture when switching away</span>
+            </label>
+            <p className="muted-copy">
+              Keep watching when you switch tabs. Browsing within Ruvie keeps a
+              mini player open; your browser may require using the picture in
+              picture button once.
+            </p>
+          </div>
+        </section>
+
+        <section
+          className="settings-section"
+          aria-labelledby="settings-connected-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-connected-heading">Title updates &amp; Discord</h2>
+            <p>Follow new chapters and episodes, and choose what you share.</p>
+          </div>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={localSettings.titleNotifications !== false}
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  titleNotifications: e.target.checked,
+                })
+              }
+            />
+            Check followed titles for new episodes and chapters
+          </label>
+          <p className="muted-copy">
+            Updates appear in <Link to="/anime/updates">Anime → Title updates</Link>.
+            Checks run every 15
+            minutes while Ruvie is open and pause in incognito.
+          </p>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={localSettings.discordPresenceEnabled ?? false}
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  discordPresenceEnabled: e.target.checked,
+                })
+              }
+            />
+            Share watching and reading activity on Discord
+          </label>
+          <p className="muted-copy">
+            Shows your title, episode or chapter, and playback state. Incognito
+            clears presence automatically. Discord desktop must be running with
+            activity sharing enabled.
+          </p>
+          <p className="caption-copy" role="status">
+            Discord:{" "}
+            {!platform.supportsNativeFeatures
+              ? "Available in the desktop app"
+              : ({
+                  connected: "Connected",
+                  rejected: "Discord rejected the Application ID or activity",
+                  needs_setup: "Enter an Application ID",
+                  not_running: "Waiting for Discord desktop",
+                  unavailable: "Connection unavailable",
+                  inactive: localSettings.incognitoMode
+                    ? "Hidden by incognito"
+                    : "No active title",
+                }[discordStatus] ?? "Waiting for activity")}
+          </p>
+          <label className="form-field">
+            Discord Application ID
+            <input
+              aria-label="Discord Application ID"
+              inputMode="numeric"
+              maxLength={22}
+              value={
+                localSettings.discordApplicationId ?? "1579066098379399299"
+              }
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  discordApplicationId: e.target.value.replace(/[^0-9]/g, ""),
+                })
+              }
+            />
+          </label>
+          <button
+            className="btn btn-sm"
+            disabled={
+              !platform.supportsNativeFeatures ||
+              testingDiscord ||
+              localSettings.incognitoMode
+            }
+            onClick={async () => {
+              setTestingDiscord(true);
+              try {
+                const result = await invoke<string>("discord_probe");
+                setDiscordTest(
+                  result === "connected"
+                    ? "Connected to Discord. No activity was published."
+                    : result === "not_running"
+                      ? "Discord is not reachable. Open Discord desktop, then retry."
+                      : result === "inactive"
+                        ? "Incognito is hiding Discord activity."
+                        : "Check the Application ID.",
+                );
+              } catch {
+                setDiscordTest(
+                  "Discord connection could not be tested. Try again.",
+                );
+              } finally {
+                setTestingDiscord(false);
+              }
+            }}
+          >
+            {testingDiscord ? "Connecting…" : "Test Discord connection"}
+          </button>
+          {discordTest && (
+            <p role="status" className="caption-copy">
+              {discordTest}
+            </p>
+          )}
+          <p className="caption-copy">
+            Ruvie’s public application identifier. This is not a password or bot
+            token.
+          </p>
+        </section>
+
         {info && (
           <section
             className="settings-section"
@@ -991,7 +815,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
         )}
 
-        {/* 5. Backup & Restore */}
         <section
           className="settings-section"
           aria-labelledby="settings-backup-heading"
@@ -1117,7 +940,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </section>
 
-        {/* 6. Software Updates (GitHub Releases Auto-Updater) */}
         <section
           className="settings-section"
           aria-labelledby="settings-updates-heading"
@@ -1347,6 +1169,184 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
           </div>
         </section>
+
+        <section
+          className="settings-section"
+          aria-labelledby="settings-catalogs-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-catalogs-heading">Online catalogs</h2>
+            <p>
+              Movies, shows, anime, and manga work automatically. No account or
+              personal catalog key is needed.
+            </p>
+          </div>
+
+          <div>
+            {credentials.map((cred) => {
+              if (cred.provider === "anilist" || cred.provider === "tmdb") return null;
+              const meta = PROVIDER_META[cred.provider] ?? {
+                title: cred.provider,
+                placeholder: "Enter your personal key",
+                description: "",
+                docsNote: "",
+              };
+              const busy = Boolean(busyProviders[cred.provider]);
+              const testRes = testResults[cred.provider];
+
+              return (
+                <div key={cred.provider} className="provider-row">
+                  <div className="provider-row-head">
+                    <h3>{meta.title}</h3>
+                    {cred.configured ? (
+                      <span className="status-label tone-positive">
+                        <span className="status-dot" aria-hidden="true" />
+                        Connected ({cred.maskedHint ?? "••••"})
+                      </span>
+                    ) : (
+                      <span className="status-label">
+                        <span className="status-dot" aria-hidden="true" />
+                        Not connected
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="muted-copy" style={{ marginTop: 0 }}>
+                    {meta.description}
+                  </p>
+
+                  <div className="provider-input-row">
+                    <label
+                      htmlFor={`cred-input-${cred.provider}`}
+                      className="sr-only"
+                    >
+                      {meta.title} access key
+                    </label>
+                    <input
+                      id={`cred-input-${cred.provider}`}
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="text-input"
+                      placeholder={
+                        cred.configured
+                          ? "Enter a new key to replace the saved one"
+                          : meta.placeholder
+                      }
+                      value={inputs[cred.provider] ?? ""}
+                      onChange={(e) =>
+                        setInputs((prev) => ({
+                          ...prev,
+                          [cred.provider]: e.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !platform.supportsNativeFeatures}
+                      onClick={() => void handleSaveKey(cred.provider)}
+                    >
+                      {cred.configured ? "Replace key" : "Save key"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={
+                        busy ||
+                        !platform.supportsNativeFeatures ||
+                        (!cred.configured &&
+                          !(inputs[cred.provider] || "").trim())
+                      }
+                      onClick={() => void handleTestKey(cred.provider)}
+                    >
+                      Test
+                    </button>
+                    {cred.configured && (
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        disabled={busy || !platform.supportsNativeFeatures}
+                        aria-label={`Remove ${meta.title} key`}
+                        onClick={() => void handleRemoveKey(cred.provider)}
+                      >
+                        <Trash2
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+
+                  {testRes && (
+                    <p
+                      role="status"
+                      style={{
+                        margin: "2px 0 0",
+                        fontSize: 13,
+                        color: testRes.valid
+                          ? "var(--tone-positive)"
+                          : "var(--tone-danger)",
+                      }}
+                    >
+                      {testRes.message}
+                    </p>
+                  )}
+
+                  <p className="caption-copy">{meta.docsNote}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="provider-row">
+            <div className="provider-row-head"><h3>Movies &amp; TV</h3><span className="status-label">No setup needed</span></div>
+            <p className="muted-copy">Artwork, seasons, and episodes are supplied through Ruvie&apos;s catalog service.</p>
+            {credentials.some((cred) => cred.provider === "tmdb" && cred.configured) && <button type="button" className="btn" disabled={busyProviders.tmdb || !platform.supportsNativeFeatures} onClick={() => void handleRemoveKey("tmdb")}>Remove unused TMDB key</button>}
+          </div>
+          <div className="provider-row">
+            <div className="provider-row-head">
+              <h3>AniList</h3>
+              <span className="status-label">No setup needed</span>
+            </div>
+            <p className="muted-copy">
+              Explore trailers, browse anime and manga, and check title updates
+              using AniList&apos;s public catalog. No personal key is used.
+            </p>
+            {credentials.some(
+              (cred) => cred.provider === "anilist" && cred.configured,
+            ) && (
+              <button
+                type="button"
+                className="btn"
+                disabled={
+                  busyProviders.anilist || !platform.supportsNativeFeatures
+                }
+                onClick={() => void handleRemoveKey("anilist")}
+              >
+                Remove unused AniList key
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section
+          className="settings-section"
+          aria-labelledby="settings-statistics-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-statistics-heading">Statistics</h2>
+            <p>
+              See your watch time, chapters read, downloads, and library breakdown.
+            </p>
+          </div>
+          <Link className="btn" to="/settings/statistics">
+            View statistics
+          </Link>
+        </section>
+
         <section
           className="settings-section"
           aria-labelledby="settings-credits-heading"
