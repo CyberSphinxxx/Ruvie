@@ -68,7 +68,12 @@ export interface AppInfo {
 export type ThemeName = import("../styles/themes").ThemeId | "dark" | "light";
 
 export type ReaderMode =
-  "paged" | "vertical" | "double" | "webtoon" | "webtoon_gaps";
+  | "paged"
+  | "paged_vertical"
+  | "vertical"
+  | "double"
+  | "webtoon"
+  | "webtoon_gaps";
 export type ReaderFitMode =
   "fit_screen" | "fit_width" | "fit_height" | "original" | "smart";
 export type ReaderBackgroundMode =
@@ -76,6 +81,11 @@ export type ReaderBackgroundMode =
 
 export interface AppSettings {
   theme: ThemeName;
+  titleNotifications?: boolean;
+  discordPresenceEnabled?: boolean;
+  discordApplicationId?: string;
+  incognitoMode?: boolean;
+  autoPictureInPicture?: boolean;
   defaultPlaybackSpeed: number;
   readerDirection: "ltr" | "rtl";
   readerMode: ReaderMode;
@@ -103,6 +113,11 @@ export interface AppSettings {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: "obsidian",
+  titleNotifications: true,
+  discordPresenceEnabled: false,
+  discordApplicationId: "1579066098379399299",
+  incognitoMode: false,
+  autoPictureInPicture: true,
   defaultPlaybackSpeed: 1.0,
   readerDirection: "ltr",
   readerMode: "paged",

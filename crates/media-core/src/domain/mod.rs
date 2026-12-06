@@ -437,6 +437,12 @@ fn default_quick_skip() -> u32 {
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
+    pub title_notifications: bool,
+    pub discord_presence_enabled: bool,
+    pub discord_application_id: String,
+    pub incognito_mode: bool,
+    #[serde(default = "default_true")]
+    pub auto_picture_in_picture: bool,
     pub default_playback_speed: f64,
     pub reader_direction: String,
     pub reader_mode: String,
@@ -483,6 +489,11 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "dark".to_string(),
+            title_notifications: true,
+            discord_presence_enabled: false,
+            discord_application_id: "1579066098379399299".into(),
+            incognito_mode: false,
+            auto_picture_in_picture: true,
             default_playback_speed: 1.0,
             reader_direction: "ltr".to_string(),
             reader_mode: "paged".to_string(),

@@ -33,7 +33,7 @@ export function MovieNight({ items }: { items: MediaItem[] }) {
           </Link>
         </div>
       </div>
-      <Rui decorative={false} />
+      <Rui pose="movie-night" decorative={false} />
       <div className="movie-night-ticket" aria-hidden="true">
         <span>RUVIE CINEMA</span>
         <strong>

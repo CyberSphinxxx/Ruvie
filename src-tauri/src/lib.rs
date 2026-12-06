@@ -30,7 +30,10 @@ fn is_allowed_navigation(url: &url::Url, dev_origins: &[String], top_level_only:
     if !top_level_only
         && url.scheme() == "https"
         && url.port().is_none()
-        && matches!(url.host_str(), Some("vidsrc.sh" | "vidsrc.to"))
+        && matches!(
+            url.host_str(),
+            Some("vidsrc.sh" | "vidsrc.to" | "www.youtube-nocookie.com")
+        )
     {
         return true;
     }
@@ -40,6 +43,15 @@ fn is_allowed_navigation(url: &url::Url, dev_origins: &[String], top_level_only:
 macro_rules! build_invoke_handler {
     ($($extra:path),* $(,)?) => {
         tauri::generate_handler![
+            commands::discord::discord_presence,
+            commands::discord::discord_probe,
+            commands::discovery::discovery_anime,
+            commands::content::content_fetch_text,
+            commands::content::content_proxy_url,
+            commands::content::content_download_video,
+            commands::content::content_prepare_anime,
+            commands::activity::activity_record,
+            commands::activity::activity_summary,
             commands::system::app_info,
             commands::system::settings_get,
             commands::system::settings_update,
@@ -67,6 +79,7 @@ macro_rules! build_invoke_handler {
             commands::sources::media_attach_subtitle,
             commands::sources::media_relink,
             commands::playback::playback_descriptor,
+            commands::playback::player_picture_in_picture,
             commands::playback::progress_save_watch,
             commands::playback::progress_get_watch,
             commands::playback::progress_list_continue_watching,
@@ -129,6 +142,7 @@ fn attach_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         builder.invoke_handler(build_invoke_handler!(
             commands::smoke::smoke_get_config,
             commands::smoke::smoke_inspect_player,
+            commands::smoke::smoke_download_renditions,
             commands::smoke::smoke_submit_report,
         ))
     }
@@ -150,6 +164,8 @@ pub fn run() {
                 .build(),
         )
         .manage(commands::updater::PendingUpdateState::default())
+        .manage(commands::content::ContentProxy::default())
+        .manage(commands::discord::DiscordState::default())
         .setup(|app| {
             let app_data_dir = std::env::var_os("RUVIE_APP_DATA_DIR")
                 .map(std::path::PathBuf::from)
@@ -217,13 +233,30 @@ pub fn run() {
                 .iter()
                 .find(|window| window.label == "main")
                 .ok_or("Missing main window configuration")?;
-            tauri::WebviewWindowBuilder::from_config(app, window_config)?
+            let window_builder = tauri::WebviewWindowBuilder::from_config(app, window_config)?;
+            let window_builder = if let Some(directory) = std::env::var_os("RUVIE_APP_DATA_DIR") {
+                window_builder.data_directory(std::path::PathBuf::from(directory).join("webview"))
+            } else {
+                window_builder
+            };
+            window_builder
+                .initialization_script_for_all_frames(player_extraction::OBSERVE_MEDIA)
                 .on_navigation(move |url| {
                     is_allowed_navigation(url, &dev_origins, cfg!(target_os = "windows"))
                 })
                 .on_download(|_webview, _event| false)
                 .build()?;
             Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("ruvie-proxy", |ctx, request, responder| {
+            let handle = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let proxy = handle.state::<commands::content::ContentProxy>();
+                let state = handle.state::<AppState>();
+                responder.respond(
+                    commands::content::proxy_response(&proxy, &state.dev_origins, request).await,
+                );
+            });
         })
         .register_asynchronous_uri_scheme_protocol("ruvie-media", |ctx, request, responder| {
             let state = ctx.app_handle().state::<AppState>();

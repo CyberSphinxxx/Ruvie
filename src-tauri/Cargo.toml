@@ -30,6 +30,9 @@ serde_json.workspace = true
 log.workspace = true
 tokio.workspace = true
 url.workspace = true
+reqwest.workspace = true
+uuid.workspace = true
+discord-rich-presence = "1.1.0"
 
 [dev-dependencies]
 tempfile.workspace = true

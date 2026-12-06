@@ -1,0 +1,22 @@
+{
+  "tool": "Built-in image_gen",
+  "reference": "public/mascot/rui.png",
+  "assets": [
+    {
+      "file": "rui-icon.png",
+      "prompt": "Use the reference as the exact character identity and illustration style: Rui, a cute cream fox with large charcoal-tipped ears, amber-coral eyes, fluffy charcoal-tipped tail, coral neck scarf, charcoal cinema usher jacket, subtle gold trim and star pin. Preserve these markings and proportions. Professional clean anime illustration matching the reference. No lettering, watermark, border, background scenery or extra characters. Genuine transparent background. Entire subject comfortably within canvas. Create a single square app icon: centered close-up head and scarf only, upright symmetrical ears fully visible, friendly smile, simplified clean fur shapes and bold readable silhouette at 32px. Face fills the square with 6% transparent padding. No paws, ticket, jacket body, badge tile or background."
+    },
+    {
+      "file": "rui-movie-night.png",
+      "prompt": "Use the reference as the exact character identity and illustration style: Rui, a cute cream fox with large charcoal-tipped ears, amber-coral eyes, fluffy charcoal-tipped tail, coral neck scarf, charcoal cinema usher jacket, subtle gold trim and star pin. Preserve these markings and proportions. Professional clean anime illustration matching the reference. No lettering, watermark, border, background scenery or extra characters. Genuine transparent background. Entire subject comfortably within canvas. Create one full-body seated Rui watching a movie, holding a small red-and-cream striped popcorn tub, delighted wide-eyed expression. Both ears and full fluffy tail visible. A single freestanding mascot asset."
+    },
+    {
+      "file": "rui-reading.png",
+      "prompt": "Use the reference as the exact character identity and illustration style: Rui, a cute cream fox with large charcoal-tipped ears, amber-coral eyes, fluffy charcoal-tipped tail, coral neck scarf, charcoal cinema usher jacket, subtle gold trim and star pin. Preserve these markings and proportions. Professional clean anime illustration matching the reference. No lettering, watermark, border, background scenery or extra characters. Genuine transparent background. Entire subject comfortably within canvas. Create one full-body seated Rui reading an open unlettered book with cream pages and a muted coral cover, relaxed cozy smile, eyes looking at the book. Both ears and full fluffy tail visible. A single freestanding mascot asset."
+    },
+    {
+      "file": "rui-resting.png",
+      "prompt": "Use the reference as the exact character identity and illustration style: Rui, a cute cream fox with large charcoal-tipped ears, amber-coral eyes, fluffy charcoal-tipped tail, coral neck scarf, charcoal cinema usher jacket, subtle gold trim and star pin. Preserve these markings and proportions. Professional clean anime illustration matching the reference. No lettering, watermark, border, background scenery or extra characters. Genuine transparent background. Entire subject comfortably within canvas. Create one full-body Rui resting curled around their fluffy tail, eyes peacefully closed, scarf visible and head gently tilted, a small relaxed smile. Both ears fully within frame. A single freestanding mascot asset."
+    }
+  ]
+}

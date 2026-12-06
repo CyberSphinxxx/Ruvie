@@ -1,6 +1,7 @@
+import { contentGet } from "../content/storage";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Film, Play, Plus, ArrowUpRight } from "lucide-react";
+import { BookOpen, Film, Play, ArrowUpRight } from "lucide-react";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
 import { FeaturedHero } from "../../components/FeaturedHero";
@@ -15,7 +16,6 @@ import {
   type MediaItem,
   getPlatform,
 } from "../../platform";
-import { ImportMangaModal, ImportVideoModal } from "../discover/ImportModals";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 const MOOD_ENTRIES = [
@@ -80,7 +80,8 @@ function PosterShelf({
         {items.map((item) => (
           <MediaCard
             key={item.id}
-            item={item} variant={variant}
+            item={item}
+            variant={variant}
             savedOverride={savedIds.has(item.id)}
             onSavedChange={onSavedChange}
           />
@@ -97,7 +98,7 @@ function pickHeroItems(list: MediaItem[]): MediaItem[] {
 
 export const HomePage: React.FC = () => {
   const platform = getPlatform();
-  const { savedIds, onSavedChange, refreshSavedIds } = useSavedMediaIds();
+  const { savedIds, onSavedChange } = useSavedMediaIds();
   const handleSavedChange = useCallback(
     (mediaItemId: string, saved: boolean) => {
       onSavedChange(mediaItemId, saved);
@@ -117,14 +118,33 @@ export const HomePage: React.FC = () => {
   const [resumeItem, setResumeItem] = useState<MediaItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [onlineError, setOnlineError] = useState(false);
-  const [showImport, setShowImport] = useState<"video" | "manga" | null>(null);
   const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     const [cw, cr, favs, local, credentials] = await Promise.all([
       platform.listContinueWatching(10).catch(() => []),
-      platform.listContinueReading(10).catch(() => []),
+      platform
+        .listContinueReading(10)
+        .then(async (local) => {
+          const online =
+            (await contentGet<ContinueReadingItem[]>("continue-manga").catch(
+              () => undefined,
+            )) ?? [];
+          return [...online, ...local]
+            .sort((a, b) =>
+              b.progress.updatedAt.localeCompare(a.progress.updatedAt),
+            )
+            .filter(
+              (item, index, list) =>
+                list.findIndex(
+                  (other) =>
+                    other.progress.mediaItemId === item.progress.mediaItemId,
+                ) === index,
+            )
+            .slice(0, 10);
+        })
+        .catch(() => []),
       platform.listLibraryEntries({ favoritesOnly: true }).catch(() => []),
       platform
         .browseCatalog({ sort: "updated", pageSize: 16 }, "local")
@@ -181,7 +201,8 @@ export const HomePage: React.FC = () => {
       requests.current++;
     };
   }, [load]);
-  const activeResume = watching.find((item) => !item.progress.completed) ?? null;
+  const activeResume =
+    watching.find((item) => !item.progress.completed) ?? null;
   useEffect(() => {
     let active = true;
     let request = 0;
@@ -225,15 +246,7 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="discovery-home">
-      <div className="discovery-heading">
-        <div>
-          <p className="eyebrow">YOUR PERSONAL CINEMA</p>
-          <h1>Discover</h1>
-        </div>
-        <p className="discovery-heading-note">
-          Great stories. Your kind of night.
-        </p>
-      </div>
+      <h1 className="sr-only">Home</h1>
       <nav className="discovery-tabs" aria-label="Discover categories">
         <span className="is-active" aria-current="page">
           For you
@@ -272,14 +285,10 @@ export const HomePage: React.FC = () => {
               <Link to="/settings" className="btn btn-primary btn-lg">
                 Connect your catalog
               </Link>
-              <button
-                type="button"
-                className="btn btn-lg"
-                onClick={() => setShowImport("video")}
-              >
-                <Plus size={18} />
-                Add a video
-              </button>
+              <Link to="/stream" className="btn btn-lg">
+                <Play size={18} />
+                Watch online
+              </Link>
             </div>
           </div>
           <Rui className="welcome-rui" decorative={false} />
@@ -464,7 +473,7 @@ export const HomePage: React.FC = () => {
                 key={entry.progress.id}
                 to={
                   entry.preferredSourceId
-                    ? `/reader/${entry.preferredSourceId}`
+                    ? `/reader/${encodeURIComponent(entry.preferredSourceId)}`
                     : `/details/${entry.progress.mediaItemId}`
                 }
               >
@@ -492,27 +501,19 @@ export const HomePage: React.FC = () => {
           </p>
           <h2>Your collection. Your kind of cinema.</h2>
           <p>
-            Bring your own films, keep a watchlist, or pick up a manga chapter.
-            There’s room for every story.
+            Keep a watchlist, watch a film, or pick up a manga chapter. There’s
+            room for every story.
           </p>
         </div>
         <div className="header-actions">
-          <button
-            className="btn"
-            type="button"
-            onClick={() => setShowImport("video")}
-          >
-            <Plus size={17} />
-            Add a video
-          </button>
-          <button
-            className="btn"
-            type="button"
-            onClick={() => setShowImport("manga")}
-          >
+          <Link className="btn" to="/movies">
+            <Film size={17} />
+            Discover movies
+          </Link>
+          <Link className="btn" to="/manga">
             <BookOpen size={17} />
-            Add manga
-          </button>
+            Read manga
+          </Link>
         </div>
       </div>
       {connected && (
@@ -534,26 +535,6 @@ export const HomePage: React.FC = () => {
             </span>
           )}
         </footer>
-      )}
-      {showImport === "video" && (
-        <ImportVideoModal
-          onClose={() => setShowImport(null)}
-          onImported={() => {
-            setShowImport(null);
-            void load();
-            void refreshSavedIds();
-          }}
-        />
-      )}
-      {showImport === "manga" && (
-        <ImportMangaModal
-          onClose={() => setShowImport(null)}
-          onImported={() => {
-            setShowImport(null);
-            void load();
-            void refreshSavedIds();
-          }}
-        />
       )}
     </div>
   );

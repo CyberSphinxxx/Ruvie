@@ -99,14 +99,25 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   const [page, setPage] = useState<number>(1);
   const [catalog, setCatalog] = useState<CatalogPage | null>(null);
   const spotlightScope = `${kind ?? "all"}:${provider}`;
-  const [spotlight, setSpotlight] = useState<{ scope: string; items: MediaItem[] } | null>(null);
-  const pendingSpotlight = useRef<{ scope: string; request: Promise<CatalogPage> } | null>(null);
+  const [spotlight, setSpotlight] = useState<{
+    scope: string;
+    items: MediaItem[];
+  } | null>(null);
+  const pendingSpotlight = useRef<{
+    scope: string;
+    request: Promise<CatalogPage>;
+  } | null>(null);
   const loadSpotlight = useCallback(() => {
-    if (pendingSpotlight.current?.scope === spotlightScope) return pendingSpotlight.current.request;
-    const request = platform.browseCatalog({ kind, page: 1, availability: "all", sort: "updated" }, provider);
+    if (pendingSpotlight.current?.scope === spotlightScope)
+      return pendingSpotlight.current.request;
+    const request = platform.browseCatalog(
+      { kind, page: 1, availability: "all", sort: "updated" },
+      provider,
+    );
     pendingSpotlight.current = { scope: spotlightScope, request };
     const clear = () => {
-      if (pendingSpotlight.current?.request === request) pendingSpotlight.current = null;
+      if (pendingSpotlight.current?.request === request)
+        pendingSpotlight.current = null;
     };
     void request.then(clear, clear);
     return request;
@@ -115,12 +126,22 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   useEffect(() => {
     if (!providerResolved || isSearchPage) return;
     let active = true;
-    void loadSpotlight().then((result) => {
-      if (active) setSpotlight({ scope: spotlightScope, items: result.items.filter((item) => item.backdropUrl || item.posterUrl).slice(0, 5) });
-    }).catch(() => {
-      if (active) setSpotlight({ scope: spotlightScope, items: [] });
-    });
-    return () => { active = false; };
+    void loadSpotlight()
+      .then((result) => {
+        if (active)
+          setSpotlight({
+            scope: spotlightScope,
+            items: result.items
+              .filter((item) => item.backdropUrl || item.posterUrl)
+              .slice(0, 5),
+          });
+      })
+      .catch(() => {
+        if (active) setSpotlight({ scope: spotlightScope, items: [] });
+      });
+    return () => {
+      active = false;
+    };
   }, [providerResolved, isSearchPage, loadSpotlight, spotlightScope]);
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -267,7 +288,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             items: filtered,
           };
         }
-      } else if (!isSearchPage && !trimmedQuery && !selectedMood && !selectedGenre && availability === "all" && sort === "updated" && page === 1) {
+      } else if (
+        !isSearchPage &&
+        !trimmedQuery &&
+        !selectedMood &&
+        !selectedGenre &&
+        availability === "all" &&
+        sort === "updated" &&
+        page === 1
+      ) {
         res = await loadSpotlight();
       } else {
         res = await platform.browseCatalog(
@@ -343,25 +372,37 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       {isSearchPage ? (
         <div className="page-header">
           <div>
-            <h1 className="page-title">{urlQuery ? `Results for ${urlQuery}` : title}</h1>
+            <h1 className="page-title">
+              {urlQuery ? `Results for ${urlQuery}` : title}
+            </h1>
             <p className="page-subtitle">{subtitle}</p>
           </div>
         </div>
-      ) : <h1 className="sr-only">{title}</h1>}
-
-      {!isSearchPage && (
-        spotlight?.scope === spotlightScope ? (
-          spotlight.items.length > 0 && <FeaturedHero
-            key={spotlightScope}
-            items={spotlight.items}
-            compact
-            label={kind === "anime" ? "Animation in the spotlight" : "In the spotlight"}
-          />
-        ) : (
-          <div className="feature-hero spotlight feature-hero-compact feature-loading"
-            aria-label="Loading spotlight" aria-busy="true" />
-        )
+      ) : (
+        <h1 className="sr-only">{title}</h1>
       )}
+
+      {!isSearchPage &&
+        (spotlight?.scope === spotlightScope ? (
+          spotlight.items.length > 0 && (
+            <FeaturedHero
+              key={spotlightScope}
+              items={spotlight.items}
+              compact
+              label={
+                kind === "anime"
+                  ? "Animation in the spotlight"
+                  : "In the spotlight"
+              }
+            />
+          )
+        ) : (
+          <div
+            className="feature-hero spotlight feature-hero-compact feature-loading"
+            aria-label="Loading spotlight"
+            aria-busy="true"
+          />
+        ))}
 
       <div className="catalog-section-heading">
         <h2>
@@ -597,14 +638,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               <p>
                 {provider === "local"
                   ? kind === "manga"
-                    ? "Use Add media in the top bar to add a manga archive or image folder."
-                    : "Use Add media in the top bar to add a video or web link, or choose an online catalog above."
+                    ? "Choose the online catalog to find manga and read chapters."
+                    : "Choose an online catalog above to find something to watch."
                   : catalog.totalPages > 1
                     ? "No titles on this page matched your current filter."
                     : "No titles matched your current search or filters."}
               </p>
               <div className="header-actions" style={{ marginTop: 6 }}>
-            {provider !== "local" && (
+                {provider !== "local" && (
                   <button
                     type="button"
                     className="btn"
@@ -666,8 +707,8 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           <p>
             {provider === "local"
               ? kind === "manga"
-                ? "Use Add media in the top bar to add a manga archive or image folder."
-                : "Use Add media in the top bar to add a video or web link, or choose an online catalog above."
+                ? "Choose the online catalog to find manga and read chapters."
+                : "Choose an online catalog above to find something to watch."
               : "No titles matched your current search or filters."}
           </p>
           <div className="header-actions" style={{ marginTop: 6 }}>
@@ -687,8 +728,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           </div>
         </div>
       ) : null}
-
-
     </section>
   );
 };

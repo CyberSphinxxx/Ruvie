@@ -1,0 +1,130 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router-dom";
+import { useIncognito } from "../../lib/privacy";
+import {
+  followingSnapshot,
+  subscribeFollowing,
+  loadFollowing,
+  checkFollowing,
+  markNoticesRead,
+  toggleFollow,
+} from "./following";
+export function FollowingPage() {
+  const data = useSyncExternalStore(subscribeFollowing, followingSnapshot);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const privateMode = useIncognito();
+  useEffect(() => {
+    void loadFollowing().catch(() => setError("Updates could not be loaded."));
+  }, []);
+  return (
+    <section>
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">STORIES YOU FOLLOW</p>
+          <h1 className="page-title">Title updates</h1>
+          <p className="page-subtitle">
+            New episodes and chapters, all in one place.
+          </p>
+        </div>
+        <div className="content-player-actions">
+          <button
+            className="btn"
+            disabled={busy || privateMode}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await checkFollowing(true);
+              } catch {
+                setError("Updates could not be checked. Try again.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Checking…" : "Check now"}
+          </button>
+          <button
+            className="btn"
+            onClick={() =>
+              void markNoticesRead().catch(() =>
+                setError("Could not save read status."),
+              )
+            }
+          >
+            Mark all read
+          </button>
+        </div>
+      </div>
+      {privateMode && (
+        <p role="status" className="notice-bar">
+          Incognito is on. Automatic title checks are paused.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="following-columns">
+        <section>
+          <h2>Latest updates</h2>
+          {!data.notices.length && (
+            <div className="empty-block">
+              <h3>You’re all caught up</h3>
+              <p>
+                Follow updates on an anime, manga, or novel’s chapter list. New
+                items will appear here after the next check.
+              </p>
+            </div>
+          )}
+          <ul className="content-chapter-list">
+            {data.notices.map((n) => (
+              <li key={n.id}>
+                <Link className="content-chapter-link" to={n.path}>
+                  <span>
+                    <strong>
+                      {!n.read ? "● " : ""}
+                      {n.title}
+                    </strong>
+                    <small>
+                      {n.text} · {new Date(n.createdAt).toLocaleDateString()}
+                    </small>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h2>Following · {data.titles.length}</h2>
+          <p className="muted-copy">
+            Checks run every 15 minutes while Ruvie is open. Source availability
+            can delay updates.
+          </p>
+          <ul className="content-chapter-list">
+            {data.titles.map((t) => (
+              <li key={t.id}>
+                <Link className="content-chapter-link" to={t.path}>
+                  <span>
+                    {t.title}
+                    <small>
+                      {t.error ??
+                        `Last checked ${new Date(t.lastChecked).toLocaleString()}`}
+                    </small>
+                  </span>
+                </Link>
+                <button
+                  className="btn btn-sm"
+                  onClick={() =>
+                    void toggleFollow(t).catch(() =>
+                      setError("Could not unfollow this title."),
+                    )
+                  }
+                >
+                  Unfollow
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </section>
+  );
+}

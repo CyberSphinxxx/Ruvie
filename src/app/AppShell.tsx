@@ -1,15 +1,13 @@
+import { DiscoveryServices } from "../features/discovery/DiscoveryServices";
+import { PresenceController } from "../features/discovery/presence";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
   Bookmark,
-  ChevronDown,
   Download,
   Film,
   Home,
-  Link2,
-  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -19,22 +17,26 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   BookText,
+  ChartNoAxesColumn,
+  EyeOff,
+  Compass,
+  Bell,
 } from "lucide-react";
-import { AnimeCelIcon, ICON_STROKE } from "../components/Icons";
+import { useIncognito } from "../lib/privacy";
+import { PersistentPlayback } from "../features/player/PersistentPlayback";
+import { DEFAULT_APP_SETTINGS, type AppSettings } from "../platform";
+import { AnimeCelIcon, ICON_STROKE, RuvieMark } from "../components/Icons";
 import { RuiCompanion } from "../components/Rui";
-import {
-  AddAuthorizedSourceModal,
-  ImportMangaModal,
-  ImportVideoModal,
-} from "../features/discover/ImportModals";
 import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
 import { type DownloadState, getPlatform } from "../platform";
 
 interface AppShellProps {
   updater?: AutoUpdaterController;
+  settings?: AppSettings;
 }
 
 const BROWSE_ITEMS = [
+  { to: "/explore", label: "Explore", icon: Compass },
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/movies", label: "Movies", icon: Film },
   { to: "/series", label: "Series", icon: Tv },
@@ -44,12 +46,18 @@ const BROWSE_ITEMS = [
 ];
 
 const COLLECTION_ITEMS = [
+  { to: "/following", label: "Title updates", icon: Bell },
   { to: "/library", label: "Library", icon: Bookmark },
   { to: "/downloads", label: "Downloads", icon: Download },
+  { to: "/statistics", label: "Statistics", icon: ChartNoAxesColumn },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
+export const AppShell: React.FC<AppShellProps> = ({
+  updater,
+  settings = DEFAULT_APP_SETTINGS,
+}) => {
+  const incognito = useIncognito();
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -64,14 +72,6 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
       return false;
     }
   });
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [addCoords, setAddCoords] = useState<{
-    top: number;
-    right: number;
-  } | null>(null);
-  const [quickModal, setQuickModal] = useState<
-    "video" | "manga" | "link" | null
-  >(null);
 
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== "undefined" ? !navigator.onLine : false,
@@ -79,13 +79,12 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastPath = useRef(pathname);
-  const addBtnRef = useRef<HTMLButtonElement>(null);
-  const addPopRef = useRef<HTMLDivElement>(null);
   const jobStatesRef = useRef<Map<string, DownloadState>>(new Map());
   const platform = getPlatform();
   const viewing =
     pathname.startsWith("/stream") ||
     pathname.startsWith("/player") ||
+    pathname.startsWith("/anime/watch/") ||
     pathname.startsWith("/novels/read/") ||
     pathname.startsWith("/reader");
   const currentSection =
@@ -95,11 +94,11 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
         ? "Search"
         : pathname.startsWith("/stream")
           ? "Now playing"
-        : pathname.startsWith("/details")
-          ? "Title details"
-          : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
-              (item) => item.to !== "/" && pathname.startsWith(item.to),
-            )?.label ?? "Your cinema");
+          : pathname.startsWith("/details")
+            ? "Title details"
+            : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
+                (item) => item.to !== "/" && pathname.startsWith(item.to),
+              )?.label ?? "Your cinema");
 
   useEffect(() => {
     let active = true;
@@ -172,15 +171,6 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
     document.title = `${currentSection} · Ruvie`;
   }, [currentSection]);
 
-  useLayoutEffect(() => {
-    if (!addMenuOpen || !addBtnRef.current) return;
-    const rect = addBtnRef.current.getBoundingClientRect();
-    setAddCoords({
-      top: rect.bottom + 8,
-      right: Math.max(12, window.innerWidth - rect.right),
-    });
-  }, [addMenuOpen]);
-
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
@@ -192,39 +182,17 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
         if (document.fullscreenElement) return;
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === "Escape" && !e.defaultPrevented) {
-        if (addMenuOpen) {
-          e.preventDefault();
-        }
-        if (addMenuOpen) setAddMenuOpen(false);
       }
-    };
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        addMenuOpen &&
-        !addBtnRef.current?.contains(target) &&
-        !addPopRef.current?.contains(target)
-      ) {
-        setAddMenuOpen(false);
-      }
-    };
-    const onResize = () => {
-      if (addMenuOpen) setAddMenuOpen(false);
     };
 
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("resize", onResize);
 
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("resize", onResize);
     };
-  }, [addMenuOpen]);
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,9 +211,7 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
       <aside className="ruvie-sidebar" aria-label="Primary navigation">
         <div className="ruvie-brand">
           <span className="ruvie-brand-icon">
-            <span className="ruvie-symbol" aria-hidden="true">
-              R<span />
-            </span>
+            <RuvieMark size={36} />
           </span>
           <span className="ruvie-brand-name">Ruvie</span>
           <button
@@ -371,6 +337,14 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
           </form>
 
           <div className="ruvie-topbar-actions">
+            <DiscoveryServices settings={settings} />
+            <PresenceController settings={settings} />
+            {incognito && (
+              <span className="incognito-badge" role="status">
+                <EyeOff size={14} />
+                Incognito
+              </span>
+            )}
             {isOffline && (
               <span className="status-label tone-warning" role="status">
                 <WifiOff
@@ -381,22 +355,6 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
                 Offline
               </span>
             )}
-            <button
-              ref={addBtnRef}
-              type="button"
-              className="btn btn-sm"
-              aria-haspopup="menu"
-              aria-expanded={addMenuOpen}
-              onClick={() => setAddMenuOpen((o) => !o)}
-            >
-              <Plus size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              Add media
-              <ChevronDown
-                size={13}
-                strokeWidth={ICON_STROKE}
-                aria-hidden="true"
-              />
-            </button>
           </div>
         </header>
 
@@ -432,13 +390,24 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
                         launch.
                       </>
                     ) : (
-                      <>Ruvie {updater.state.availableVersion} is available.{viewing ? ' Updates wait until you finish watching or reading.' : ''}</>
+                      <>
+                        Ruvie {updater.state.availableVersion} is available.
+                        {viewing
+                          ? " Updates wait until you finish watching or reading."
+                          : ""}
+                      </>
                     )}
                   </span>
                 </div>
 
                 <div className="header-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => navigate('/settings/releases')}>What’s new</button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => navigate("/settings/releases")}
+                  >
+                    What’s new
+                  </button>
                   {updater.state.phase === "available" && (
                     <button
                       type="button"
@@ -485,116 +454,11 @@ export const AppShell: React.FC<AppShellProps> = ({ updater }) => {
               </div>
             )}
           <div key={pathname} className="route-content">
+            <PersistentPlayback settings={settings} />
             <Outlet />
           </div>
         </main>
       </div>
-
-      {/* Portal Topbar Quick-Add Popup Menu */}
-      {addMenuOpen &&
-        addCoords &&
-        createPortal(
-          <div
-            ref={addPopRef}
-            className="floating-popover"
-            role="menu"
-            aria-label="Add media options"
-            style={{
-              position: "fixed",
-              top: addCoords.top,
-              right: addCoords.right,
-              width: 236,
-            }}
-          >
-            <div className="floating-popover-head">Add to your library</div>
-            <button
-              type="button"
-              role="menuitem"
-              className="floating-popover-item"
-              onClick={() => {
-                setAddMenuOpen(false);
-                setQuickModal("video");
-              }}
-            >
-              <Film size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              <span className="floating-popover-item-meta">
-                <span>Add a video file</span>
-                <span className="floating-popover-item-sub">
-                  MP4, WebM, or local playlist
-                </span>
-              </span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="floating-popover-item"
-              onClick={() => {
-                setAddMenuOpen(false);
-                setQuickModal("manga");
-              }}
-            >
-              <BookOpen
-                size={16}
-                strokeWidth={ICON_STROKE}
-                aria-hidden="true"
-              />
-              <span className="floating-popover-item-meta">
-                <span>Add manga</span>
-                <span className="floating-popover-item-sub">
-                  Comic archive or image folder
-                </span>
-              </span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="floating-popover-item"
-              onClick={() => {
-                setAddMenuOpen(false);
-                setQuickModal("link");
-              }}
-            >
-              <Link2 size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              <span className="floating-popover-item-meta">
-                <span>Add a web link</span>
-                <span className="floating-popover-item-sub">
-                  Permitted video or chapter link
-                </span>
-              </span>
-            </button>
-          </div>,
-          document.body,
-        )}
-
-      {quickModal === "video" && (
-        <ImportVideoModal
-          onClose={() => setQuickModal(null)}
-          onImported={(res) => {
-            setQuickModal(null);
-            navigate(`/details/${res.mediaItem.id}`);
-          }}
-        />
-      )}
-
-      {quickModal === "manga" && (
-        <ImportMangaModal
-          onClose={() => setQuickModal(null)}
-          onImported={(res) => {
-            setQuickModal(null);
-            navigate(`/details/${res.mediaItem.id}`);
-          }}
-        />
-      )}
-
-      {quickModal === "link" && (
-        <AddAuthorizedSourceModal
-          onClose={() => setQuickModal(null)}
-          onAdded={(res) => {
-            setQuickModal(null);
-            navigate(`/details/${res.mediaItem.id}`);
-          }}
-        />
-      )}
     </div>
   );
 };

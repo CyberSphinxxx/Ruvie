@@ -1,4 +1,5 @@
-import { APP_VERSION } from '../../features/updates/releases';
+import { isIncognito } from "../../lib/privacy";
+import { APP_VERSION } from "../../features/updates/releases";
 import {
   searchBrowserNovels,
   listBrowserNovels,
@@ -16,13 +17,27 @@ import {
   type MoodDefinition,
   type PlatformAdapter,
   PlatformError,
-} from '../contracts';
+} from "../contracts";
 import {
   convertClientAssFallbackToVtt,
   convertClientSrtFallbackToVtt,
-} from '../../features/player/subtitleEngine';
-import { hasLivePreview, getPreviewCatalog, previewCatalog, previewDetails, previewSaveEntry, previewLibrary,
-  previewGetEntry, previewRemoveEntry, previewPrepareStream, previewStreamOptions, previewMovieCollection, previewSaveProgress, previewGetProgress, previewContinueWatching } from './catalogPreview';
+} from "../../features/player/subtitleEngine";
+import {
+  hasLivePreview,
+  getPreviewCatalog,
+  previewCatalog,
+  previewDetails,
+  previewSaveEntry,
+  previewLibrary,
+  previewGetEntry,
+  previewRemoveEntry,
+  previewPrepareStream,
+  previewStreamOptions,
+  previewMovieCollection,
+  previewSaveProgress,
+  previewGetProgress,
+  previewContinueWatching,
+} from "./catalogPreview";
 
 function unsupported(feature: string): never {
   throw new PlatformError({
@@ -66,26 +81,26 @@ const STATIC_MOODS: MoodDefinition[] = [
     tmdbTvGenreIds: [18, 10765, 99],
   },
   {
-    id: 'romantic',
-    label: 'Romantic',
-    description: 'Filtered by Romance & Drama genres',
-    genres: ['Romance', 'Drama'],
+    id: "romantic",
+    label: "Romantic",
+    description: "Filtered by Romance & Drama genres",
+    genres: ["Romance", "Drama"],
     tmdbMovieGenreIds: [10749, 18],
     tmdbTvGenreIds: [18],
   },
   {
-    id: 'spooky',
-    label: 'Late Night Chills',
-    description: 'Filtered by Horror, Mystery & Supernatural genres',
-    genres: ['Horror', 'Mystery', 'Supernatural'],
+    id: "spooky",
+    label: "Late Night Chills",
+    description: "Filtered by Horror, Mystery & Supernatural genres",
+    genres: ["Horror", "Mystery", "Supernatural"],
     tmdbMovieGenreIds: [27, 9648],
     tmdbTvGenreIds: [9648],
   },
   {
-    id: 'fantasy',
-    label: 'Escapist Fantasy',
-    description: 'Filtered by Fantasy & Adventure genres',
-    genres: ['Fantasy', 'Sci-Fi & Fantasy', 'Adventure'],
+    id: "fantasy",
+    label: "Escapist Fantasy",
+    description: "Filtered by Fantasy & Adventure genres",
+    genres: ["Fantasy", "Sci-Fi & Fantasy", "Adventure"],
     tmdbMovieGenreIds: [14, 12],
     tmdbTvGenreIds: [10765, 10759],
   },
@@ -216,6 +231,14 @@ export const browserPlatformAdapter: PlatformAdapter = {
     unsupported("Scoped local video playback");
   },
   async saveWatchProgress(params) {
+    if (isIncognito())
+      return {
+        ...params,
+        id: "",
+        episodeId: params.episodeId ?? null,
+        completed: params.completed ?? false,
+        updatedAt: new Date().toISOString(),
+      };
     if (hasLivePreview() || (await getPreviewCatalog()))
       return previewSaveProgress(params);
     unsupported("SQLite watch progress persistence");
@@ -243,9 +266,10 @@ export const browserPlatformAdapter: PlatformAdapter = {
     return [];
   },
   async convertSubtitleText(formatHint: string, rawText: string) {
-    const ext = formatHint.trim().replace(/^\./, '').toLowerCase();
-    if (ext === 'vtt') return rawText;
-    if (ext === 'ass' || ext === 'ssa') return convertClientAssFallbackToVtt(rawText);
+    const ext = formatHint.trim().replace(/^\./, "").toLowerCase();
+    if (ext === "vtt") return rawText;
+    if (ext === "ass" || ext === "ssa")
+      return convertClientAssFallbackToVtt(rawText);
     return convertClientSrtFallbackToVtt(rawText);
   },
   async savePngExport() {
@@ -254,7 +278,9 @@ export const browserPlatformAdapter: PlatformAdapter = {
   async setAlwaysOnTop() {
     // No-op in browser preview
   },
-  async downloadPlayerMedia() { unsupported("Automatic player downloads"); },
+  async downloadPlayerMedia() {
+    unsupported("Automatic player downloads");
+  },
   async enqueueDownload() {
     unsupported("Native background downloads");
   },

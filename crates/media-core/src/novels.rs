@@ -236,6 +236,9 @@ impl NovelService {
             ));
         }
         value.updated_at = now_utc_iso();
+        if self.db.get_settings()?.incognito_mode {
+            return Ok(value);
+        }
         self.db.conn().execute("INSERT INTO novel_progress (book_id,chapter_index,paragraph_index,font_size,line_height,updated_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(book_id) DO UPDATE SET chapter_index=excluded.chapter_index,paragraph_index=excluded.paragraph_index,font_size=excluded.font_size,line_height=excluded.line_height,updated_at=excluded.updated_at",params![value.book_id,value.chapter_index,value.paragraph_index,value.font_size,value.line_height,value.updated_at])?;
         Ok(value)
     }

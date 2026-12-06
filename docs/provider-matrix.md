@@ -1,6 +1,6 @@
 # Ruvie Provider & Source Matrix (T02.2)
 
-**Last Updated:** 2026-12-03 (+08:00)
+**Last Updated:** 2026-12-06 (+08:00)
 
 ## 1. Metadata Providers (Catalog Information Only — Never Imply Streaming Rights)
 
@@ -18,7 +18,14 @@
 | `local_cbz`, `local_manga_dir` | `local_file` | Allowed (scoped page tokens) | N/A (already local) | Zip Slip/traversal/symlink/bomb/page-count/size guards, natural page ordering. |
 | `authorized_https_video`, `authorized_https_hls`, `authorized_https_chapter` | `authorized_https` | Only when `allow_play = 1` & user confirms rights | Only when `allow_download = 1` & user confirms rights | Production HTTPS-only, DNS + literal private/loopback/link-local IP rejection (SSRF guard), per-hop redirect validation (max 5), cross-origin credential stripping, MIME/size checks, rejects DRM/encrypted HLS. |
 
-## 3. Excluded / Prohibited Providers
-VidSrc is separately supported as a user-initiated online movie/TV embed session at `https://vidsrc.sh`, with `https://vidsrc.to` as a manual alternate. It is not a `sources` entry and cannot be queued for offline download. Main-server progress is accepted only after exact sender/origin/title/episode validation. See [research and implementation](streaming-research.md).
+## 3. Online playback and reading adapters
 
-Unlicensed anime/manga scrapers, commercial movie stream extractors, DRM-protected streams, and generic proxy endpoints are explicitly excluded and rejected by design.
+VidSrc is supported as a user-initiated movie/TV embed at `https://vidsrc.sh`, with `https://vidsrc.to` as a manual alternate. The active player may queue its exposed direct video or clear HLS source. Main-server progress is accepted only after exact sender/origin/title/episode validation. See [streaming research](streaming-research.md) and [player downloads](player-downloads.md).
+
+| Adapter | Online content | Offline behavior |
+| --- | --- | --- |
+| HiAnime / Zoko | Anime title/episode matching, MAL/AniList mapping, sub/dub, subtitle tracks | Original direct URL submitted to the native video queue |
+| MangaKatana | Manga titles, chapters, raster page images | Verified per-chapter image blobs in device IndexedDB |
+| AllNovelFull / NovelFire | Novel titles, chapter index, sanitized text | Per-chapter paragraphs in device IndexedDB; text export |
+
+These adapters use Ruvie's public-HTTPS native transport and opaque media proxy, not a remote proxy service. DRM, encrypted/live/byte-range HLS downloads, private-network requests, and browser-cookie extraction remain excluded. Availability varies by title and server. See [research and verification](yorumi-integration.md).

@@ -1,0 +1,439 @@
+.online-content-panel,
+.offline-reading {
+  margin-block: 32px;
+  scroll-margin-top: 96px;
+}
+.online-content-panel h2,
+.offline-reading h2,
+.statistics-page h2 {
+  font: 600 var(--type-section)/1.25 var(--font-display);
+  margin: 0 0 8px;
+}
+.content-list-tools,
+.content-player-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+}
+.content-list-tools > input {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 400px;
+}
+.content-list-tools > .select-root {
+  max-width: 360px;
+}
+.content-chapter-list {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+  max-height: 560px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.content-chapter-list > li {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border-hairline);
+  gap: 12px;
+  padding: 4px 8px;
+  min-height: 58px;
+}
+.content-chapter-list > li:hover {
+  background: var(--bg-surface);
+}
+.content-chapter-link {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 4px;
+  color: var(--text-primary);
+  text-decoration: none;
+  flex: 1;
+  min-width: 0;
+}
+.content-chapter-link > svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.content-chapter-link > span {
+  overflow-wrap: anywhere;
+}
+.content-chapter-link small {
+  display: block;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.anime-stage video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 75vh;
+  background: var(--bg-stage);
+}
+.content-player-actions .select-root {
+  min-width: 130px;
+}
+.incognito-badge {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-secondary);
+  padding: 6px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--r-sm);
+  font-size: var(--type-caption);
+}
+.persistent-playback.is-mini {
+  position: fixed;
+  width: min(420px, calc(100vw - 32px));
+  right: 24px;
+  bottom: 24px;
+  z-index: 150;
+  border: 1px solid var(--border-control);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+.mini-player-heading {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: var(--type-label);
+}
+.mini-player-heading > span {
+  margin-right: auto;
+}
+.persistent-playback.is-mini .page-header,
+.persistent-playback.is-mini .stream-screen > *,
+.persistent-playback.is-mini .content-watch > *,
+.persistent-playback.is-mini .player-page > * {
+  display: none;
+}
+.persistent-playback.is-mini .stream-screen > .stream-stage,
+.persistent-playback.is-mini .content-watch > .anime-stage,
+.persistent-playback.is-mini .player-page > .player-stage {
+  display: block;
+}
+.persistent-playback.is-mini .stream-screen,
+.persistent-playback.is-mini .anime-watch,
+.persistent-playback.is-mini .player-page {
+  margin: 0;
+  padding: 0;
+}
+.persistent-playback.is-mini .stream-stage {
+  border: 0;
+  border-radius: 0;
+  aspect-ratio: 16/9;
+  margin: 0;
+  min-height: 0;
+}
+.persistent-playback.is-mini video,
+.persistent-playback.is-mini iframe {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 16/9;
+}
+.stats-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--border-control);
+  margin: 32px 0;
+}
+.stats-summary > div {
+  padding: 24px;
+  border-right: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stats-summary > div:last-child {
+  border-right: 0;
+}
+.stats-summary svg {
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.stats-summary span,
+.stats-summary p {
+  font-size: var(--type-label);
+  color: var(--text-secondary);
+  margin: 0;
+}
+.stats-summary strong {
+  font: 600 clamp(2rem, 4vw, 3.5rem)/1.15 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.stats-summary strong small {
+  font: 400 var(--type-body) var(--font-sans);
+  color: var(--text-secondary);
+}
+.stats-activity {
+  padding: 24px 0;
+}
+.activity-chart {
+  display: flex;
+  gap: clamp(5px, 1.5vw, 24px);
+  height: 200px;
+  margin: 32px 0 50px;
+  align-items: end;
+  border-bottom: 1px solid var(--border-control);
+}
+.activity-column {
+  position: relative;
+  height: 100%;
+  flex: 1;
+  display: flex;
+  align-items: end;
+  background: linear-gradient(
+    to top,
+    var(--border-hairline) 1px,
+    transparent 1px
+  );
+  background-size: 100% 25%;
+}
+.activity-column > span {
+  display: block;
+  background: var(--accent);
+  width: 100%;
+  max-width: 48px;
+  margin-inline: auto;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  min-height: 2px;
+}
+.activity-column > small {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.stats-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+  padding-top: 32px;
+  border-top: 1px solid var(--border-control);
+}
+.stats-details h2 small {
+  font: 400 var(--type-label) var(--font-sans);
+  color: var(--text-muted);
+  margin-left: 8px;
+}
+.stats-bars {
+  list-style: none;
+  margin: 24px 0;
+  padding: 0;
+}
+.stats-bars li {
+  margin-bottom: 20px;
+}
+.stats-bars li > div {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--type-label);
+  margin-bottom: 8px;
+}
+.stats-bars progress {
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  accent-color: var(--accent);
+}
+.stats-bars progress::-webkit-progress-bar {
+  background: var(--bg-raised);
+}
+.stats-bars progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.novel-preferences {
+  width: min(440px, calc(100vw - 32px));
+}
+.novel-preferences fieldset {
+  border: 0;
+  padding: 0;
+  margin: 24px 0;
+  min-width: 0;
+}
+.novel-preferences legend {
+  font-size: var(--type-label);
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+}
+.preference-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.preference-options .btn {
+  flex: 1;
+  min-width: 75px;
+}
+.preference-options .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.novel-reader {
+  font-family: var(--novel-font-family, var(--font-reading));
+  color: var(--novel-ink, var(--text-primary));
+  background: var(--novel-paper, var(--bg-canvas));
+}
+.novel-reader .novel-prose {
+  max-width: var(--novel-width, 740px);
+  font-family: var(--novel-font-family, var(--font-reading));
+  color: inherit;
+}
+@media (max-width: 900px) {
+  .stats-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stats-summary > div:nth-child(2) {
+    border-right: 0;
+  }
+  .stats-summary > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border-hairline);
+  }
+}
+@media (max-width: 600px) {
+  .stats-summary > div {
+    padding: 18px 12px;
+  }
+  .stats-details {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .activity-chart {
+    gap: 8px;
+  }
+  .content-list-tools > .select-root {
+    max-width: 100%;
+  }
+  .persistent-playback.is-mini {
+    right: 16px;
+    bottom: 16px;
+  }
+  .online-content-panel .section-header {
+    flex-wrap: wrap;
+  }
+}
+
+.novel-reader[data-reader-theme="dark"] {
+  --bg-canvas: #18181b;
+  --bg-surface: #242428;
+  --bg-raised: #303036;
+  --text-primary: #f1f1f3;
+  --text-secondary: #c0c0c8;
+  --text-muted: #a8a8b2;
+  --novel-paper: #18181b;
+  --novel-ink: #f1f1f3;
+}
+.novel-reader[data-reader-theme="sepia"] {
+  --bg-canvas: #eee2cd;
+  --bg-surface: #e4d5ba;
+  --bg-raised: #dac7a7;
+  --text-primary: #312b22;
+  --text-secondary: #51493b;
+  --text-muted: #655b4a;
+  --border-control: #a99a7f;
+  --novel-paper: #eee2cd;
+  --novel-ink: #312b22;
+}
+.novel-reader[data-reader-theme="midnight"] {
+  --bg-canvas: #0d1420;
+  --bg-surface: #172235;
+  --bg-raised: #22324b;
+  --text-primary: #e2e9f2;
+  --text-secondary: #b3c2d6;
+  --text-muted: #97aac3;
+  --novel-paper: #0d1420;
+  --novel-ink: #e2e9f2;
+}
+.novel-reader[data-reader-theme="oled"] {
+  --bg-canvas: #000;
+  --bg-surface: #111;
+  --bg-raised: #222;
+  --text-primary: #eee;
+  --text-secondary: #bbb;
+  --text-muted: #aaa;
+  --novel-paper: #000;
+  --novel-ink: #eee;
+}
+.novel-reader .novel-reader-top,
+.novel-reader .novel-reader-controls,
+.novel-reader .novel-reading-status,
+.novel-reader .novel-chapter-nav {
+  font-family: var(--font-sans);
+}
+.novel-dialog:has(.online-content-panel) {
+  width: min(960px, calc(100vw - 32px));
+}
+
+.novel-preferences {
+  padding: 28px;
+  font-family: var(--font-sans);
+}
+.novel-preferences h2 {
+  margin: 0 40px 8px 0;
+  font: 600 1.5rem/1.25 var(--font-display);
+}
+.novel-preferences .form-field {
+  margin-top: 24px;
+}
+.novel-preferences input[type="range"] {
+  accent-color: var(--accent);
+}
+.persistent-playback.is-mini .player-layout {
+  display: block;
+  padding: 0;
+}
+.persistent-playback.is-mini .player-layout > *:not(.player-main),
+.persistent-playback.is-mini .player-main > *:not(.player-stage) {
+  display: none;
+}
+.persistent-playback.is-mini .player-main {
+  width: 100%;
+}
+.persistent-playback.is-mini .player-stage {
+  min-height: 0;
+  height: auto;
+  aspect-ratio: 16/9;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.anime-episode-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.anime-episode-picker input {
+  width: 80px;
+}
+.novel-type-controls .btn {
+  padding: 0;
+  flex-shrink: 0;
+}
+.novel-type-controls svg {
+  flex-shrink: 0;
+}
+.third-party-notices {
+  margin-top: 24px;
+}
+.third-party-notices pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 var(--type-caption)/1.6 var(--font-mono);
+  color: var(--text-secondary);
+}

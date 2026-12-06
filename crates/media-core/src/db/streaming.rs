@@ -19,6 +19,39 @@ pub struct StreamDescriptor {
 }
 
 impl Database {
+    pub fn prepare_anime(&self, media_item_id: &str, episode: i32) -> CoreResult<StreamDescriptor> {
+        let details = self.get_media_details(media_item_id)?;
+        if details.item.kind != MediaKind::Anime || !(1..=9999).contains(&episode) {
+            return Err(CoreError::InvalidInput("Invalid anime episode".into()));
+        }
+        let episode_id = {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            let existing:Option<String>=tx.query_row("SELECT id FROM episodes WHERE media_item_id=?1 AND season_number=1 AND episode_number=?2 LIMIT 1",params![media_item_id,episode],|row|row.get(0)).optional()?;
+            let id = existing.unwrap_or_else(|| format!("anime:{media_item_id}:{episode}"));
+            let now = now_utc_iso();
+            tx.execute("INSERT OR IGNORE INTO episodes (id,media_item_id,season_number,episode_number,display_label,sort_order,created_at,updated_at) VALUES (?1,?2,1,?3,?4,?3,?5,?5)",params![id,media_item_id,episode,format!("Episode {episode}"),now])?;
+            tx.execute("INSERT OR REPLACE INTO stream_sessions (media_item_id,episode_key,season_number,episode_number) VALUES (?1,?2,1,?3)",params![media_item_id,id,episode])?;
+            tx.commit()?;
+            id
+        };
+        let resume = self
+            .get_watch_progress(media_item_id, Some(&episode_id))?
+            .filter(|progress| !progress.completed)
+            .map(|progress| progress.position_seconds)
+            .unwrap_or(0.0);
+        Ok(StreamDescriptor {
+            media_item_id: media_item_id.into(),
+            title: details.item.title,
+            media_type: "anime".into(),
+            tmdb_id: String::new(),
+            season: Some(1),
+            episode: Some(episode),
+            episode_id: Some(episode_id),
+            resume_position_seconds: resume,
+        })
+    }
+
     /// Resolve IDs from the catalog, never from arbitrary remote URLs. Embeds are
     /// sessions rather than downloadable sources: the local/HLS engine stays separate.
     pub fn prepare_stream(
@@ -136,6 +169,29 @@ mod tests {
     }
 
     #[test]
+    fn anime_resume_and_downloads_share_the_same_episode_identity() {
+        let db = Database::open_in_memory().unwrap();
+        let id = seed(&db, MediaKind::Anime, "anime", "154587");
+        let descriptor = db.prepare_anime(&id, 3).unwrap();
+        db.save_watch_progress(
+            &id,
+            descriptor.episode_id.as_deref(),
+            150.0,
+            1500.0,
+            Some(false),
+        )
+        .unwrap();
+        let reopened = db.prepare_anime(&id, 3).unwrap();
+        assert_eq!(reopened.episode_id, descriptor.episode_id);
+        assert_eq!(reopened.resume_position_seconds, 150.0);
+        assert_eq!(
+            db.list_continue_watching(10).unwrap()[0].stream_path,
+            Some(format!("/anime/watch/{id}?episode=3"))
+        );
+        assert!(db.prepare_anime(&id, 0).is_err());
+    }
+
+    #[test]
     fn tv_sessions_are_idempotent_and_resume_the_exact_episode_after_restart() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("stream.db");
@@ -227,7 +283,7 @@ mod tests {
             .unwrap();
         drop(db);
         let db = Database::open(path).unwrap();
-        assert_eq!(db.schema_version(), 5);
+        assert_eq!(db.schema_version(), 6);
         let restored = db.get_library_entry(&id).unwrap().unwrap();
         assert_eq!(restored.notes, original.notes);
         assert_eq!(restored.user_rating, Some(9.0));

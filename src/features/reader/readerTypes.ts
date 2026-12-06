@@ -6,13 +6,14 @@ import type {
   ReaderFitMode,
   ReaderMode,
   ReaderSeriesPrefs,
-} from '../../platform';
+} from "../../platform";
 
-export type NormalizedReaderMode = 'paged' | 'double' | 'webtoon' | 'webtoon_gaps';
+export type NormalizedReaderMode =
+  "paged" | "paged_vertical" | "double" | "webtoon" | "webtoon_gaps";
 
 export interface EffectiveReaderConfig {
   mode: NormalizedReaderMode;
-  direction: 'ltr' | 'rtl';
+  direction: "ltr" | "rtl";
   fitMode: ReaderFitMode;
   sidePadding: number;
   cropBorders: boolean;
@@ -35,22 +36,26 @@ export const DEFAULT_COLOR_FILTER: ReaderColorFilter = {
   saturation: 100,
 };
 
-export function normalizeReaderMode(mode: string | null | undefined): NormalizedReaderMode {
+export function normalizeReaderMode(
+  mode: string | null | undefined,
+): NormalizedReaderMode {
   switch (mode) {
-    case 'double':
-      return 'double';
-    case 'vertical':
-    case 'webtoon':
-      return 'webtoon';
-    case 'webtoon_gaps':
-      return 'webtoon_gaps';
+    case "paged_vertical":
+      return "paged_vertical";
+    case "double":
+      return "double";
+    case "vertical":
+    case "webtoon":
+      return "webtoon";
+    case "webtoon_gaps":
+      return "webtoon_gaps";
     default:
-      return 'paged';
+      return "paged";
   }
 }
 
 export function isWebtoonMode(mode: NormalizedReaderMode): boolean {
-  return mode === 'webtoon' || mode === 'webtoon_gaps';
+  return mode === "webtoon" || mode === "webtoon_gaps";
 }
 
 export function resolveEffectiveReaderConfig(
@@ -60,36 +65,53 @@ export function resolveEffectiveReaderConfig(
 ): EffectiveReaderConfig {
   const defaultDirection =
     seriesPrefs?.readingDirection ??
-    (comicInfoRtl === true ? 'rtl' : comicInfoRtl === false ? 'ltr' : null) ??
+    (comicInfoRtl === true ? "rtl" : comicInfoRtl === false ? "ltr" : null) ??
     settings.readerDirection ??
-    'ltr';
+    "ltr";
   return {
     mode: normalizeReaderMode(seriesPrefs?.readingMode ?? settings.readerMode),
     direction: defaultDirection,
-    fitMode: seriesPrefs?.fitMode ?? settings.readerFitMode ?? 'fit_width',
-    sidePadding: Math.max(0, Math.min(45, seriesPrefs?.sidePadding ?? settings.readerSidePadding ?? 15)),
-    cropBorders: seriesPrefs?.cropBorders ?? settings.readerCropBorders ?? false,
+    fitMode: seriesPrefs?.fitMode ?? settings.readerFitMode ?? "fit_width",
+    sidePadding: Math.max(
+      0,
+      Math.min(
+        45,
+        seriesPrefs?.sidePadding ?? settings.readerSidePadding ?? 15,
+      ),
+    ),
+    cropBorders:
+      seriesPrefs?.cropBorders ?? settings.readerCropBorders ?? false,
     doublePageOffset: seriesPrefs?.doublePageOffset ?? false,
-    splitTallImages: seriesPrefs?.splitTallImages ?? settings.readerSplitTallImages ?? true,
+    splitTallImages:
+      seriesPrefs?.splitTallImages ?? settings.readerSplitTallImages ?? true,
     preloadPages: Math.max(1, Math.min(10, settings.readerPreloadPages ?? 4)),
     showPageNumber: settings.readerShowPageNumber ?? true,
     skipReadChapters: settings.readerSkipReadChapters ?? false,
-    backgroundMode: seriesPrefs?.backgroundMode ?? settings.readerBackground ?? 'theme',
+    backgroundMode:
+      seriesPrefs?.backgroundMode ?? settings.readerBackground ?? "theme",
     colorFilter: seriesPrefs?.colorFilter ?? { ...DEFAULT_COLOR_FILTER },
   };
 }
 
-export function buildReaderFilterCss(filter: ReaderColorFilter): string | undefined {
+export function buildReaderFilterCss(
+  filter: ReaderColorFilter,
+): string | undefined {
   if (!filter.enabled) return undefined;
   const parts: string[] = [];
-  const brightness = Math.max(0.2, 1 - Math.max(0, Math.min(80, filter.dimmer)) / 100);
-  if (Math.abs(brightness - 1) > 0.01) parts.push(`brightness(${brightness.toFixed(2)})`);
-  if (filter.contrast !== 100) parts.push(`contrast(${Math.max(50, Math.min(180, filter.contrast))}%)`);
-  if (filter.saturation !== 100) parts.push(`saturate(${Math.max(0, Math.min(180, filter.saturation))}%)`);
+  const brightness = Math.max(
+    0.2,
+    1 - Math.max(0, Math.min(80, filter.dimmer)) / 100,
+  );
+  if (Math.abs(brightness - 1) > 0.01)
+    parts.push(`brightness(${brightness.toFixed(2)})`);
+  if (filter.contrast !== 100)
+    parts.push(`contrast(${Math.max(50, Math.min(180, filter.contrast))}%)`);
+  if (filter.saturation !== 100)
+    parts.push(`saturate(${Math.max(0, Math.min(180, filter.saturation))}%)`);
   if (filter.sepia > 0) parts.push(`sepia(${Math.min(100, filter.sepia)}%)`);
-  if (filter.grayscale) parts.push('grayscale(1)');
-  if (filter.invert) parts.push('invert(1)');
-  return parts.length > 0 ? parts.join(' ') : undefined;
+  if (filter.grayscale) parts.push("grayscale(1)");
+  if (filter.invert) parts.push("invert(1)");
+  return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
 export function resolveReaderCanvasBackground(
@@ -97,14 +119,14 @@ export function resolveReaderCanvasBackground(
   detectedEdgeColor?: string | null,
 ): string | undefined {
   switch (mode) {
-    case 'black':
-      return '#050507';
-    case 'gray':
-      return '#1d2027';
-    case 'white':
-      return '#f7f7f5';
-    case 'auto':
-      return detectedEdgeColor || '#050507';
+    case "black":
+      return "#050507";
+    case "gray":
+      return "#1d2027";
+    case "white":
+      return "#f7f7f5";
+    case "auto":
+      return detectedEdgeColor || "#050507";
     default:
       return undefined;
   }

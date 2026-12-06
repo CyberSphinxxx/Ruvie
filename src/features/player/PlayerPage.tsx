@@ -1,6 +1,15 @@
+import {usePresence} from '../discovery/presence';
+import { useAutoPictureInPicture } from "./useAutoPictureInPicture";
+import { useActivity } from "../statistics/activity";
 import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,10 +28,14 @@ import {
   SlidersHorizontal,
   Volume2,
   VolumeX,
-} from 'lucide-react';
-import { ICON_STROKE } from '../../components/Icons';
-import { Select } from '../../components/Select';
-import { formatDuration, humanizeError, sanitizeFilename } from '../../lib/humanize';
+} from "lucide-react";
+import { ICON_STROKE } from "../../components/Icons";
+import { Select } from "../../components/Select";
+import {
+  formatDuration,
+  humanizeError,
+  sanitizeFilename,
+} from "../../lib/humanize";
 import {
   type AppSettings,
   type MediaDetails,
@@ -30,20 +43,20 @@ import {
   type SkipSegment,
   type VideoBookmark,
   getPlatform,
-} from '../../platform';
+} from "../../platform";
 import {
   DEFAULT_PICTURE_SETTINGS,
   type LoadedSubtitleTrack,
   type PictureSettings,
   PlayerSettingsDrawer,
-} from './PlayerSettingsDrawer';
+} from "./PlayerSettingsDrawer";
 import {
   DEFAULT_AUDIO_PROCESSING,
   type PlayerAudioProcessingState,
   applyAudioProcessing,
   disposeAudioProcessing,
   resumeAudioProcessing,
-} from './audioEngine';
+} from "./audioEngine";
 import {
   DEFAULT_SUBTITLE_STYLE,
   type SubtitleCue,
@@ -53,27 +66,27 @@ import {
   formatOffsetLabel,
   getActiveCues,
   parseVttOrSrtCues,
-} from './subtitleEngine';
+} from "./subtitleEngine";
 
 interface PlayerPageProps {
   settings: AppSettings;
 }
 
 const SPEED_OPTIONS = [
-  { value: '0.5', label: '0.5×' },
-  { value: '0.75', label: '0.75×' },
-  { value: '1', label: '1.0×' },
-  { value: '1.25', label: '1.25×' },
-  { value: '1.5', label: '1.5×' },
-  { value: '2', label: '2.0×' },
+  { value: "0.5", label: "0.5×" },
+  { value: "0.75", label: "0.75×" },
+  { value: "1", label: "1.0×" },
+  { value: "1.25", label: "1.25×" },
+  { value: "1.5", label: "1.5×" },
+  { value: "2", label: "2.0×" },
 ];
 
 function friendlyStreamFormat(mimeType: string): string {
   const m = mimeType.toLowerCase();
-  if (m.includes('mp4')) return 'MP4';
-  if (m.includes('webm')) return 'WebM';
-  if (m.includes('mpegurl')) return 'Playlist stream';
-  return 'Video';
+  if (m.includes("mp4")) return "MP4";
+  if (m.includes("webm")) return "WebM";
+  if (m.includes("mpegurl")) return "Playlist stream";
+  return "Video";
 }
 
 export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
@@ -96,8 +109,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const fetchedTrackIdsRef = useRef<Set<string>>(new Set());
   const lastNonZeroVolumeRef = useRef<number>(0.5);
   const userSelectedTrackRef = useRef<boolean>(false);
-  const preferredSubLangRef = useRef<string>(settings.playerPreferredSubtitleLang ?? 'en');
-  preferredSubLangRef.current = settings.playerPreferredSubtitleLang ?? 'en';
+  const preferredSubLangRef = useRef<string>(
+    settings.playerPreferredSubtitleLang ?? "en",
+  );
+  preferredSubLangRef.current = settings.playerPreferredSubtitleLang ?? "en";
 
   const [descriptor, setDescriptor] = useState<PlaybackDescriptor | null>(null);
   const [details, setDetails] = useState<MediaDetails | null>(null);
@@ -105,20 +120,42 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const [error, setError] = useState<string | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  usePresence({identity:descriptor?.mediaItemId+':'+descriptor?.episodeId,title:details?.item.title??'',kind:'watching',state:`${descriptor?.episodeId?'Episode · ':''}${isPlaying?'Playing':'Paused'}`,cover:details?.item.posterUrl,active:Boolean(descriptor&&details),paused:!isPlaying});
+  const advancingAt = useRef(0);
+  const lastActivityPosition = useRef(0);
+  useAutoPictureInPicture(videoRef, settings.autoPictureInPicture ?? true);
+  useActivity({
+    mediaId: descriptor?.mediaItemId,
+    kind: details?.item.kind ?? "movie",
+    unitId: descriptor?.episodeId ?? undefined,
+    active: () => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.seeking) return false;
+      const previous = lastActivityPosition.current;
+      lastActivityPosition.current = video.currentTime;
+      if (video.currentTime !== previous) advancingAt.current = Date.now();
+      return Date.now() - advancingAt.current < 8000;
+    },
+  });
+
   const [isIdle, setIsIdle] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [playbackRate, setPlaybackRate] = useState(settings.defaultPlaybackSpeed || 1);
+  const [playbackRate, setPlaybackRate] = useState(
+    settings.defaultPlaybackSpeed || 1,
+  );
   const [rateOverridden, setRateOverridden] = useState(false);
   const [boost2x, setBoost2x] = useState(false);
 
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [tracks, setTracks] = useState<LoadedSubtitleTrack[]>([]);
-  const [primaryTrackId, setPrimaryTrackId] = useState('');
-  const [secondaryTrackId, setSecondaryTrackId] = useState('');
-  const [cuesByTrack, setCuesByTrack] = useState<Record<string, SubtitleCue[]>>({});
+  const [primaryTrackId, setPrimaryTrackId] = useState("");
+  const [secondaryTrackId, setSecondaryTrackId] = useState("");
+  const [cuesByTrack, setCuesByTrack] = useState<Record<string, SubtitleCue[]>>(
+    {},
+  );
   const [subtitleOffsetMs, setSubtitleOffsetMs] = useState(0);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleSettings>({
     ...DEFAULT_SUBTITLE_STYLE,
@@ -127,16 +164,31 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     bottomMarginPct: settings.playerSubtitleBottomMargin ?? 6,
   });
 
-  const [audioState, setAudioState] = useState<PlayerAudioProcessingState>(DEFAULT_AUDIO_PROCESSING);
-  const [picture, setPicture] = useState<PictureSettings>(DEFAULT_PICTURE_SETTINGS);
-  const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
-  const [sleepMode, setSleepMode] = useState<'off' | 'episode' | '15' | '30' | '60'>('off');
-  const [autoPlayNext, setAutoPlayNext] = useState(settings.playerAutoPlayNext ?? true);
-  const [quickSkipSeconds, setQuickSkipSeconds] = useState(settings.playerQuickSkipSeconds ?? 85);
+  const [audioState, setAudioState] = useState<PlayerAudioProcessingState>(
+    DEFAULT_AUDIO_PROCESSING,
+  );
+  const [picture, setPicture] = useState<PictureSettings>(
+    DEFAULT_PICTURE_SETTINGS,
+  );
+  const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({
+    a: null,
+    b: null,
+  });
+  const [sleepMode, setSleepMode] = useState<
+    "off" | "episode" | "15" | "30" | "60"
+  >("off");
+  const [autoPlayNext, setAutoPlayNext] = useState(
+    settings.playerAutoPlayNext ?? true,
+  );
+  const [quickSkipSeconds, setQuickSkipSeconds] = useState(
+    settings.playerQuickSkipSeconds ?? 85,
+  );
 
   const [skipSegments, setSkipSegments] = useState<SkipSegment[]>([]);
   const [bookmarks, setBookmarks] = useState<VideoBookmark[]>([]);
-  const [railTab, setRailTab] = useState<'episodes' | 'chapters' | 'bookmarks'>('episodes');
+  const [railTab, setRailTab] = useState<"episodes" | "chapters" | "bookmarks">(
+    "episodes",
+  );
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
@@ -165,8 +217,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
   useEffect(() => {
     return () => {
-      if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
-      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      if (osdTimerRef.current !== null)
+        window.clearTimeout(osdTimerRef.current);
+      if (idleTimerRef.current !== null)
+        window.clearTimeout(idleTimerRef.current);
     };
   }, []);
 
@@ -183,7 +237,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       ...prev,
       fontSizePct: settings.playerSubtitleFontSize ?? prev.fontSizePct,
       bgOpacityPct: settings.playerSubtitleBgOpacity ?? prev.bgOpacityPct,
-      bottomMarginPct: settings.playerSubtitleBottomMargin ?? prev.bottomMarginPct,
+      bottomMarginPct:
+        settings.playerSubtitleBottomMargin ?? prev.bottomMarginPct,
     }));
   }, [
     settings.playerAutoPlayNext,
@@ -197,8 +252,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     const syncFullscreen = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () =>
+      document.removeEventListener("fullscreenchange", syncFullscreen);
   }, []);
 
   const alwaysOnTopRef = useRef(alwaysOnTop);
@@ -207,9 +263,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   // Cleanup alwaysOnTop, audio graph, and Alt-Tab boost cleanly on unmount/blur
   useEffect(() => {
     const onBlur = () => setBoost2x(false);
-    window.addEventListener('blur', onBlur);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener("blur", onBlur);
       disposeAudioProcessing(activeAudioVideoRef.current);
       activeAudioVideoRef.current = null;
       if (alwaysOnTopRef.current && platform.supportsNativeFeatures) {
@@ -249,13 +305,20 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const flushProgress = useCallback(
     async (force = false) => {
       const desc = descriptorRef.current;
-      if (!desc || !platform.supportsNativeFeatures || !hasResumedMetadataRef.current) return;
+      if (
+        !desc ||
+        !platform.supportsNativeFeatures ||
+        !hasResumedMetadataRef.current
+      )
+        return;
       const now = Date.now();
       if (!force && now - lastSavedAtRef.current < 5000) return;
       lastSavedAtRef.current = now;
       const vid = videoRef.current;
       const rawPos =
-        vid && Number.isFinite(vid.currentTime) ? vid.currentTime : currentTimeRef.current;
+        vid && Number.isFinite(vid.currentTime)
+          ? vid.currentTime
+          : currentTimeRef.current;
       const rawDur =
         vid && Number.isFinite(vid.duration) && vid.duration > 0
           ? vid.duration
@@ -294,8 +357,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       setDescriptor(null);
       setDetails(null);
       setTracks([]);
-      setPrimaryTrackId('');
-      setSecondaryTrackId('');
+      setPrimaryTrackId("");
+      setSecondaryTrackId("");
       setBookmarks([]);
       setIsPlaying(false);
       setCurrentTime(0);
@@ -312,26 +375,32 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         if (cancelled) return;
         const [det, bms] = await Promise.all([
           platform.getMediaDetails(desc.mediaItemId),
-          platform.listVideoBookmarks(desc.mediaItemId, desc.episodeId).catch(() => []),
+          platform
+            .listVideoBookmarks(desc.mediaItemId, desc.episodeId)
+            .catch(() => []),
         ]);
         if (cancelled) return;
 
         const preferredLang = preferredSubLangRef.current.toLowerCase();
-        const loadedTracks: LoadedSubtitleTrack[] = desc.subtitles.map((t) => ({ ...t }));
+        const loadedTracks: LoadedSubtitleTrack[] = desc.subtitles.map((t) => ({
+          ...t,
+        }));
         const preferred =
-          loadedTracks.find((t) => t.language.toLowerCase() === preferredLang) ?? loadedTracks[0];
+          loadedTracks.find(
+            (t) => t.language.toLowerCase() === preferredLang,
+          ) ?? loadedTracks[0];
 
         durationRef.current = desc.durationSeconds;
         setDescriptor(desc);
         setDuration(desc.durationSeconds);
         setTracks(loadedTracks);
-        setPrimaryTrackId(preferred?.id ?? '');
-        setSecondaryTrackId('');
+        setPrimaryTrackId(preferred?.id ?? "");
+        setSecondaryTrackId("");
         setDetails(det);
         setBookmarks(bms);
 
         if ((desc.chapters?.length ?? 0) > 0 && det.episodes.length === 0) {
-          setRailTab('chapters');
+          setRailTab("chapters");
         }
       } catch (err) {
         if (!cancelled) setError(humanizeError(err).message);
@@ -349,8 +418,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   // Apply preferred subtitle language if settings load asynchronously after playback starts
   useEffect(() => {
     if (userSelectedTrackRef.current || tracks.length === 0) return;
-    const preferredLang = (settings.playerPreferredSubtitleLang ?? 'en').toLowerCase();
-    const match = tracks.find((t) => t.language.toLowerCase() === preferredLang);
+    const preferredLang = (
+      settings.playerPreferredSubtitleLang ?? "en"
+    ).toLowerCase();
+    const match = tracks.find(
+      (t) => t.language.toLowerCase() === preferredLang,
+    );
     if (match && match.id !== primaryTrackId) {
       setPrimaryTrackId(match.id);
     }
@@ -366,13 +439,16 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       if (!track || track.isDropped) continue;
       fetchedTrackIdsRef.current.add(id);
       fetch(track.mediaUrl)
-        .then((res) => (res.ok ? res.text() : ''))
+        .then((res) => (res.ok ? res.text() : ""))
         .then((text) => {
           if (cancelled || !text) {
             fetchedTrackIdsRef.current.delete(id);
             return;
           }
-          setCuesByTrack((prev) => ({ ...prev, [id]: parseVttOrSrtCues(text) }));
+          setCuesByTrack((prev) => ({
+            ...prev,
+            [id]: parseVttOrSrtCues(text),
+          }));
         })
         .catch(() => {
           fetchedTrackIdsRef.current.delete(id);
@@ -385,7 +461,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
   // Fetch skip segments (chapter heuristics + opt-in AniSkip) once duration is known
   useEffect(() => {
-    if (!descriptor || duration <= 0 || !platform.supportsNativeFeatures) return;
+    if (!descriptor || duration <= 0 || !platform.supportsNativeFeatures)
+      return;
     let cancelled = false;
     platform
       .getPlaybackSkipSegments(descriptor.sourceId, duration)
@@ -423,7 +500,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       }
       hasResumedMetadataRef.current = true;
       for (let i = 0; i < vid.textTracks.length; i += 1) {
-        vid.textTracks[i].mode = 'disabled';
+        vid.textTracks[i].mode = "disabled";
       }
     };
 
@@ -433,10 +510,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       setDuration(nextDur);
       applyResume();
     };
-    vid.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
+    vid.addEventListener("loadedmetadata", onLoadedMeta, { once: true });
 
     if (attachedIsHls) {
-      import('hls.js')
+      import("hls.js")
         .then(({ default: Hls }) => {
           if (cancelled) return;
           if (Hls.isSupported()) {
@@ -446,31 +523,37 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             let mediaRetries = 0;
             hls.on(Hls.Events.ERROR, (_evt, data) => {
               if (!data.fatal) return;
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 2) {
+              if (
+                data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                networkRetries < 2
+              ) {
                 networkRetries += 1;
                 hls.startLoad();
                 return;
               }
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+              if (
+                data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+                mediaRetries < 2
+              ) {
                 mediaRetries += 1;
                 hls.recoverMediaError();
                 return;
               }
               hls.destroy();
               setError(
-                'This video stream could not be played. Check that all video files are present and unencrypted.',
+                "This video stream could not be played. Check that all video files are present and unencrypted.",
               );
             });
             hls.loadSource(attachedStreamUrl);
             hls.attachMedia(vid);
-          } else if (vid.canPlayType('application/vnd.apple.mpegurl')) {
+          } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
             vid.src = attachedStreamUrl;
           } else {
-            setError('This streaming format is not supported on this system.');
+            setError("This streaming format is not supported on this system.");
           }
         })
         .catch(() => {
-          if (!cancelled) setError('Could not start the stream player.');
+          if (!cancelled) setError("Could not start the stream player.");
         });
     } else {
       vid.src = attachedStreamUrl;
@@ -479,14 +562,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
     return () => {
       cancelled = true;
-      vid.removeEventListener('loadedmetadata', onLoadedMeta);
+      vid.removeEventListener("loadedmetadata", onLoadedMeta);
       disposeAudioProcessing(vid);
       if (activeAudioVideoRef.current === vid) {
         activeAudioVideoRef.current = null;
       }
       if (hlsInstance) hlsInstance.destroy();
       vid.pause();
-      vid.removeAttribute('src');
+      vid.removeAttribute("src");
       vid.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -498,7 +581,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     const vid = videoRef.current;
     if (!vid) return;
     for (let i = 0; i < vid.textTracks.length; i += 1) {
-      vid.textTracks[i].mode = 'disabled';
+      vid.textTracks[i].mode = "disabled";
     }
   }, [loading, tracks, captionsEnabled]);
 
@@ -520,14 +603,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
   // Sleep countdown timer (15 / 30 / 60 minutes)
   useEffect(() => {
-    if (sleepMode === 'off' || sleepMode === 'episode') return;
+    if (sleepMode === "off" || sleepMode === "episode") return;
     const ms = Number(sleepMode) * 60 * 1000;
     const timer = window.setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
         videoRef.current.pause();
       }
-      setSleepMode('off');
-      showOsd('Sleep timer paused playback');
+      setSleepMode("off");
+      showOsd("Sleep timer paused playback");
     }, ms);
     return () => window.clearTimeout(timer);
   }, [sleepMode, showOsd]);
@@ -541,15 +624,15 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       previewVideoRef.current = null;
       return;
     }
-    const pv = document.createElement('video');
+    const pv = document.createElement("video");
     pv.muted = true;
-    pv.preload = 'metadata';
-    pv.crossOrigin = 'anonymous';
+    pv.preload = "metadata";
+    pv.crossOrigin = "anonymous";
     pv.src = previewStreamUrl;
     previewVideoRef.current = pv;
     return () => {
       pv.onseeked = null;
-      pv.removeAttribute('src');
+      pv.removeAttribute("src");
       pv.load();
       previewVideoRef.current = null;
     };
@@ -564,13 +647,13 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
     const capture = () => {
       try {
-        const canvas = document.createElement('canvas');
+        const canvas = document.createElement("canvas");
         canvas.width = 160;
         canvas.height = 90;
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext("2d");
         if (!ctx) return;
         ctx.drawImage(pv, 0, 0, 160, 90);
-        setHoverThumbUrl(canvas.toDataURL('image/jpeg', 0.7));
+        setHoverThumbUrl(canvas.toDataURL("image/jpeg", 0.7));
       } catch {
         // Ignore if frame not decoded yet or CORS blocked
       }
@@ -624,7 +707,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const activeSkipSegment = useMemo(() => {
     return (
       skipSegments.find(
-        (s) => currentTime >= s.startSeconds && currentTime < s.endSeconds - 1.5,
+        (s) =>
+          currentTime >= s.startSeconds && currentTime < s.endSeconds - 1.5,
       ) ?? null
     );
   }, [skipSegments, currentTime]);
@@ -636,30 +720,40 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       resumeAudioProcessing(vid);
       void vid
         .play()
-        .catch(() => setError('Video could not start playing. Check your audio output or file format.'));
+        .catch(() =>
+          setError(
+            "Video could not start playing. Check your audio output or file format.",
+          ),
+        );
     } else {
       vid.pause();
     }
   }, []);
 
-  const seekTo = useCallback((target: number) => {
-    const vid = videoRef.current;
-    if (!vid) return;
-    setUpNextCountdown(null);
-    const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : duration;
-    if (!Number.isFinite(maxDur) || maxDur <= 0) return;
-    const clamped = Math.max(0, Math.min(maxDur, target));
-    vid.currentTime = clamped;
-    currentTimeRef.current = clamped;
-    setCurrentTime(clamped);
-  }, [duration]);
+  const seekTo = useCallback(
+    (target: number) => {
+      const vid = videoRef.current;
+      if (!vid) return;
+      setUpNextCountdown(null);
+      const maxDur =
+        Number.isFinite(vid.duration) && vid.duration > 0
+          ? vid.duration
+          : duration;
+      if (!Number.isFinite(maxDur) || maxDur <= 0) return;
+      const clamped = Math.max(0, Math.min(maxDur, target));
+      vid.currentTime = clamped;
+      currentTimeRef.current = clamped;
+      setCurrentTime(clamped);
+    },
+    [duration],
+  );
 
   const seekBy = useCallback(
     (delta: number) => {
       const vid = videoRef.current;
       if (!vid) return;
       seekTo((vid.currentTime || 0) + delta);
-      showOsd(`${delta > 0 ? '+' : ''}${Math.round(delta)}s`);
+      showOsd(`${delta > 0 ? "+" : ""}${Math.round(delta)}s`);
     },
     [seekTo, showOsd],
   );
@@ -671,7 +765,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       if (!vid.paused) vid.pause();
       const step = 1 / 30;
       seekTo((vid.currentTime || 0) + direction * step);
-      showOsd(direction > 0 ? 'Frame +1' : 'Frame -1');
+      showOsd(direction > 0 ? "Frame +1" : "Frame -1");
     },
     [seekTo, showOsd],
   );
@@ -686,7 +780,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         else break;
       }
       const curChapter = chs[curIdx];
-      if (delta === -1 && curChapter && currentTime - curChapter.startSeconds > 3.0) {
+      if (
+        delta === -1 &&
+        curChapter &&
+        currentTime - curChapter.startSeconds > 3.0
+      ) {
         seekTo(curChapter.startSeconds);
         showOsd(curChapter.title);
         return;
@@ -723,25 +821,25 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
-      } else if (typeof vid.requestPictureInPicture === 'function') {
+      } else if (typeof vid.requestPictureInPicture === "function") {
         await vid.requestPictureInPicture();
       }
     } catch {
-      showOsd('Picture-in-Picture is unavailable');
+      showOsd("Picture-in-Picture is unavailable");
     }
   }, [showOsd]);
 
   const handleCaptureScreenshot = useCallback(async () => {
     const vid = videoRef.current;
     if (!vid || !vid.videoWidth || !vid.videoHeight) {
-      showOsd('Start video playback to capture a frame');
+      showOsd("Start video playback to capture a frame");
       return;
     }
     try {
-      const canvas = document.createElement('canvas');
+      const canvas = document.createElement("canvas");
       canvas.width = vid.videoWidth;
       canvas.height = vid.videoHeight;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
 
@@ -749,26 +847,41 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       if (captionsEnabled) {
         const fontSize = Math.max(18, Math.round(canvas.height * 0.045));
         ctx.font = `600 ${fontSize}px sans-serif`;
-        ctx.textAlign = 'center';
+        ctx.textAlign = "center";
         ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-        ctx.fillStyle = subtitleStyle.textColor || '#ffffff';
+        ctx.strokeStyle = "rgba(0,0,0,0.85)";
+        ctx.fillStyle = subtitleStyle.textColor || "#ffffff";
 
         if (primaryTrackId) {
-          const cues = getActiveCues(cuesByTrack[primaryTrackId] ?? [], vid.currentTime, subtitleOffsetMs);
+          const cues = getActiveCues(
+            cuesByTrack[primaryTrackId] ?? [],
+            vid.currentTime,
+            subtitleOffsetMs,
+          );
           if (cues.length > 0) {
-            const lines = cues.map((c) => c.text).join('\n').split('\n');
+            const lines = cues
+              .map((c) => c.text)
+              .join("\n")
+              .split("\n");
             lines.forEach((ln, i) => {
-              const y = canvas.height - 40 - (lines.length - 1 - i) * (fontSize + 6);
+              const y =
+                canvas.height - 40 - (lines.length - 1 - i) * (fontSize + 6);
               ctx.strokeText(ln, canvas.width / 2, y);
               ctx.fillText(ln, canvas.width / 2, y);
             });
           }
         }
         if (secondaryTrackId && secondaryTrackId !== primaryTrackId) {
-          const topCues = getActiveCues(cuesByTrack[secondaryTrackId] ?? [], vid.currentTime, subtitleOffsetMs);
+          const topCues = getActiveCues(
+            cuesByTrack[secondaryTrackId] ?? [],
+            vid.currentTime,
+            subtitleOffsetMs,
+          );
           if (topCues.length > 0) {
-            const lines = topCues.map((c) => c.text).join('\n').split('\n');
+            const lines = topCues
+              .map((c) => c.text)
+              .join("\n")
+              .split("\n");
             lines.forEach((ln, i) => {
               const y = 36 + fontSize + i * (fontSize + 6);
               ctx.strokeText(ln, canvas.width / 2, y);
@@ -778,28 +891,33 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         }
       }
 
-      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+      const blob = await new Promise<Blob | null>((res) =>
+        canvas.toBlob(res, "image/png"),
+      );
       if (!blob) return;
-      const baseName = sanitizeFilename(details?.item.title ?? 'ruvie-frame', 'ruvie-frame');
+      const baseName = sanitizeFilename(
+        details?.item.title ?? "ruvie-frame",
+        "ruvie-frame",
+      );
       const suggestedName = `${baseName}-${Math.floor(vid.currentTime)}s.png`;
       if (platform.supportsNativeFeatures) {
         const bytes = new Uint8Array(await blob.arrayBuffer());
         const savePath = await platform.pickSaveFile({
-          title: 'Save frame screenshot',
+          title: "Save frame screenshot",
           defaultPath: suggestedName,
-          filters: [{ name: 'PNG Image', extensions: ['png'] }],
+          filters: [{ name: "PNG Image", extensions: ["png"] }],
         });
         if (!savePath) return;
         await platform.savePngExport(savePath, bytes);
-        showOsd('Screenshot saved');
+        showOsd("Screenshot saved");
       } else {
         const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
+        const link = document.createElement("a");
         link.href = url;
         link.download = suggestedName;
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showOsd('Screenshot downloaded');
+        showOsd("Screenshot downloaded");
       }
     } catch (err) {
       showOsd(humanizeError(err).message);
@@ -821,21 +939,28 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     if (!activeSourceId) return;
     try {
       const picked = await platform.pickLocalFile({
-        title: 'Choose a subtitle file',
-        filters: [{ name: 'Subtitles', extensions: ['vtt', 'srt', 'ass', 'ssa'] }],
+        title: "Choose a subtitle file",
+        filters: [
+          { name: "Subtitles", extensions: ["vtt", "srt", "ass", "ssa"] },
+        ],
       });
       if (!picked || descriptorRef.current?.sourceId !== activeSourceId) return;
       await platform.attachSubtitle(activeSourceId, picked);
       const updated = await platform.getPlaybackDescriptor(activeSourceId);
       if (descriptorRef.current?.sourceId !== activeSourceId) return;
-      setDescriptor((prev) => (prev ? { ...prev, subtitles: updated.subtitles } : updated));
-      setTracks((prev) => [...updated.subtitles, ...prev.filter((t) => t.isDropped)]);
+      setDescriptor((prev) =>
+        prev ? { ...prev, subtitles: updated.subtitles } : updated,
+      );
+      setTracks((prev) => [
+        ...updated.subtitles,
+        ...prev.filter((t) => t.isDropped),
+      ]);
       if (updated.subtitles.length > 0) {
         userSelectedTrackRef.current = true;
         setPrimaryTrackId(updated.subtitles[0].id);
         setCaptionsEnabled(true);
       }
-      showOsd('Subtitle file loaded');
+      showOsd("Subtitle file loaded");
     } catch (err) {
       showOsd(humanizeError(err).message);
     }
@@ -843,23 +968,29 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
   const handleDroppedSubtitleFile = useCallback(
     async (file: File) => {
-      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-      if (!['vtt', 'srt', 'ass', 'ssa'].includes(ext)) {
-        showOsd('Drop a .vtt, .srt, .ass, or .ssa subtitle file');
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      if (!["vtt", "srt", "ass", "ssa"].includes(ext)) {
+        showOsd("Drop a .vtt, .srt, .ass, or .ssa subtitle file");
         return;
       }
       try {
         const raw = await file.text();
         const vttText = platform.supportsNativeFeatures
           ? await platform.convertSubtitleText(ext, raw)
-          : ext === 'ass' || ext === 'ssa'
+          : ext === "ass" || ext === "ssa"
             ? convertClientAssFallbackToVtt(raw)
             : convertClientSrtFallbackToVtt(raw);
         const cues = parseVttOrSrtCues(vttText);
         const id = `dropped-${Date.now()}`;
         setTracks((prev) => [
           ...prev,
-          { id, label: `${file.name} (Dropped)`, language: 'und', mediaUrl: '', isDropped: true },
+          {
+            id,
+            label: `${file.name} (Dropped)`,
+            language: "und",
+            mediaUrl: "",
+            isDropped: true,
+          },
         ]);
         setCuesByTrack((prev) => ({ ...prev, [id]: cues }));
         setPrimaryTrackId(id);
@@ -877,7 +1008,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     const nextMuted = !muted;
     setMuted(nextMuted);
     if (!nextMuted && volume === 0) {
-      const restored = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 0.5;
+      const restored =
+        lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 0.5;
       setVolume(restored);
       if (videoRef.current) {
         videoRef.current.volume = restored;
@@ -886,7 +1018,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     if (videoRef.current) {
       videoRef.current.muted = nextMuted;
     }
-    showOsd(nextMuted ? 'Muted' : 'Unmuted');
+    showOsd(nextMuted ? "Muted" : "Unmuted");
   }, [muted, volume, showOsd]);
 
   useEffect(() => {
@@ -895,38 +1027,38 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       const target = e.target;
       const isNonRangeInput =
         target instanceof HTMLInputElement &&
-        target.type !== 'range' &&
-        target.type !== 'button' &&
-        target.type !== 'checkbox';
+        target.type !== "range" &&
+        target.type !== "button" &&
+        target.type !== "checkbox";
       if (
         isNonRangeInput ||
         target instanceof HTMLSelectElement ||
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement &&
           (target.isContentEditable ||
-            target.getAttribute('role') === 'combobox' ||
-            target.getAttribute('role') === 'listbox' ||
-            target.getAttribute('role') === 'option'))
+            target.getAttribute("role") === "combobox" ||
+            target.getAttribute("role") === "listbox" ||
+            target.getAttribute("role") === "option"))
       ) {
         return;
       }
-      if (e.key === ' ' && target instanceof HTMLButtonElement) {
+      if (e.key === " " && target instanceof HTMLButtonElement) {
         return;
       }
       wakeControls();
 
-      if (e.ctrlKey && e.key.toLowerCase() === 's') {
+      if (e.ctrlKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void handleCaptureScreenshot();
         return;
       }
-      if (e.key === 'ArrowLeft') {
+      if (e.key === "ArrowLeft") {
         e.preventDefault();
         const step = e.ctrlKey ? -quickSkipSeconds : e.shiftKey ? -30 : -5;
         seekBy(step);
         return;
       }
-      if (e.key === 'ArrowRight') {
+      if (e.key === "ArrowRight") {
         e.preventDefault();
         const step = e.ctrlKey ? quickSkipSeconds : e.shiftKey ? 30 : 5;
         seekBy(step);
@@ -936,32 +1068,32 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         return;
       }
 
-      if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+      if (e.key === " " || e.key.toLowerCase() === "k") {
         e.preventDefault();
         togglePlay();
-      } else if (e.key.toLowerCase() === 'j') {
+      } else if (e.key.toLowerCase() === "j") {
         e.preventDefault();
         seekBy(-10);
-      } else if (e.key.toLowerCase() === 'l') {
+      } else if (e.key.toLowerCase() === "l") {
         e.preventDefault();
         seekBy(10);
-      } else if (e.key === '.') {
+      } else if (e.key === ".") {
         e.preventDefault();
         stepFrame(1);
-      } else if (e.key === ',') {
+      } else if (e.key === ",") {
         e.preventDefault();
         stepFrame(-1);
-      } else if (e.key.toLowerCase() === 'g') {
+      } else if (e.key.toLowerCase() === "g") {
         e.preventDefault();
         const next = subtitleOffsetMs - 100;
         setSubtitleOffsetMs(next);
         showOsd(`Subtitles ${formatOffsetLabel(next)}`);
-      } else if (e.key.toLowerCase() === 'h') {
+      } else if (e.key.toLowerCase() === "h") {
         e.preventDefault();
         const next = subtitleOffsetMs + 100;
         setSubtitleOffsetMs(next);
         showOsd(`Subtitles ${formatOffsetLabel(next)}`);
-      } else if (e.key.toLowerCase() === 's') {
+      } else if (e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (activeSkipSegment) {
           seekTo(activeSkipSegment.endSeconds);
@@ -969,33 +1101,33 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         } else {
           seekBy(quickSkipSeconds);
         }
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (e.key.toLowerCase() === "m") {
         e.preventDefault();
         toggleMute();
-      } else if (e.key.toLowerCase() === 'c') {
+      } else if (e.key.toLowerCase() === "c") {
         e.preventDefault();
         const nextCaptions = !captionsEnabled;
         setCaptionsEnabled(nextCaptions);
-        showOsd(nextCaptions ? 'Subtitles on' : 'Subtitles off');
-      } else if (e.key.toLowerCase() === 'f') {
+        showOsd(nextCaptions ? "Subtitles on" : "Subtitles off");
+      } else if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         void toggleFullscreen();
-      } else if (e.key.toLowerCase() === 'p') {
+      } else if (e.key.toLowerCase() === "p") {
         e.preventDefault();
         void togglePiP();
-      } else if (e.key.toLowerCase() === 'i') {
+      } else if (e.key.toLowerCase() === "i") {
         e.preventDefault();
         setShowStats((s) => !s);
-      } else if (e.key === 'PageUp') {
+      } else if (e.key === "PageUp") {
         e.preventDefault();
         jumpChapter(-1);
-      } else if (e.key === 'PageDown') {
+      } else if (e.key === "PageDown") {
         e.preventDefault();
         jumpChapter(1);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     togglePlay,
     toggleMute,
@@ -1025,65 +1157,77 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   const chapters = descriptor?.chapters ?? [];
   const primaryActiveCues =
     captionsEnabled && primaryTrackId
-      ? getActiveCues(cuesByTrack[primaryTrackId] ?? [], currentTime, subtitleOffsetMs)
+      ? getActiveCues(
+          cuesByTrack[primaryTrackId] ?? [],
+          currentTime,
+          subtitleOffsetMs,
+        )
       : [];
   const secondaryActiveCues =
     captionsEnabled && secondaryTrackId && secondaryTrackId !== primaryTrackId
-      ? getActiveCues(cuesByTrack[secondaryTrackId] ?? [], currentTime, subtitleOffsetMs)
+      ? getActiveCues(
+          cuesByTrack[secondaryTrackId] ?? [],
+          currentTime,
+          subtitleOffsetMs,
+        )
       : [];
 
   const videoFilterCss = [
-    picture.brightness !== 100 ? `brightness(${picture.brightness}%)` : '',
-    picture.contrast !== 100 ? `contrast(${picture.contrast}%)` : '',
-    picture.saturation !== 100 ? `saturate(${picture.saturation}%)` : '',
+    picture.brightness !== 100 ? `brightness(${picture.brightness}%)` : "",
+    picture.contrast !== 100 ? `contrast(${picture.contrast}%)` : "",
+    picture.saturation !== 100 ? `saturate(${picture.saturation}%)` : "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   const transformScale = picture.zoomPct / 100;
   const videoTransformCss = [
-    picture.flipHorizontal ? 'scaleX(-1)' : '',
-    transformScale !== 1 ? `scale(${transformScale})` : '',
-    picture.rotateDeg !== 0 ? `rotate(${picture.rotateDeg}deg)` : '',
+    picture.flipHorizontal ? "scaleX(-1)" : "",
+    transformScale !== 1 ? `scale(${transformScale})` : "",
+    picture.rotateDeg !== 0 ? `rotate(${picture.rotateDeg}deg)` : "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   const framingObjectFit =
-    picture.framing === 'cover' || picture.framing === '21_9' ? 'cover' : 'contain';
+    picture.framing === "cover" || picture.framing === "21_9"
+      ? "cover"
+      : "contain";
   const framingAspect =
-    picture.framing === '21_9'
-      ? '21 / 9'
-      : picture.framing === '16_9'
-        ? '16 / 9'
-        : picture.framing === '4_3'
-          ? '4 / 3'
+    picture.framing === "21_9"
+      ? "21 / 9"
+      : picture.framing === "16_9"
+        ? "16 / 9"
+        : picture.framing === "4_3"
+          ? "4 / 3"
           : undefined;
 
   const hoverChapterTitle =
     hoverTime !== null
-      ? chapters.find(
-          (c) => hoverTime >= c.startSeconds && (c.endSeconds === null || hoverTime < c.endSeconds),
-        )?.title ?? null
+      ? (chapters.find(
+          (c) =>
+            hoverTime >= c.startSeconds &&
+            (c.endSeconds === null || hoverTime < c.endSeconds),
+        )?.title ?? null)
       : null;
 
   const hasEpisodes = episodeLinks.length > 0;
   const hasChapters = chapters.length > 0;
   const hasBookmarks = bookmarks.length > 0;
-  const effectiveRailTab: 'episodes' | 'chapters' | 'bookmarks' =
-    (railTab === 'episodes' && hasEpisodes) ||
-    (railTab === 'chapters' && hasChapters) ||
-    (railTab === 'bookmarks' && hasBookmarks)
+  const effectiveRailTab: "episodes" | "chapters" | "bookmarks" =
+    (railTab === "episodes" && hasEpisodes) ||
+    (railTab === "chapters" && hasChapters) ||
+    (railTab === "bookmarks" && hasBookmarks)
       ? railTab
       : hasEpisodes
-        ? 'episodes'
+        ? "episodes"
         : hasChapters
-          ? 'chapters'
-          : 'bookmarks';
+          ? "chapters"
+          : "bookmarks";
 
   const vidMeta = videoRef.current;
   const videoQuality =
-    vidMeta && typeof vidMeta.getVideoPlaybackQuality === 'function'
+    vidMeta && typeof vidMeta.getVideoPlaybackQuality === "function"
       ? vidMeta.getVideoPlaybackQuality()
       : null;
 
@@ -1092,17 +1236,31 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       <div className="player-main">
         <div className="page-header" style={{ marginBottom: 14 }}>
           <div className="header-actions" style={{ gap: 12 }}>
-            <Link to={details ? `/details/${details.item.id}` : '/'} className="btn btn-sm">
-              <ArrowLeft size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            <Link
+              to={details ? `/details/${details.item.id}` : "/"}
+              className="btn btn-sm"
+            >
+              <ArrowLeft
+                size={15}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               Back
             </Link>
             <div>
               <h1 className="page-title" style={{ fontSize: 20 }}>
-                {details?.item.title ?? 'Now playing'}
+                {details?.item.title ?? "Now playing"}
               </h1>
               {descriptor && (
-                <div className="meta-line" style={{ fontSize: 12, marginTop: 2 }}>
-                  <span>{descriptor.isOffline ? 'Saved on this device' : 'Online stream'}</span>
+                <div
+                  className="meta-line"
+                  style={{ fontSize: 12, marginTop: 2 }}
+                >
+                  <span>
+                    {descriptor.isOffline
+                      ? "Saved on this device"
+                      : "Online stream"}
+                  </span>
                   <span className="meta-sep">·</span>
                   <span>{friendlyStreamFormat(descriptor.mimeType)}</span>
                 </div>
@@ -1114,7 +1272,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             {platform.supportsNativeFeatures && (
               <button
                 type="button"
-                className={`btn btn-sm${alwaysOnTop ? ' btn-accent' : ''}`}
+                className={`btn btn-sm${alwaysOnTop ? " btn-accent" : ""}`}
                 aria-pressed={alwaysOnTop}
                 title="Keep player floating on top of other windows"
                 onClick={async () => {
@@ -1122,14 +1280,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   try {
                     await platform.setAlwaysOnTop(next);
                     setAlwaysOnTop(next);
-                    showOsd(next ? 'Pinned on top' : 'Unpinned');
+                    showOsd(next ? "Pinned on top" : "Unpinned");
                   } catch {
-                    showOsd('Pin window unavailable');
+                    showOsd("Pin window unavailable");
                   }
                 }}
               >
                 <Pin size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                {alwaysOnTop ? 'Pinned' : 'Pin'}
+                {alwaysOnTop ? "Pinned" : "Pin"}
               </button>
             )}
 
@@ -1142,7 +1300,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   navigate(`/player/${nextEpisodeSourceId}`);
                 }}
               >
-                <SkipForward size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                <SkipForward
+                  size={15}
+                  strokeWidth={ICON_STROKE}
+                  aria-hidden="true"
+                />
                 Next episode
               </button>
             )}
@@ -1151,7 +1313,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
         {error && (
           <div className="notice-bar tone-danger" role="alert">
-            <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            <AlertTriangle
+              size={16}
+              strokeWidth={ICON_STROKE}
+              aria-hidden="true"
+            />
             <div className="notice-bar-body">{error}</div>
           </div>
         )}
@@ -1159,7 +1325,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         {/* Netflix-Style Auto-Hiding Theater Overlay Stage */}
         <div
           ref={stageRef}
-          className={`player-stage${isIdle ? ' is-idle' : ''}`}
+          className={`player-stage${isIdle ? " is-idle" : ""}`}
           onMouseMove={wakeControls}
           onFocus={wakeControls}
           onMouseLeave={() => {
@@ -1187,7 +1353,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         >
           {isFullscreen && details && (
             <div className="player-overlay-top">
-              <strong style={{ fontSize: 15, fontWeight: 500 }}>{details.item.title}</strong>
+              <strong style={{ fontSize: 15, fontWeight: 500 }}>
+                {details.item.title}
+              </strong>
               {descriptor && (
                 <span style={{ fontSize: 12, opacity: 0.78 }}>
                   {friendlyStreamFormat(descriptor.mimeType)}
@@ -1198,7 +1366,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
           {dragOverSub && (
             <div className="player-drop-overlay" role="status">
-              <strong>Drop subtitle file (.vtt, .srt, .ass) to load immediately</strong>
+              <strong>
+                Drop subtitle file (.vtt, .srt, .ass) to load immediately
+              </strong>
             </div>
           )}
 
@@ -1209,27 +1379,35 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
           )}
 
           {showStats && (
-            <div className="player-stats-card mono" role="region" aria-label="Playback statistics">
-              <div>Format: {friendlyStreamFormat(descriptor?.mimeType ?? '')}</div>
+            <div
+              className="player-stats-card mono"
+              role="region"
+              aria-label="Playback statistics"
+            >
               <div>
-                Resolution: {vidMeta?.videoWidth || 0}×{vidMeta?.videoHeight || 0}
+                Format: {friendlyStreamFormat(descriptor?.mimeType ?? "")}
               </div>
               <div>
-                Frames: {videoQuality?.totalVideoFrames ?? 0} (dropped{' '}
+                Resolution: {vidMeta?.videoWidth || 0}×
+                {vidMeta?.videoHeight || 0}
+              </div>
+              <div>
+                Frames: {videoQuality?.totalVideoFrames ?? 0} (dropped{" "}
                 {videoQuality?.droppedVideoFrames ?? 0})
               </div>
               <div>
-                Speed: {boost2x ? '2.0× (Boost)' : `${playbackRate}×`} · Gain: {audioState.gainPct}%
+                Speed: {boost2x ? "2.0× (Boost)" : `${playbackRate}×`} · Gain:{" "}
+                {audioState.gainPct}%
               </div>
               <div>Sub delay: {formatOffsetLabel(subtitleOffsetMs)}</div>
             </div>
           )}
 
           <video
-            key={descriptor?.sourceId ?? 'none'}
+            key={descriptor?.sourceId ?? "none"}
             ref={videoRef}
             className="player-video"
-            crossOrigin={descriptor?.isOffline ? 'anonymous' : undefined}
+            crossOrigin={descriptor?.isOffline ? "anonymous" : undefined}
             playsInline
             style={{
               objectFit: framingObjectFit,
@@ -1257,7 +1435,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
               const t = e.currentTarget.currentTime;
               currentTimeRef.current = t;
               setCurrentTime(t);
-              if (abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && t >= abLoop.b) {
+              if (
+                abLoop.a !== null &&
+                abLoop.b !== null &&
+                abLoop.b > abLoop.a &&
+                t >= abLoop.b
+              ) {
                 e.currentTarget.currentTime = abLoop.a;
                 currentTimeRef.current = abLoop.a;
                 setCurrentTime(abLoop.a);
@@ -1267,9 +1450,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             onSeeked={() => void flushProgress(true)}
             onEnded={() => {
               void flushProgress(true);
-              if (sleepMode === 'episode') {
-                setSleepMode('off');
-                showOsd('Sleep timer stopped playback');
+              if (sleepMode === "episode") {
+                setSleepMode("off");
+                showOsd("Sleep timer stopped playback");
                 return;
               }
               if (autoPlayNext && nextEpisodeSourceId && !upNextDismissed) {
@@ -1278,7 +1461,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             }}
             onError={() =>
               setError(
-                'This video format could not be played. Standard MP4, WebM, and clear video streams are supported.',
+                "This video format could not be played. Standard MP4, WebM, and clear video streams are supported.",
               )
             }
           >
@@ -1349,52 +1532,76 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 showOsd(`Skipped ${activeSkipSegment.label.toLowerCase()}`);
               }}
             >
-              <SkipForward size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <SkipForward
+                size={14}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               {activeSkipSegment.label}
             </button>
           )}
 
           {/* Netflix-style "Up Next" 5s Countdown Overlay */}
-          {upNextCountdown !== null && nextEpisodeInfo && nextEpisodeSourceId && (
-            <div className="player-upnext-card" role="region" aria-label="Up next">
-              <span className="caption-copy">Up next in {upNextCountdown}s</span>
-              <strong>
-                {nextEpisodeInfo.ep.displayLabel}
-                {nextEpisodeInfo.ep.title ? ` · ${nextEpisodeInfo.ep.title}` : ''}
-              </strong>
-              <div className="header-actions" style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={async () => {
-                    setUpNextCountdown(null);
-                    await flushProgress(true);
-                    navigate(`/player/${nextEpisodeSourceId}`);
-                  }}
-                >
-                  Play now
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    setUpNextCountdown(null);
-                    setUpNextDismissed(true);
-                  }}
-                >
-                  Cancel
-                </button>
+          {upNextCountdown !== null &&
+            nextEpisodeInfo &&
+            nextEpisodeSourceId && (
+              <div
+                className="player-upnext-card"
+                role="region"
+                aria-label="Up next"
+              >
+                <span className="caption-copy">
+                  Up next in {upNextCountdown}s
+                </span>
+                <strong>
+                  {nextEpisodeInfo.ep.displayLabel}
+                  {nextEpisodeInfo.ep.title
+                    ? ` · ${nextEpisodeInfo.ep.title}`
+                    : ""}
+                </strong>
+                <div className="header-actions" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={async () => {
+                      setUpNextCountdown(null);
+                      await flushProgress(true);
+                      navigate(`/player/${nextEpisodeSourceId}`);
+                    }}
+                  >
+                    Play now
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setUpNextCountdown(null);
+                      setUpNextDismissed(true);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="player-controls" role="region" aria-label="Video playback controls">
+          <div
+            className="player-controls"
+            role="region"
+            aria-label="Video playback controls"
+          >
             <div
               className="player-seek-wrap"
               onMouseMove={(e) => {
                 if (duration <= 0) return;
                 const rect = e.currentTarget.getBoundingClientRect();
-                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                const pct = Math.max(
+                  0,
+                  Math.min(
+                    1,
+                    (e.clientX - rect.left) / Math.max(1, rect.width),
+                  ),
+                );
                 const target = pct * duration;
                 setHoverTime(target);
                 setHoverLeftPct(pct * 100);
@@ -1407,10 +1614,16 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
               {hoverTime !== null && duration > 0 && (
                 <div
                   className="player-seek-preview"
-                  style={{ left: `${Math.max(8, Math.min(92, hoverLeftPct))}%` }}
+                  style={{
+                    left: `${Math.max(8, Math.min(92, hoverLeftPct))}%`,
+                  }}
                 >
                   {hoverThumbUrl && (
-                    <img src={hoverThumbUrl} alt="" className="player-seek-thumb" />
+                    <img
+                      src={hoverThumbUrl}
+                      alt=""
+                      className="player-seek-thumb"
+                    />
                   )}
                   <span className="mono">{formatDuration(hoverTime)}</span>
                   {hoverChapterTitle && (
@@ -1424,20 +1637,25 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   <span
                     key={`${ch.startSeconds}-${idx}`}
                     className="player-chapter-tick"
-                    style={{ left: `${Math.min(100, Math.max(0, (ch.startSeconds / duration) * 100))}%` }}
+                    style={{
+                      left: `${Math.min(100, Math.max(0, (ch.startSeconds / duration) * 100))}%`,
+                    }}
                     title={ch.title}
                   />
                 ))}
 
-              {duration > 0 && abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a && (
-                <span
-                  className="player-ab-range"
-                  style={{
-                    left: `${(abLoop.a / duration) * 100}%`,
-                    width: `${Math.min(100, ((abLoop.b - abLoop.a) / duration) * 100)}%`,
-                  }}
-                />
-              )}
+              {duration > 0 &&
+                abLoop.a !== null &&
+                abLoop.b !== null &&
+                abLoop.b > abLoop.a && (
+                  <span
+                    className="player-ab-range"
+                    style={{
+                      left: `${(abLoop.a / duration) * 100}%`,
+                      width: `${Math.min(100, ((abLoop.b - abLoop.a) / duration) * 100)}%`,
+                    }}
+                  />
+                )}
 
               <input
                 type="range"
@@ -1456,13 +1674,17 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  aria-label={isPlaying ? "Pause" : "Play"}
                   onClick={togglePlay}
                 >
                   {isPlaying ? (
                     <Pause size={15} strokeWidth={ICON_STROKE} />
                   ) : (
-                    <Play size={15} strokeWidth={ICON_STROKE} fill="currentColor" />
+                    <Play
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      fill="currentColor"
+                    />
                   )}
                 </button>
                 <button
@@ -1501,7 +1723,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon"
-                  aria-label={muted ? 'Unmute' : 'Mute'}
+                  aria-label={muted ? "Unmute" : "Mute"}
                   onClick={toggleMute}
                 >
                   {muted || volume === 0 ? (
@@ -1517,7 +1739,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   max={1}
                   step={0.05}
                   value={muted ? 0 : volume}
-                  style={{ width: 76, accentColor: 'var(--accent)' }}
+                  style={{ width: 76, accentColor: "var(--accent)" }}
                   onChange={(e) => {
                     const v = Number(e.target.value);
                     if (v > 0) lastNonZeroVolumeRef.current = v;
@@ -1532,7 +1754,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
 
                 <button
                   type="button"
-                  className={`btn btn-ghost btn-sm${boost2x ? ' btn-accent' : ''}`}
+                  className={`btn btn-ghost btn-sm${boost2x ? " btn-accent" : ""}`}
                   aria-label="Hold for 2x speed"
                   title="Hold to fast-forward at 2× speed"
                   onPointerDown={(e) => {
@@ -1566,12 +1788,16 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 {tracks.length > 0 && (
                   <button
                     type="button"
-                    className={`btn btn-sm${captionsEnabled ? ' btn-accent' : ''}`}
+                    className={`btn btn-sm${captionsEnabled ? " btn-accent" : ""}`}
                     aria-pressed={captionsEnabled}
                     aria-label="Toggle captions"
                     onClick={() => setCaptionsEnabled((c) => !c)}
                   >
-                    <Captions size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    <Captions
+                      size={15}
+                      strokeWidth={ICON_STROKE}
+                      aria-hidden="true"
+                    />
                     Subtitles
                   </button>
                 )}
@@ -1592,9 +1818,11 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                           label: `Scene at ${formatDuration(currentTime)}`,
                         });
                         setBookmarks((prev) =>
-                          [...prev, created].sort((a, b) => a.positionSeconds - b.positionSeconds),
+                          [...prev, created].sort(
+                            (a, b) => a.positionSeconds - b.positionSeconds,
+                          ),
                         );
-                        showOsd('Scene bookmark saved');
+                        showOsd("Scene bookmark saved");
                       } catch (err) {
                         showOsd(humanizeError(err).message);
                       }
@@ -1639,7 +1867,9 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon"
-                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  aria-label={
+                    isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
+                  }
                   onClick={() => void toggleFullscreen()}
                 >
                   {isFullscreen ? (
@@ -1704,7 +1934,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             }}
             onClearLoop={() => {
               setAbLoop({ a: null, b: null });
-              showOsd('A-B loop cleared');
+              showOsd("A-B loop cleared");
             }}
             onChangeSleepMode={setSleepMode}
             onToggleAutoPlayNext={setAutoPlayNext}
@@ -1720,20 +1950,24 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   label,
                 });
                 setBookmarks((prev) =>
-                  [...prev, created].sort((a, b) => a.positionSeconds - b.positionSeconds),
+                  [...prev, created].sort(
+                    (a, b) => a.positionSeconds - b.positionSeconds,
+                  ),
                 );
-                showOsd('Scene bookmark saved');
+                showOsd("Scene bookmark saved");
               } catch (err) {
                 showOsd(humanizeError(err).message);
               }
             }}
             onJumpToTime={(sec) => seekTo(sec)}
             onDeleteBookmark={async (id) => {
-              const ok = await platform.deleteVideoBookmark(id).catch(() => false);
+              const ok = await platform
+                .deleteVideoBookmark(id)
+                .catch(() => false);
               if (ok) {
                 setBookmarks((prev) => prev.filter((b) => b.id !== id));
               } else {
-                showOsd('Could not delete bookmark');
+                showOsd("Could not delete bookmark");
               }
             }}
           />
@@ -1744,7 +1978,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             <kbd className="kbd">Space</kbd> Play/pause
           </span>
           <span className="shortcut-hint">
-            <kbd className="kbd">←</kbd> <kbd className="kbd">→</kbd> ±5s (<kbd className="kbd">J</kbd>/<kbd className="kbd">L</kbd> ±10s)
+            <kbd className="kbd">←</kbd> <kbd className="kbd">→</kbd> ±5s (
+            <kbd className="kbd">J</kbd>/<kbd className="kbd">L</kbd> ±10s)
           </span>
           <span className="shortcut-hint">
             <kbd className="kbd">,</kbd> <kbd className="kbd">.</kbd> Frame step
@@ -1770,8 +2005,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             {hasEpisodes && (
               <button
                 type="button"
-                className={`underline-tab${effectiveRailTab === 'episodes' ? ' active' : ''}`}
-                onClick={() => setRailTab('episodes')}
+                className={`underline-tab${effectiveRailTab === "episodes" ? " active" : ""}`}
+                onClick={() => setRailTab("episodes")}
               >
                 Episodes ({episodeLinks.length})
               </button>
@@ -1779,8 +2014,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             {hasChapters && (
               <button
                 type="button"
-                className={`underline-tab${effectiveRailTab === 'chapters' ? ' active' : ''}`}
-                onClick={() => setRailTab('chapters')}
+                className={`underline-tab${effectiveRailTab === "chapters" ? " active" : ""}`}
+                onClick={() => setRailTab("chapters")}
               >
                 Chapters ({chapters.length})
               </button>
@@ -1788,38 +2023,44 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             {hasBookmarks && (
               <button
                 type="button"
-                className={`underline-tab${effectiveRailTab === 'bookmarks' ? ' active' : ''}`}
-                onClick={() => setRailTab('bookmarks')}
+                className={`underline-tab${effectiveRailTab === "bookmarks" ? " active" : ""}`}
+                onClick={() => setRailTab("bookmarks")}
               >
                 Bookmarks ({bookmarks.length})
               </button>
             )}
           </div>
 
-          {effectiveRailTab === 'episodes' && hasEpisodes && (
+          {effectiveRailTab === "episodes" && hasEpisodes && (
             <ul className="hairline-list">
               {episodeLinks.map(({ ep, sourceId: epSrcId }) => {
                 const active = descriptor?.episodeId === ep.id;
                 return (
                   <li key={ep.id} className="hairline-row">
                     <div className="hairline-row-main">
-                      <div className="hairline-row-title tabular">{ep.displayLabel}</div>
-                      {ep.title && <span className="caption-copy">{ep.title}</span>}
+                      <div className="hairline-row-title tabular">
+                        {ep.displayLabel}
+                      </div>
+                      {ep.title && (
+                        <span className="caption-copy">{ep.title}</span>
+                      )}
                     </div>
                     {epSrcId ? (
                       <button
                         type="button"
-                        className={`btn btn-sm${active ? ' btn-accent' : ''}`}
+                        className={`btn btn-sm${active ? " btn-accent" : ""}`}
                         disabled={active}
                         aria-label={
-                          active ? `Currently playing ${ep.displayLabel}` : `Play ${ep.displayLabel}`
+                          active
+                            ? `Currently playing ${ep.displayLabel}`
+                            : `Play ${ep.displayLabel}`
                         }
                         onClick={async () => {
                           await flushProgress(true);
                           navigate(`/player/${epSrcId}`);
                         }}
                       >
-                        {active ? 'Playing' : 'Play'}
+                        {active ? "Playing" : "Play"}
                       </button>
                     ) : (
                       <span className="caption-copy">Unavailable</span>
@@ -1830,13 +2071,15 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             </ul>
           )}
 
-          {effectiveRailTab === 'chapters' && hasChapters && (
+          {effectiveRailTab === "chapters" && hasChapters && (
             <ul className="hairline-list">
               {chapters.map((ch, idx) => (
                 <li key={`${ch.startSeconds}-${idx}`} className="hairline-row">
                   <div className="hairline-row-main">
                     <div className="hairline-row-title">{ch.title}</div>
-                    <span className="mono caption-copy">{formatDuration(ch.startSeconds)}</span>
+                    <span className="mono caption-copy">
+                      {formatDuration(ch.startSeconds)}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -1850,13 +2093,15 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             </ul>
           )}
 
-          {effectiveRailTab === 'bookmarks' && hasBookmarks && (
+          {effectiveRailTab === "bookmarks" && hasBookmarks && (
             <ul className="hairline-list">
               {bookmarks.map((bm) => (
                 <li key={bm.id} className="hairline-row">
                   <div className="hairline-row-main">
                     <div className="hairline-row-title">{bm.label}</div>
-                    <span className="mono caption-copy">{formatDuration(bm.positionSeconds)}</span>
+                    <span className="mono caption-copy">
+                      {formatDuration(bm.positionSeconds)}
+                    </span>
                   </div>
                   <button
                     type="button"

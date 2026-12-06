@@ -1,15 +1,42 @@
 //! Read-only extraction from the active embed, without exposing native IPC to remote pages.
 use ruvie_core::error::{CoreError, CoreResult};
+#[cfg(windows)]
+const REQUEST_PIP: &str = r#"(async () => {
+  const video = Array.from(document.querySelectorAll('video')).filter(v => !v.paused && v.readyState >= 2 && v.duration >= 120).sort((a,b) => b.duration-a.duration)[0];
+  if (!video) return [];
+  if (document.pictureInPictureElement !== video) await video.requestPictureInPicture();
+  return [{ duration: video.duration, position: video.currentTime, paused: video.paused, src: video.currentSrc || '', resources: [], referer: location.origin + '/', userAgent: navigator.userAgent }];
+})()"#;
+
 #[cfg(any(windows, test))]
 use serde::Deserialize;
 #[cfg(any(windows, test))]
 use serde_json::{json, Value};
 
+// Preserve playlist observations when a provider clears its resource timing buffer.
+// Runs only in subframes and never exposes native APIs to a provider.
+pub const OBSERVE_MEDIA: &str = r#"(() => {
+  if (window === window.top || typeof PerformanceObserver === 'undefined') return;
+  const urls = [];
+  const remember = entries => {
+    for (const entry of entries) {
+      if (!/^https:\/\//.test(entry.name) || !/\.m3u8(?:[?#]|$)/i.test(entry.name) || entry.name.length > 2048) continue;
+      const previous = urls.indexOf(entry.name); if (previous >= 0) urls.splice(previous, 1);
+      urls.push(entry.name); if (urls.length > 64) urls.shift();
+    }
+    if (document.documentElement) document.documentElement.setAttribute('data-ruvie-playlists', JSON.stringify(urls));
+  };
+  try { new PerformanceObserver(list => remember(list.getEntries())).observe({ type: 'resource', buffered: true }); } catch {}
+})()"#;
+
 #[cfg(windows)]
 const READ_MEDIA: &str = r#"(() => {
-  const resources = performance.getEntriesByType('resource')
+  let remembered = [];
+  try { remembered = JSON.parse(document.documentElement?.getAttribute('data-ruvie-playlists') || '[]'); } catch {}
+  const observed = Array.isArray(remembered) ? remembered.filter(url => typeof url === 'string' && url.length <= 2048).slice(-64) : [];
+  const resources = observed.concat(performance.getEntriesByType('resource')
     .filter(e => /\.m3u8(?:[?#]|$)/i.test(e.name))
-    .slice(-32).map(e => e.name);
+    .slice(-64).map(e => e.name));
   return Array.from(document.querySelectorAll('video')).filter(v =>
     v.readyState >= 2 && !v.mediaKeys && Number.isFinite(v.duration) && v.duration > 0
   ).map(v => ({ duration: v.duration, position: v.currentTime, paused: v.paused,
@@ -187,7 +214,11 @@ async fn cdp(
 }
 
 #[cfg(windows)]
-async fn read_videos(window: &tauri::WebviewWindow, embed: &url::Url) -> CoreResult<Vec<Video>> {
+async fn read_videos(
+    window: &tauri::WebviewWindow,
+    embed: &url::Url,
+    script: &str,
+) -> CoreResult<Vec<Video>> {
     let root = cdp(window, "Page.getFrameTree", json!({}), None).await?;
     let mut frames = Vec::new();
     collect_frames(&root["frameTree"], None, &mut frames);
@@ -237,7 +268,7 @@ async fn read_videos(window: &tauri::WebviewWindow, embed: &url::Url) -> CoreRes
             frame.parent = parents.get(&frame.id).cloned();
         }
     }
-    let result = inspect_frames(window, embed, &frames).await;
+    let result = inspect_frames(window, embed, &frames, script).await;
     for session in sessions {
         let _ = cdp(
             window,
@@ -255,6 +286,7 @@ async fn inspect_frames(
     window: &tauri::WebviewWindow,
     embed: &url::Url,
     frames: &[Frame],
+    script: &str,
 ) -> CoreResult<Vec<Video>> {
     let mut videos = Vec::new();
     // Session-backed entries take precedence over a duplicate frame from the top-level tree.
@@ -277,7 +309,7 @@ async fn inspect_frames(
         else {
             continue;
         };
-        let Ok(result) = cdp(window, "Runtime.evaluate", json!({"expression": READ_MEDIA, "contextId": world["executionContextId"], "returnByValue": true}), frame.session.as_deref()).await else { continue; };
+        let Ok(result) = cdp(window, "Runtime.evaluate", json!({"expression": script, "userGesture": script == REQUEST_PIP, "awaitPromise": true, "contextId": world["executionContextId"], "returnByValue": true}), frame.session.as_deref()).await else { continue; };
         if let Ok(found) = serde_json::from_value::<Vec<Video>>(result["result"]["value"].clone()) {
             videos.extend(found);
         }
@@ -291,7 +323,7 @@ pub async fn extract(
     embed: &url::Url,
     duration: f64,
 ) -> CoreResult<ExtractedMedia> {
-    select_video(read_videos(window, embed).await?, duration)
+    select_video(read_videos(window, embed, READ_MEDIA).await?, duration)
 }
 
 #[cfg(all(windows, any(debug_assertions, feature = "smoke")))]
@@ -299,7 +331,7 @@ pub async fn smoke_inspect(
     window: &tauri::WebviewWindow,
     frame_url: &url::Url,
 ) -> CoreResult<bool> {
-    Ok(read_videos(window, frame_url)
+    Ok(read_videos(window, frame_url, READ_MEDIA)
         .await?
         .iter()
         .any(|video| video.duration > 0.0 && video.src.contains("sample-bars.mp4")))
@@ -313,6 +345,26 @@ pub async fn extract(
 ) -> CoreResult<ExtractedMedia> {
     Err(CoreError::UnsupportedFormat(
         "Automatic player extraction currently requires the Windows desktop app.".into(),
+    ))
+}
+
+#[cfg(windows)]
+pub async fn picture_in_picture(window: &tauri::WebviewWindow, embed: &url::Url) -> CoreResult<()> {
+    let videos = read_videos(window, embed, REQUEST_PIP).await?;
+    if videos.is_empty() {
+        return Err(CoreError::SourceUnavailable(
+            "Start the video before opening picture in picture".into(),
+        ));
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+pub async fn picture_in_picture(
+    _window: &tauri::WebviewWindow,
+    _embed: &url::Url,
+) -> CoreResult<()> {
+    Err(CoreError::UnsupportedFormat(
+        "Use the embedded player's picture in picture control on this platform".into(),
     ))
 }
 

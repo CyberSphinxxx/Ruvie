@@ -1,6 +1,6 @@
 # Ruvie Source, Credential & Security Policy (T00.2)
 
-**Last Updated:** 2026-12-04 (+08:00)
+**Last Updated:** 2026-12-06 (+08:00)
 
 ---
 
@@ -9,7 +9,7 @@
 Ruvie strictly separates **Metadata Providers** (catalog information, posters, synopses, genres, release years) from **Playable / Downloadable Content Sources** (actual video files, streams, subtitles, and manga pages).
 
 - Presence in a metadata catalog (e.g., TMDB) **never** implies Ruvie can stream or download that title.
-- Movies/series with a supported TMDB reference may offer **Stream on VidSrc**, which opens an online player on explicit request and does not assert availability. This is a separate session flow, not a downloadable source. Other metadata-only titles offer local import or authorized-source attachment.
+- Movies/series with a supported TMDB reference may open VidSrc on request. Downloads resolve an exposed video from the active player, rather than treating the catalog or embed page itself as downloadable media. Anime, manga, and novels have separately matched content adapters. Availability is never implied by metadata alone.
 - Titles created or imported locally work completely offline without any external metadata provider.
 
 ---
@@ -31,14 +31,16 @@ Ruvie strictly separates **Metadata Providers** (catalog information, posters, s
 
 ---
 
-## 3. Strictly Prohibited Behaviors (Non-Negotiable)
+## 3. Content integration boundaries
 
-Ruvie **must never** implement or ship:
-1. Unlicensed streaming/manga site scrapers (e.g., HiAnime, MangaKatana, NovelBin, or third-party embed extractors).
+The requested Yorumi integration adds HiAnime/Zoko, MangaKatana, and AllNovelFull/NovelFire adapters and active VidSrc media inspection. This supersedes the earlier local-only adapter restriction. Their behavior and license are documented in [Yorumi integration](yorumi-integration.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+Ruvie must not implement or ship:
+1. Provider page script execution as part of content parsing, or privileged native IPC exposed to remote provider frames.
 2. DRM circumvention, Widevine/PlayReady/FairPlay key extraction, or encrypted HLS (`#EXT-X-KEY` with `METHOD != NONE`) decryption/bypass.
-3. Paywall bypass, credential stuffing, session token harvesting, or spoofed `Referer`/`Origin` headers to bypass upstream hotlink restrictions.
-4. General-purpose arbitrary HTTP proxy commands (`http_fetch`) or raw filesystem read endpoints (`?path=`).
-5. Arbitrary-origin iframe media players or JS injection into third-party pages. The user-requested VidSrc movie/TV embed integration is the explicit exception: exactly two configured origins, no remote native capabilities, popup denial and top-level navigation protection. See [streaming research](streaming-research.md).
+3. Paywall bypass, credential stuffing, session-token or browser-cookie harvesting. Source Referer and User-Agent context may accompany media requests, but user credentials are never copied from the browser.
+4. Unbounded proxies, private-network proxying, or raw filesystem read endpoints (`?path=`). Content transport is public HTTPS only, with per-hop DNS/address checks, bounded reads, app-origin checks, and opaque runtime media tokens.
+5. Arbitrary-origin iframe media players. VidSrc supports exactly two configured embed origins; Explore additionally permits validated trailers at `https://www.youtube-nocookie.com`. Remote frames have no native capabilities, with popup denial and top-level navigation protection. Fixed read-only media observation and PiP requests use scoped WebView2 frame inspection. See [streaming research](streaming-research.md), [player downloads](player-downloads.md), and [discovery](discovery-and-following.md).
 6. Commercial copyrighted titles in fixtures, tests, or sample data.
 
 ---

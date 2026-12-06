@@ -8,10 +8,7 @@ interface CustomIconProps {
   className?: string;
 }
 
-/**
- * Original Ruvie Brand Logo — dark obsidian squircle with champagne-gold hairline border
- * and sculpted tungsten-amber "R" cinema play monogram.
- */
+/** Rui, Ruvie's mascot mark, shared with the desktop app icon. */
 export const RuvieMark: React.FC<CustomIconProps> = ({ size = 24, className }) => (
   <img
     src={ruvieLogoUrl}

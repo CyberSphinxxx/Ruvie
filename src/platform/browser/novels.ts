@@ -1,3 +1,4 @@
+import { isIncognito } from "../../lib/privacy";
 import type {
   NovelBook,
   NovelChapter,
@@ -169,6 +170,7 @@ export const getBrowserNovelProgress = async (id: string) =>
     s.get(id),
   )) ?? null;
 export async function saveBrowserNovelProgress(progress: NovelProgress) {
+  if (isIncognito()) return progress;
   const doc = await getBrowserNovel(progress.bookId);
   if (
     !Number.isInteger(progress.chapterIndex) ||

@@ -757,7 +757,7 @@ pub fn validate_subtitle_file(path: &Path) -> CoreResult<String> {
     Ok(canonical.to_string_lossy().to_string())
 }
 
-fn split_hls_attributes(attr_list: &str) -> Vec<(String, String)> {
+pub(crate) fn split_hls_attributes(attr_list: &str) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     let mut start = 0usize;
     let mut in_quotes = false;

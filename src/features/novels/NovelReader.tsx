@@ -1,5 +1,19 @@
+import {usePresence} from '../discovery/presence';
+import {
+  useNovelPreferences,
+  NovelPreferencesDrawer,
+} from "./NovelPreferences";
+import { useActivity, recordActivity } from "../statistics/activity";
+import { isIncognito, useIncognito } from "../../lib/privacy";
+import {
+  loadOnlineNovel,
+  onlineNovelInfo,
+  onlineNovelProgress,
+  saveOnlineNovelProgress,
+  downloadNovelChapter,
+} from "../content/online";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -7,6 +21,7 @@ import {
   Download,
   Minus,
   Plus,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   getPlatform,
@@ -19,9 +34,19 @@ export function NovelReader() {
   return <Reader key={id} id={id} />;
 }
 function Reader({ id }: { id: string }) {
+  const online = id.startsWith("online-novel:");
+  const [params] = useSearchParams();
+  const [prefs, setPrefs] = useNovelPreferences();
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [chapterBusy, setChapterBusy] = useState(false);
+  const incognito = useIncognito();
+  const [downloadMessage, setDownloadMessage] = useState("");
+  const onlineInfo = online ? onlineNovelInfo(id) : null;
+
   const platform = getPlatform();
   const [doc, setDoc] = useState<NovelDocument | null>(null);
   const [position, setPosition] = useState<NovelProgress | null>(null);
+  usePresence({identity:id+':'+position?.chapterIndex,title:doc?.book.title??'',kind:'reading',state:doc?.chapters[position?.chapterIndex??0]?.title??'Reading',cover:doc?.book.coverUrl,active:Boolean(doc&&position)});
   const [error, setError] = useState("");
   const [saveState, setSaveState] = useState("Saved on this device");
   const [retry, setRetry] = useState(0);
@@ -35,7 +60,31 @@ function Reader({ id }: { id: string }) {
     mounted.current = true;
     let active = true;
     setError("");
-    void Promise.all([platform.getNovel(id), platform.getNovelProgress(id)])
+    void (async () => {
+      const saved = online
+        ? ((await onlineNovelProgress(id)) ?? null)
+        : await platform.getNovelProgress(id);
+      const requested =
+        online && params.has("chapter")
+          ? Math.max(0, Number(params.get("chapter")) || 0)
+          : (saved?.chapterIndex ?? 0);
+      const book = online
+        ? await loadOnlineNovel(id, requested)
+        : await platform.getNovel(id);
+      return [
+        book,
+        online && requested !== saved?.chapterIndex
+          ? {
+              bookId: id,
+              chapterIndex: requested,
+              paragraphIndex: 0,
+              fontSize: saved?.fontSize ?? 20,
+              lineHeight: saved?.lineHeight ?? 1.9,
+              updatedAt: "",
+            }
+          : saved,
+      ] as const;
+    })()
       .then(([book, saved]) => {
         if (!active) return;
         if (!book.chapters.length)
@@ -47,7 +96,14 @@ function Reader({ id }: { id: string }) {
           ? saved
           : {
               bookId: id,
-              chapterIndex: 0,
+              chapterIndex: online
+                ? Math.max(
+                    0,
+                    book.chapters.findIndex(
+                      (chapter) => chapter.paragraphs.length > 0,
+                    ),
+                  )
+                : 0,
               paragraphIndex: 0,
               fontSize: 20,
               lineHeight: 1.9,
@@ -70,13 +126,23 @@ function Reader({ id }: { id: string }) {
       active = false;
       mounted.current = false;
     };
-  }, [id, platform, retry]);
+  }, [id, platform, retry, online, params]);
   const persist = (value: NovelProgress) => {
+    if (isIncognito()) {
+      setSaveState("Incognito · progress is not saved");
+      return;
+    }
     const request = ++saveVersion.current;
     if (mounted.current) setSaveState("Saving…");
     queue.current = queue.current
       .catch(() => {})
-      .then(() => platform.saveNovelProgress(value))
+      .then(() =>
+        isIncognito()
+          ? value
+          : online
+            ? saveOnlineNovelProgress(value)
+            : platform.saveNovelProgress(value),
+      )
       .then(() => {
         if (
           mounted.current &&
@@ -147,6 +213,50 @@ function Reader({ id }: { id: string }) {
       window.clearTimeout(timer);
     };
   }, [doc, chapterIndex]);
+  const lastInteraction = useRef(Date.now());
+  useEffect(() => {
+    const interact = () => {
+      lastInteraction.current = Date.now();
+    };
+    window.addEventListener("scroll", interact, { passive: true });
+    window.addEventListener("keydown", interact);
+    window.addEventListener("pointerdown", interact);
+    return () => {
+      window.removeEventListener("scroll", interact);
+      window.removeEventListener("keydown", interact);
+      window.removeEventListener("pointerdown", interact);
+    };
+  }, []);
+  useActivity({
+    mediaId: onlineInfo?.book.id ?? id,
+    kind: "novel",
+    unitId: String(position?.chapterIndex ?? 0),
+    active: () =>
+      Boolean(doc) &&
+      document.hasFocus() &&
+      Date.now() - lastInteraction.current < 120000,
+    visibleOnly: true,
+  });
+  useEffect(() => {
+    if (!doc || !position) return;
+    const paragraphs = doc.chapters[position.chapterIndex]?.paragraphs;
+    if (
+      paragraphs?.length &&
+      position.paragraphIndex === paragraphs.length - 1
+    ) {
+      const timer = setTimeout(() => {
+        if (document.visibilityState === "visible" && !isIncognito())
+          void recordActivity({
+            mediaId: onlineInfo?.book.id ?? id,
+            kind: "novel",
+            unitId: String(position.chapterIndex),
+            seconds: 0,
+            completed: true,
+          }).catch(() => {});
+      }, 10000);
+      return () => clearTimeout(timer);
+    }
+  }, [doc, position, onlineInfo?.book.id, id]);
   if (error)
     return (
       <div className="empty-state">
@@ -162,7 +272,34 @@ function Reader({ id }: { id: string }) {
     );
   if (!doc || !position) return <p role="status">Opening your book…</p>;
   const chapter = doc.chapters[position.chapterIndex];
-  const changeChapter = (index: number) => {
+  const changeChapter = async (index: number) => {
+    if (chapterBusy) return;
+    if (online && !doc.chapters[index]?.paragraphs.length) {
+      setChapterBusy(true);
+      try {
+        const next = await loadOnlineNovel(id, index);
+        setDoc((previous) =>
+          previous
+            ? {
+                ...previous,
+                chapters: previous.chapters.map((chapter, i) =>
+                  i === index ? next.chapters[i] : chapter,
+                ),
+              }
+            : next,
+        );
+      } catch (error) {
+        setDownloadMessage(
+          error instanceof Error
+            ? error.message
+            : "The chapter could not be loaded.",
+        );
+        return;
+      } finally {
+        setChapterBusy(false);
+      }
+    }
+
     restore.current = 0;
     const next = { ...position, chapterIndex: index, paragraphIndex: 0 };
     current.current = next;
@@ -170,7 +307,7 @@ function Reader({ id }: { id: string }) {
     persist(next);
   };
   const exportBook = () => {
-    const text = doc.chapters
+    const text = (online ? [doc.chapters[position.chapterIndex]] : doc.chapters)
       .map((c) => `# ${c.title}\n\n${c.paragraphs.join("\n\n")}`)
       .join("\n\n");
     const url = URL.createObjectURL(
@@ -192,10 +329,23 @@ function Reader({ id }: { id: string }) {
   return (
     <section
       className="novel-reader"
+      data-reader-theme={prefs.theme}
       style={
         {
           "--novel-font-size": `${position.fontSize}px`,
           "--novel-line-height": position.lineHeight,
+          "--novel-font-family":
+            prefs.fontFamily === "sans"
+              ? "var(--font-sans)"
+              : prefs.fontFamily === "mono"
+                ? "var(--font-mono)"
+                : "var(--font-reading)",
+          "--novel-width": {
+            narrow: "560px",
+            medium: "740px",
+            wide: "960px",
+            full: "100%",
+          }[prefs.width],
         } as CSSProperties
       }
     >
@@ -205,9 +355,38 @@ function Reader({ id }: { id: string }) {
           My books
         </Link>
         <span className="novel-reader-book">{doc.book.title}</span>
+        <button
+          className="btn btn-ghost btn-sm"
+          onClick={() => setPreferencesOpen(true)}
+        >
+          <SlidersHorizontal size={16} />
+          Reader preferences
+        </button>
+        {online && (
+          <button
+            className="btn btn-ghost btn-sm"
+            disabled={chapterBusy}
+            onClick={async () => {
+              setChapterBusy(true);
+              try {
+                await downloadNovelChapter(id, position.chapterIndex);
+                setDownloadMessage("Chapter saved for offline reading.");
+              } catch (err) {
+                setDownloadMessage(
+                  err instanceof Error ? err.message : "Download failed.",
+                );
+              } finally {
+                setChapterBusy(false);
+              }
+            }}
+          >
+            <Download size={16} />
+            Download chapter
+          </button>
+        )}
         <button className="btn btn-ghost btn-sm" onClick={exportBook}>
           <Download size={16} />
-          Export text
+          {online ? "Export chapter" : "Export text"}
         </button>
       </div>
       <div className="novel-reader-controls">
@@ -251,8 +430,11 @@ function Reader({ id }: { id: string }) {
           ariaLabel="Line spacing"
           value={String(position.lineHeight)}
           options={[
+            { value: "1.4", label: "Tight spacing" },
             { value: "1.6", label: "Compact spacing" },
+            { value: "1.8", label: "Standard spacing" },
             { value: "1.9", label: "Comfortable spacing" },
+            { value: "2", label: "Spacious spacing" },
             { value: "2.2", label: "Relaxed spacing" },
           ]}
           onChange={(v) =>
@@ -270,12 +452,20 @@ function Reader({ id }: { id: string }) {
             {saveState}
           </button>
         ) : (
-          <span aria-live="polite">{saveState}</span>
+          <span aria-live="polite">
+            {incognito ? "Incognito · progress is not saved" : saveState}
+          </span>
         )}
       </div>
       <div className="novel-progress-track" aria-hidden="true">
         <span style={{ width: `${percent}%` }} />
       </div>
+      {downloadMessage && (
+        <p className="notice-bar" role="status">
+          {downloadMessage}
+        </p>
+      )}
+      {chapterBusy && <p role="status">Loading chapter…</p>}
       <article ref={article} className="novel-prose">
         <p className="eyebrow">{doc.book.author ?? "YOUR READING SHELF"}</p>
         <h1>{chapter.title}</h1>
@@ -288,7 +478,7 @@ function Reader({ id }: { id: string }) {
       <nav className="novel-chapter-nav" aria-label="Chapter navigation">
         <button
           className="btn"
-          disabled={position.chapterIndex === 0}
+          disabled={chapterBusy || position.chapterIndex === 0}
           onClick={() => changeChapter(position.chapterIndex - 1)}
         >
           <ChevronLeft size={17} />
@@ -300,7 +490,8 @@ function Reader({ id }: { id: string }) {
         {position.chapterIndex < doc.chapters.length - 1 ? (
           <button
             className="btn btn-primary"
-            onClick={() => changeChapter(position.chapterIndex + 1)}
+            disabled={chapterBusy}
+            onClick={() => void changeChapter(position.chapterIndex + 1)}
           >
             Next chapter
             <ChevronRight size={17} />
@@ -311,6 +502,20 @@ function Reader({ id }: { id: string }) {
           </Link>
         )}
       </nav>
+      {preferencesOpen && (
+        <NovelPreferencesDrawer
+          prefs={prefs}
+          fontSize={position.fontSize}
+          lineHeight={position.lineHeight}
+          onChange={setPrefs}
+          onTextChange={(fontSize, lineHeight) =>
+            setPosition((value) =>
+              value ? { ...value, fontSize, lineHeight } : value,
+            )
+          }
+          onClose={() => setPreferencesOpen(false)}
+        />
+      )}
     </section>
   );
 }

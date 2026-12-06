@@ -204,3 +204,26 @@ pub async fn window_set_always_on_top(
         .set_always_on_top(always_on_top)
         .map_err(|e| ApiError::from(CoreError::Internal(e.to_string())))
 }
+
+#[tauri::command]
+pub async fn player_picture_in_picture(
+    embed_url: String,
+    window: tauri::WebviewWindow,
+) -> Result<(), ruvie_core::error::ApiError> {
+    use ruvie_core::error::CoreError;
+    let embed = url::Url::parse(&embed_url)
+        .map_err(|_| CoreError::InvalidInput("Invalid player".into()))?;
+    if window.label() != "main"
+        || embed.scheme() != "https"
+        || !matches!(embed.host_str(), Some("vidsrc.sh" | "vidsrc.to"))
+        || embed.port().is_some()
+        || !embed.username().is_empty()
+        || embed.password().is_some()
+        || !embed.path().starts_with("/embed/")
+    {
+        return Err(CoreError::InvalidInput("Invalid player".into()).into());
+    }
+    crate::player_extraction::picture_in_picture(&window, &embed)
+        .await
+        .map_err(Into::into)
+}

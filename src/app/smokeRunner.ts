@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { getPlatform, isTauriRuntime } from '../platform';
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatform, isTauriRuntime } from "../platform";
 
 interface SmokeConfig {
   active: boolean;
@@ -33,28 +33,34 @@ interface SmokeReport {
   restartPersistedOk: boolean;
   errors: string[];
   playerExtractionOk?: boolean;
+  contentResults?: Record<string, unknown>;
 }
 
 async function testVideoElement(
   src: string,
   vttUrl?: string,
-): Promise<{ loaded: boolean; duration: number; seekedTime: number; cueCount: number }> {
+): Promise<{
+  loaded: boolean;
+  duration: number;
+  seekedTime: number;
+  cueCount: number;
+}> {
   return new Promise((resolve, reject) => {
-    const video = document.createElement('video');
+    const video = document.createElement("video");
     video.muted = true;
-    video.preload = 'auto';
-    video.crossOrigin = 'anonymous';
-    video.style.position = 'fixed';
-    video.style.width = '320px';
-    video.style.height = '180px';
-    video.style.opacity = '0.01';
-    video.style.pointerEvents = 'none';
+    video.preload = "auto";
+    video.crossOrigin = "anonymous";
+    video.style.position = "fixed";
+    video.style.width = "320px";
+    video.style.height = "180px";
+    video.style.opacity = "0.01";
+    video.style.pointerEvents = "none";
 
     if (vttUrl) {
-      const trackEl = document.createElement('track');
-      trackEl.kind = 'captions';
-      trackEl.label = 'English';
-      trackEl.srclang = 'en';
+      const trackEl = document.createElement("track");
+      trackEl.kind = "captions";
+      trackEl.label = "English";
+      trackEl.srclang = "en";
       trackEl.src = vttUrl;
       trackEl.default = true;
       video.appendChild(trackEl);
@@ -65,7 +71,7 @@ async function testVideoElement(
     const cleanup = () => {
       clearTimeout(timer);
       video.pause();
-      video.removeAttribute('src');
+      video.removeAttribute("src");
       video.load();
       video.remove();
     };
@@ -76,7 +82,7 @@ async function testVideoElement(
     }, 15000);
 
     video.addEventListener(
-      'error',
+      "error",
       () => {
         const code = video.error?.code ?? -1;
         cleanup();
@@ -86,18 +92,22 @@ async function testVideoElement(
     );
 
     video.addEventListener(
-      'loadedmetadata',
+      "loadedmetadata",
       async () => {
         try {
           if (video.textTracks.length > 0) {
-            video.textTracks[0].mode = 'showing';
+            video.textTracks[0].mode = "showing";
           }
           const duration = Number.isFinite(video.duration) ? video.duration : 0;
           await new Promise<void>((resSeek, rejSeek) => {
-            video.addEventListener('seeked', () => resSeek(), { once: true });
-            video.addEventListener('error', () => rejSeek(new Error('Seek failed')), {
-              once: true,
-            });
+            video.addEventListener("seeked", () => resSeek(), { once: true });
+            video.addEventListener(
+              "error",
+              () => rejSeek(new Error("Seek failed")),
+              {
+                once: true,
+              },
+            );
             video.currentTime = Math.min(3.0, Math.max(0.5, duration / 2));
           });
           await new Promise((r) => setTimeout(r, 350));
@@ -121,19 +131,19 @@ async function testVideoElement(
 async function testHlsPlayback(
   hlsUrl: string,
 ): Promise<{ loaded: boolean; duration: number; seekedTime: number }> {
-  const { default: Hls } = await import('hls.js');
+  const { default: Hls } = await import("hls.js");
   return new Promise((resolve, reject) => {
     if (!Hls.isSupported()) {
-      reject(new Error('hls.js is not supported in this WebView'));
+      reject(new Error("hls.js is not supported in this WebView"));
       return;
     }
-    const video = document.createElement('video');
+    const video = document.createElement("video");
     video.muted = true;
-    video.style.position = 'fixed';
-    video.style.width = '320px';
-    video.style.height = '180px';
-    video.style.opacity = '0.01';
-    video.style.pointerEvents = 'none';
+    video.style.position = "fixed";
+    video.style.width = "320px";
+    video.style.height = "180px";
+    video.style.opacity = "0.01";
+    video.style.pointerEvents = "none";
     document.body.appendChild(video);
 
     const hls = new Hls({ enableWorker: false });
@@ -141,7 +151,7 @@ async function testHlsPlayback(
       clearTimeout(timer);
       hls.destroy();
       video.pause();
-      video.removeAttribute('src');
+      video.removeAttribute("src");
       video.load();
       video.remove();
     };
@@ -158,21 +168,21 @@ async function testHlsPlayback(
     });
 
     video.addEventListener(
-      'loadedmetadata',
+      "loadedmetadata",
       async () => {
         try {
           const duration = Number.isFinite(video.duration) ? video.duration : 0;
           await new Promise<void>((resSeek, rejSeek) => {
             const onSeeked = () => {
-              video.removeEventListener('error', onSeekErr);
+              video.removeEventListener("error", onSeekErr);
               resSeek();
             };
             const onSeekErr = () => {
-              video.removeEventListener('seeked', onSeeked);
-              rejSeek(new Error('HLS seek failed'));
+              video.removeEventListener("seeked", onSeeked);
+              rejSeek(new Error("HLS seek failed"));
             };
-            video.addEventListener('seeked', onSeeked, { once: true });
-            video.addEventListener('error', onSeekErr, { once: true });
+            video.addEventListener("seeked", onSeeked, { once: true });
+            video.addEventListener("error", onSeekErr, { once: true });
             video.currentTime = Math.min(3.0, Math.max(0.5, duration / 2));
           });
           const seekedTime = video.currentTime;
@@ -195,7 +205,7 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
   if (!isTauriRuntime()) return;
   let cfg: SmokeConfig;
   try {
-    cfg = await invoke<SmokeConfig>('smoke_get_config');
+    cfg = await invoke<SmokeConfig>("smoke_get_config");
   } catch {
     return;
   }
@@ -225,24 +235,175 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
     errors: [],
   };
 
-  if (cfg.phase === 'extraction') {
-    const frame = document.createElement('iframe');
-    frame.src = 'http://127.0.0.1:8299/extraction.html';
+  if (cfg.phase === "content-hls") {
+    try {
+      const url = await invoke<string>("smoke_download_renditions");
+      report.contentResults = await testHlsPlayback(url);
+    } catch (error) {
+      report.errors.push(
+        error instanceof Error ? error.message : JSON.stringify(error),
+      );
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+
+  if (cfg.phase === "discovery") {
+    try {
+      const settings = await platform.getSettings();
+      await platform.updateSettings({
+        ...settings,
+        anilistEnabled: true,
+        incognitoMode: true,
+        discordPresenceEnabled: true,
+      });
+      const feed = await invoke<{
+        data: {
+          Page: {
+            media: {
+              id: number;
+              ruvieId: string;
+              trailer?: { id: string; site: string };
+            }[];
+          };
+        };
+      }>("discovery_anime", { mode: "feed", page: 1, ids: [] });
+      const relation = await invoke<{
+        data: {
+          Page: {
+            media: {
+              id: number;
+              ruvieId: string;
+              relations: { edges: unknown[] };
+            }[];
+          };
+        };
+      }>("discovery_anime", { mode: "relations", ids: [154587], page: 1 });
+      const root = relation.data.Page.media[0];
+      const details = await platform.getMediaDetails(root.ruvieId);
+      const privacy = await invoke<string>("discord_presence", {
+        input: {
+          title: "Synthetic privacy test",
+          kind: "watching",
+          state: "Playing",
+          cover: null,
+          startedAt: null,
+        },
+      });
+      if (
+        !feed.data.Page.media.length ||
+        !details.externalRefs.some(
+          (r) => r.provider === "anilist" && r.externalId === "154587",
+        ) ||
+        privacy !== "inactive"
+      )
+        throw new Error("Discovery identity or native privacy guard failed");
+      await platform.updateSettings({
+        ...settings,
+        anilistEnabled: true,
+        incognitoMode: false,
+        discordPresenceEnabled: false,
+      });
+      const discordConnection = await invoke<string>("discord_probe");
+      let discordActivity = "not_tested";
+      if (discordConnection === "connected") {
+        await platform.updateSettings({
+          ...settings,
+          anilistEnabled: true,
+          incognitoMode: false,
+          discordPresenceEnabled: true,
+        });
+        try {
+          discordActivity = await invoke<string>("discord_presence", {
+            input: {
+              title: "Ruvie",
+              kind: "watching",
+              state: "Connection check",
+              cover: null,
+              startedAt: null,
+            },
+          });
+        } finally {
+          await invoke("discord_presence", { input: null });
+          await platform.updateSettings({
+            ...settings,
+            anilistEnabled: true,
+            incognitoMode: false,
+            discordPresenceEnabled: false,
+          });
+        }
+        if (discordActivity !== "connected")
+          throw new Error(
+            "Discord did not acknowledge the verification activity",
+          );
+      }
+      report.contentResults = {
+        discordActivity,
+        discordConnection,
+        feedCount: feed.data.Page.media.length,
+        trailers: feed.data.Page.media.filter(
+          (m) => m.trailer?.site === "youtube",
+        ).length,
+        relationEdges: root.relations.edges.length,
+        exactCatalogIdentity: true,
+        discordIncognitoGuard: privacy,
+      };
+    } catch (error) {
+      report.errors.push(
+        error instanceof Error ? error.message : JSON.stringify(error),
+      );
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+  if (cfg.phase === "batch") {
+    try {
+      const { runNovelBatchSmoke } = await import("./contentSmoke");
+      report.contentResults = await runNovelBatchSmoke();
+    } catch (error) {
+      report.errors.push(
+        error instanceof Error ? error.message : JSON.stringify(error),
+      );
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+  if (cfg.phase === "content") {
+    const { runContentSmoke } = await import("./contentSmoke");
+    report.contentResults = await runContentSmoke(testHlsPlayback);
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+
+  if (cfg.phase === "extraction") {
+    const frame = document.createElement("iframe");
+    frame.src = "http://127.0.0.1:8299/extraction.html";
     document.body.appendChild(frame);
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error('Extraction fixture did not become ready')), 15000);
+        const timer = window.setTimeout(
+          () => reject(new Error("Extraction fixture did not become ready")),
+          15000,
+        );
         const ready = (event: MessageEvent) => {
-          if (event.source === frame.contentWindow && event.origin === 'http://127.0.0.1:8299' && event.data === 'fixture-video-ready') {
-            window.removeEventListener('message', ready); clearTimeout(timer); resolve();
+          if (
+            event.source === frame.contentWindow &&
+            event.origin === "http://127.0.0.1:8299" &&
+            event.data === "fixture-video-ready"
+          ) {
+            window.removeEventListener("message", ready);
+            clearTimeout(timer);
+            resolve();
           }
         };
-        window.addEventListener('message', ready);
+        window.addEventListener("message", ready);
       });
-      report.playerExtractionOk = await invoke<boolean>('smoke_inspect_player');
-    } catch (error) { report.errors.push(String(error)); }
+      report.playerExtractionOk = await invoke<boolean>("smoke_inspect_player");
+    } catch (error) {
+      report.errors.push(String(error));
+    }
     frame.remove();
-    await invoke('smoke_submit_report', { report });
+    await invoke("smoke_submit_report", { report });
     return;
   }
 
@@ -254,17 +415,24 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
   }
 
   try {
-    await invoke('unauthorized_arbitrary_file_read', { path: 'C:/Windows/win.ini' });
-    report.errors.push('unauthorized command unexpectedly succeeded');
+    await invoke("unauthorized_arbitrary_file_read", {
+      path: "C:/Windows/win.ini",
+    });
+    report.errors.push("unauthorized command unexpectedly succeeded");
   } catch {
     report.unauthorizedCmdDenied = true;
   }
 
   if (cfg.mp4Url) {
     try {
-      const r206 = await fetch(cfg.mp4Url, { headers: { Range: 'bytes=0-1023' } });
-      report.range206Ok = r206.status === 206 && (await r206.arrayBuffer()).byteLength === 1024;
-      const r416 = await fetch(cfg.mp4Url, { headers: { Range: 'bytes=99999999-100000000' } });
+      const r206 = await fetch(cfg.mp4Url, {
+        headers: { Range: "bytes=0-1023" },
+      });
+      report.range206Ok =
+        r206.status === 206 && (await r206.arrayBuffer()).byteLength === 1024;
+      const r416 = await fetch(cfg.mp4Url, {
+        headers: { Range: "bytes=99999999-100000000" },
+      });
       report.range416Ok = r416.status === 416;
       const origin = new URL(cfg.mp4Url).origin;
       const rBad = await fetch(`${origin}/local-file?path=C:/Windows/win.ini`);
@@ -307,14 +475,16 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
 
   // Full native app journey: Phase 1 ("seed") writes real media/manga/progress/playlist;
   // Phase 2 ("verify_restart") confirms persistence after full process restart!
-  if (cfg.phase === 'seed' && cfg.fixturesDir) {
-    const fixturesBase = cfg.fixturesDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (cfg.phase === "seed" && cfg.fixturesDir) {
+    const fixturesBase = cfg.fixturesDir
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "");
     try {
       const vid = await platform.importLocalVideo({
         filePath: `${fixturesBase}/video/sample-bars.mp4`,
-        title: 'Smoke Test Movie',
-        kind: 'movie',
-        genres: ['Sci-Fi', 'Drama'],
+        title: "Smoke Test Movie",
+        kind: "movie",
+        genres: ["Sci-Fi", "Drama"],
         subtitlePath: `${fixturesBase}/video/sample-bars.vtt`,
       });
       const desc = await platform.getPlaybackDescriptor(vid.source.id);
@@ -326,8 +496,8 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
 
       const manga = await platform.importLocalManga({
         path: `${fixturesBase}/manga/sample-chapter.cbz`,
-        title: 'Smoke Test Manga',
-        chapterLabel: 'Ch. 1',
+        title: "Smoke Test Manga",
+        chapterLabel: "Ch. 1",
       });
       const chView = await platform.openMangaChapter(manga.source.id);
       const pageFetch = await fetch(chView.pages[0].imageUrl);
@@ -346,50 +516,55 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
 
       await platform.upsertLibraryEntry({
         mediaItemId: vid.mediaItem.id,
-        status: 'watching',
+        status: "watching",
         isFavorite: true,
       });
-      const pl = await platform.createPlaylist('Native Smoke Playlist', null);
+      const pl = await platform.createPlaylist("Native Smoke Playlist", null);
       const pi1 = await platform.addPlaylistItem(pl.id, vid.mediaItem.id);
       const pi2 = await platform.addPlaylistItem(pl.id, manga.mediaItem.id);
       const reordered = await platform.reorderPlaylist(pl.id, [pi2.id, pi1.id]);
       report.libraryAndPlaylistOk =
-        reordered.length === 2 && reordered[0].mediaItemId === manga.mediaItem.id;
+        reordered.length === 2 &&
+        reordered[0].mediaItemId === manga.mediaItem.id;
 
       const exported = await platform.exportLibraryJson();
       report.exportAllowlistOk =
-        exported.includes('Smoke Test Movie') &&
-        !exported.includes('sample-bars.mp4') &&
-        !exported.includes('sample-chapter.cbz');
+        exported.includes("Smoke Test Movie") &&
+        !exported.includes("sample-bars.mp4") &&
+        !exported.includes("sample-chapter.cbz");
 
       const currentSettings = await platform.getSettings();
-      await platform.updateSettings({ ...currentSettings, theme: 'sepia' });
+      await platform.updateSettings({ ...currentSettings, theme: "sepia" });
     } catch (e) {
       report.errors.push(`seed_journey: ${String(e)}`);
     }
-  } else if (cfg.phase === 'verify_restart') {
+  } else if (cfg.phase === "verify_restart") {
     try {
       const cw = await platform.listContinueWatching(10);
       const cr = await platform.listContinueReading(10);
       const favs = await platform.listLibraryEntries({ favoritesOnly: true });
       const pls = await platform.listPlaylists();
-      const plItems = pls.length > 0 ? await platform.getPlaylistItems(pls[0].id) : [];
+      const plItems =
+        pls.length > 0 ? await platform.getPlaylistItems(pls[0].id) : [];
       const persistedSettings = await platform.getSettings();
 
       const watchOk = cw.some(
         (c) =>
-          c.mediaTitle === 'Smoke Test Movie' &&
+          c.mediaTitle === "Smoke Test Movie" &&
           Math.abs(c.progress.positionSeconds - 3.25) < 0.05,
       );
       const readOk = cr.some(
-        (r) => r.mediaTitle === 'Smoke Test Manga' && r.progress.pageIndex === 4,
+        (r) =>
+          r.mediaTitle === "Smoke Test Manga" && r.progress.pageIndex === 4,
       );
-      const favOk = favs.some((f) => f.item.title === 'Smoke Test Movie' && f.entry.isFavorite);
+      const favOk = favs.some(
+        (f) => f.item.title === "Smoke Test Movie" && f.entry.isFavorite,
+      );
       const plOk =
-        pls.some((p) => p.name === 'Native Smoke Playlist') &&
+        pls.some((p) => p.name === "Native Smoke Playlist") &&
         plItems.length === 2 &&
-        plItems[0].mediaTitle === 'Smoke Test Manga';
-      const themeOk = persistedSettings.theme === 'sepia';
+        plItems[0].mediaTitle === "Smoke Test Manga";
+      const themeOk = persistedSettings.theme === "sepia";
 
       report.restartPersistedOk = watchOk && readOk && favOk && plOk && themeOk;
       if (!report.restartPersistedOk) {
@@ -402,5 +577,5 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
     }
   }
 
-  await invoke('smoke_submit_report', { report });
+  await invoke("smoke_submit_report", { report });
 }

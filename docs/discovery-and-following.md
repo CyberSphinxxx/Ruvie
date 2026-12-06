@@ -1,0 +1,55 @@
+# Discovery, followed-title updates, batches, and Discord
+
+Implemented 2026-12-06 (Asia/Manila), extending the [Yorumi integration](yorumi-integration.md). Adaptations remain covered by [third-party notices](../THIRD_PARTY_NOTICES.md), also bundled in Settings → Credits.
+
+## Batch downloads
+
+Anime, manga, and novel chapter lists offer **Next 5 unread**, **Next 10 unread**, **Next 25 unread**, and **All unread**. Selection keeps source order and skips saved chapters, known completed units, and existing native episode jobs. Novel completion markers begin with this update; earlier reading sessions may not have per-chapter completion records.
+
+The preparation queue is stored transactionally in device IndexedDB. It continues when navigating to another page and resumes interrupted preparation on restart. Reading chapters save to offline storage; anime episodes resolve fresh source URLs and transfer to the existing native video queue. Finished preparation is distinct from a finished video download. Downloads exposes progress, failed items, retry, clear finished, and **Stop after current item**. Stopping preparation does not cancel video jobs already transferred to the native queue; those retain their own cancel controls.
+
+Queue checks cover restart recovery, duplicate pending entries, source failures, retry, and clearing finished work. A live native batch prepared two novel chapters and reopened their 72 and 76 stored paragraphs with no errors. Existing native tests cover the resulting video download pipeline.
+
+## New episode and chapter notifications
+
+Use **Follow updates** on an episode/chapter list. The first follow records the current source index as a baseline, so existing releases do not flood the inbox. The bell and **Title updates** sidebar destination show later additions, read status, source-check errors, and unfollow controls.
+
+Checks run at startup, after reconnection, and every 15 minutes while Ruvie is open. Each pass processes at most 20 titles, oldest checks first. Incognito pauses automatic and manual checks; a Settings toggle disables automatic checks. These are in-app notifications, not OS push notifications or a background service when Ruvie is closed.
+
+Anime checks can use AniList's aired-episode metadata if the provider's episode index is incomplete. A reported release does not guarantee that a streaming source already has the video. Manga and novel checks compare source chapter IDs; duplicates, reordering, and removed entries do not generate false updates. Tests cover baseline creation, one notification per addition, read status, and incognito suppression.
+
+## Anime season mapping
+
+**Seasons & parts** uses explicit AniList prequel/sequel relationships, release dates, and catalog IDs. Each related TV part has a separate canonical Ruvie title and its own episode numbering, progress, and download identity. The stream adapter resolves that exact catalog identity to MAL rather than guessing another season from a similar title.
+
+The player uses the indexed episode count to move from the final episode to the next TV part when available. Incomplete relations or episode counts retain manual episode controls and retry. This does not import Yorumi's full AniBridge/TMDB episode-range mapping database or invent offsets for split cours. Movie adaptations and unrelated spin-offs are not automatically merged into TV seasons.
+
+Native and frontend checks cover stable catalog identity, chronological ordering, duplicate relation removal, and exclusion of manga adaptations. The live native query returned six relation edges for the inspected title and preserved its exact AniList reference.
+
+## Explore trailer feed
+
+The new **Explore** sidebar destination offers real trending anime trailers from AniList, a large cinematic preview stage, genre filters, an upcoming-title rail, pagination, keyboard Up/Down navigation, title details, and a YouTube fallback link. Trailer IDs are validated before embedding. Only the selected trailer mounts a player; selecting another removes the old iframe. Playback is click-to-play, begins muted, and stops while the page is hidden or unmounted. This avoids automatic playback under reduced-motion preferences as well.
+
+Metadata requires the existing optional AniList setting. Native queries are fixed read-only GraphQL operations against the official endpoint, validate IDs and pagination, bound response size, and return recoverable errors for rate limits and network failures. Browser requests are deduplicated with a bounded five-minute memory cache. The native query inserts exact catalog references so **View anime** opens the correct title.
+
+Browser verification loaded real feed content, played a 1:32 trailer, switched to another title, inspected dark and light themes, and checked 760px and 390px widths without document-level horizontal overflow. Keyboard alternatives and controls have accessible labels. Automated tests cover click-to-play, old-player removal, filtering, safe IDs, and the catalog-disabled state. Screen-reader certification and exhaustive third-party trailer availability are not claimed.
+
+## Discord presence
+
+Settings → **Title updates & Discord** has an opt-in sharing toggle, status, public Application ID, and **Test Discord connection**. Ruvie's supplied Application ID is `1579066098379399299`; no token or login is needed for local Discord IPC.
+
+Presence includes the watching/reading title, anime episode or TV season/episode, manga page/chapter, novel chapter, playback state, elapsed activity time, and allowed catalog artwork when available. A playing mini player remains eligible while navigating. Reading takes precedence over a paused player. Reading/paused presence clears after two minutes without interaction; active video remains visible. Updates are debounced and periodic, and a dropped Discord connection is retried.
+
+Both frontend and Rust enforce incognito. Saving incognito or disabling sharing clears native presence, and page exit clears it too. Incoming display strings are bounded by UTF-8 bytes; artwork hosts are limited to catalog hosts. IPC runs off the UI thread. Ruvie validates the READY acknowledgement and the activity response instead of assuming that opening a pipe or writing a packet succeeded. The connection-test button publishes no activity.
+
+Tests cover disabled/private sessions never connecting, public ID validation, UTF-8 bounds, handshake rejection, and immediate frontend clearing on incognito. Live native verification also checks the desktop Discord connection; the generic activity test is cleared immediately. Appearance ultimately depends on Discord desktop and its activity-sharing settings.
+
+## Verification
+
+- `npm test -- --reporter=dot`: 113 tests across 34 files.
+- `npm run lint`, `npm run build`: ESLint, TypeScript, and production bundle checks. Vite retains its advisory about large application/HLS chunks.
+- `npm run test:rust`: 74 native tests plus documentation checks. A concurrent earlier run had a documentation-build failure; the isolated rerun passed.
+- `npm run clippy`, `npm run fmt:check`: native lint and formatting checks.
+- Isolated WebView2 discovery check: 24 catalog entries, 22 trailer references, exact catalog identity retained, and Discord incognito guard returned `inactive` with no errors. Discord returned valid READY and activity acknowledgements; the generic connection-check activity was immediately cleared.
+
+Temporary profiles, reports, and provider responses are kept in ignored `.toolchains/`. The installed app's library and settings are not modified by these checks. These changes are source/build changes, not a published release.

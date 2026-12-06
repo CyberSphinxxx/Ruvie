@@ -13,7 +13,7 @@ pub fn sanitize_reading_mode(mode: Option<String>) -> Option<String> {
     mode.and_then(|m| match m.as_str() {
         "paged" | "single" => Some("paged".to_string()),
         "vertical" | "webtoon" => Some("webtoon".to_string()),
-        "webtoon_gaps" | "double" => Some(m),
+        "webtoon_gaps" | "double" | "paged_vertical" => Some(m),
         _ => None,
     })
 }

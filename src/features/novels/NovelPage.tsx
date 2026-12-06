@@ -1,3 +1,6 @@
+import { contentGet } from "../content/storage";
+import type { OnlineNovelSession } from "../content/online";
+import { OnlineContentPanel } from "../content/OnlineContentPanel";
 import { plainSynopsis } from "../../lib/text";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -29,6 +32,7 @@ export function NovelPage() {
   const [page, setPage] = useState(1);
   const [catalog, setCatalog] = useState<NovelCatalogPage | null>(null);
   const [books, setBooks] = useState<NovelBook[]>([]);
+  const [onlineBooks, setOnlineBooks] = useState<OnlineNovelSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -47,8 +51,19 @@ export function NovelPage() {
     setError("");
     void (
       tab === "library"
-        ? platform.listNovels().then((value) => {
-            if (load === requests.current) setBooks(value);
+        ? Promise.all([
+            platform.listNovels(),
+            contentGet<OnlineNovelSession[]>("continue-novels").catch(
+              () => undefined,
+            ),
+          ]).then(([value, online = []]) => {
+            if (load !== requests.current) return;
+            setOnlineBooks(online);
+            const all = new Map(value.map((book) => [book.id, book]));
+            for (const session of online)
+              if (!all.has(session.book.id))
+                all.set(session.book.id, session.book);
+            setBooks([...all.values()]);
           })
         : platform
             .searchNovels(params.get("q") ?? undefined, page)
@@ -76,6 +91,12 @@ export function NovelPage() {
     setQuery(params.get("q") ?? "");
   }, [params]);
   const items = tab === "library" ? books : (catalog?.books ?? []);
+  const readingPath = (book: NovelBook) => {
+    const online = onlineBooks.find((session) => session.book.id === book.id);
+    return online && !book.importedAt
+      ? `/novels/read/${encodeURIComponent(online.readerId)}`
+      : `/novels/read/${encodeURIComponent(book.id)}`;
+  };
   const startImport = (book: NovelBook | null) => {
     setSelected(book);
     setTitle(book?.title ?? "");
@@ -236,7 +257,7 @@ export function NovelPage() {
             </h2>
             <p className="text-muted">
               {tab === "catalog"
-                ? "Catalog by AniList · Import a copy to read"
+                ? "Catalog by AniList · Online chapters and your own books"
                 : "Imported books stay on this device and work offline"}
             </p>
           </div>
@@ -291,7 +312,7 @@ export function NovelPage() {
           </div>
         ) : !items.length && !error ? (
           <div className="empty-state">
-            <Rui />
+            <Rui pose="reading" />
             <h2>
               {tab === "library"
                 ? "Your next chapter starts here"
@@ -337,18 +358,15 @@ export function NovelPage() {
                   </button>
                 </h3>
                 {book.chapterCount > 0 ? (
-                  <Link
-                    className="text-link"
-                    to={`/novels/read/${encodeURIComponent(book.id)}`}
-                  >
+                  <Link className="text-link" to={readingPath(book)}>
                     <BookOpen size={14} /> Read book
                   </Link>
                 ) : (
                   <button
                     className="text-link"
-                    onClick={() => startImport(book)}
+                    onClick={() => setSelected(book)}
                   >
-                    Import to read
+                    View chapters
                   </button>
                 )}
               </article>
@@ -398,10 +416,7 @@ export function NovelPage() {
                   "Your own copy, ready for a quiet reading session."}
               </p>
               {selected.chapterCount > 0 ? (
-                <Link
-                  className="btn btn-primary"
-                  to={`/novels/read/${encodeURIComponent(selected.id)}`}
-                >
+                <Link className="btn btn-primary" to={readingPath(selected)}>
                   Read book
                 </Link>
               ) : (
@@ -409,11 +424,12 @@ export function NovelPage() {
                   className="btn btn-primary"
                   onClick={() => startImport(selected)}
                 >
-                  Import a copy to read
+                  Import your own copy
                 </button>
               )}
             </div>
           </div>
+          <OnlineContentPanel key={selected.id} book={selected} />
         </Dialog>
       )}
       {importing && (

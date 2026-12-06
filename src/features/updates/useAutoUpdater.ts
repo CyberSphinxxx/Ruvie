@@ -1,23 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { humanizeError } from '../../lib/humanize';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { humanizeError } from "../../lib/humanize";
 import {
   type AppSettings,
   type UpdateCheckResult,
   type UpdateProgressEvent,
   type UpdaterConfigStatus,
   getPlatform,
-} from '../../platform';
+} from "../../platform";
 
 export type UpdatePhase =
-  | 'idle'
-  | 'checking'
-  | 'up_to_date'
-  | 'available'
-  | 'downloading'
-  | 'installing'
-  | 'ready'
-  | 'not_configured'
-  | 'error';
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "installing"
+  | "ready"
+  | "not_configured"
+  | "error";
 
 export interface AutoUpdaterState {
   configStatus: UpdaterConfigStatus | null;
@@ -43,7 +43,12 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 function isEnjoyingMedia() {
   const path = window.location.pathname;
-  return ['/player/', '/reader/', '/novels/read/', '/stream/'].some((prefix) => path.startsWith(prefix)) || path === '/stream';
+  if (document.querySelector(".persistent-playback.is-mini")) return true;
+  return (
+    ["/player/", "/reader/", "/novels/read/", "/stream/", "/anime/watch/"].some(
+      (prefix) => path.startsWith(prefix),
+    ) || path === "/stream"
+  );
 }
 
 export function useAutoUpdater(
@@ -63,7 +68,7 @@ export function useAutoUpdater(
   const [state, setState] = useState<AutoUpdaterState>({
     configStatus: null,
     checkResult: null,
-    phase: 'idle',
+    phase: "idle",
     availableVersion: null,
     releaseNotes: null,
     downloadedBytes: 0,
@@ -91,7 +96,7 @@ export function useAutoUpdater(
         setState((prev) => ({
           ...prev,
           configStatus: status,
-          phase: status.configured ? prev.phase : 'not_configured',
+          phase: status.configured ? prev.phase : "not_configured",
         }));
       })
       .catch(() => {});
@@ -100,44 +105,44 @@ export function useAutoUpdater(
       .onUpdateProgress((evt: UpdateProgressEvent) => {
         if (!active) return;
         setState((prev) => {
-          if (evt.phase === 'started') {
+          if (evt.phase === "started") {
             return {
               ...prev,
-              phase: 'downloading',
+              phase: "downloading",
               availableVersion: evt.version || prev.availableVersion,
               downloadedBytes: 0,
               totalBytes: evt.totalBytes,
               errorMessage: null,
             };
           }
-          if (evt.phase === 'progress') {
+          if (evt.phase === "progress") {
             return {
               ...prev,
-              phase: 'downloading',
+              phase: "downloading",
               availableVersion: evt.version || prev.availableVersion,
               downloadedBytes: evt.downloadedBytes,
               totalBytes: evt.totalBytes ?? prev.totalBytes,
             };
           }
-          if (evt.phase === 'installing') {
+          if (evt.phase === "installing") {
             return {
               ...prev,
-              phase: 'installing',
+              phase: "installing",
               availableVersion: evt.version || prev.availableVersion,
             };
           }
-          if (evt.phase === 'ready') {
+          if (evt.phase === "ready") {
             return {
               ...prev,
-              phase: 'ready',
+              phase: "ready",
               availableVersion: evt.version || prev.availableVersion,
             };
           }
-          if (evt.phase === 'error') {
+          if (evt.phase === "error") {
             return {
               ...prev,
-              phase: 'error',
-              errorMessage: evt.message ?? 'Update could not be completed.',
+              phase: "error",
+              errorMessage: evt.message ?? "Update could not be completed.",
             };
           }
           return prev;
@@ -166,7 +171,7 @@ export function useAutoUpdater(
       if (!mountedRef.current) return;
       setState((prev) => ({
         ...prev,
-        phase: prev.phase === 'ready' ? 'ready' : 'error',
+        phase: prev.phase === "ready" ? "ready" : "error",
         errorMessage: humanizeError(err).message,
       }));
     }
@@ -182,7 +187,7 @@ export function useAutoUpdater(
       let installedOk = false;
       setState((prev) => ({
         ...prev,
-        phase: 'downloading',
+        phase: "downloading",
         downloadedBytes: 0,
         totalBytes: null,
         errorMessage: null,
@@ -192,27 +197,27 @@ export function useAutoUpdater(
         const downloaded = await platform.downloadUpdate();
         if (!mountedRef.current) return;
         if (!downloaded) {
-          phaseRef.current = 'up_to_date';
-          setState((prev) => ({ ...prev, phase: 'up_to_date' }));
+          phaseRef.current = "up_to_date";
+          setState((prev) => ({ ...prev, phase: "up_to_date" }));
           return;
         }
         downloadedRef.current = true;
         if (opts?.autoRestart && isEnjoyingMedia()) {
-          phaseRef.current = 'available';
-          setState((prev) => ({ ...prev, phase: 'available' }));
+          phaseRef.current = "available";
+          setState((prev) => ({ ...prev, phase: "available" }));
           return;
         }
         downloadedRef.current = false;
         const installed = await platform.installUpdate();
         if (!mountedRef.current) return;
         if (!installed) {
-          phaseRef.current = 'up_to_date';
-          setState((prev) => ({ ...prev, phase: 'up_to_date' }));
+          phaseRef.current = "up_to_date";
+          setState((prev) => ({ ...prev, phase: "up_to_date" }));
           return;
         }
         installedOk = true;
-        phaseRef.current = 'ready';
-        setState((prev) => ({ ...prev, phase: 'ready' }));
+        phaseRef.current = "ready";
+        setState((prev) => ({ ...prev, phase: "ready" }));
         if (opts?.autoRestart && !isEnjoyingMedia()) {
           await platform.restartForUpdate();
         }
@@ -220,7 +225,7 @@ export function useAutoUpdater(
         if (!mountedRef.current) return;
         setState((prev) => ({
           ...prev,
-          phase: installedOk ? 'ready' : 'error',
+          phase: installedOk ? "ready" : "error",
           errorMessage: humanizeError(err).message,
         }));
       } finally {
@@ -234,15 +239,21 @@ export function useAutoUpdater(
     async (opts?: { background?: boolean }) => {
       const background = Boolean(opts?.background);
       const isReadyOrInstalling = () =>
-        installingRef.current || downloadedRef.current || phaseRef.current === 'ready';
+        installingRef.current ||
+        downloadedRef.current ||
+        phaseRef.current === "ready";
       if (isReadyOrInstalling()) return;
-      if (background && typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (background && typeof navigator !== "undefined" && !navigator.onLine) {
         return;
       }
 
       const checkVer = ++checkVersionRef.current;
       if (!background) {
-        setState((prev) => ({ ...prev, phase: 'checking', errorMessage: null }));
+        setState((prev) => ({
+          ...prev,
+          phase: "checking",
+          errorMessage: null,
+        }));
       }
 
       try {
@@ -250,21 +261,21 @@ export function useAutoUpdater(
         if (!mountedRef.current || checkVer !== checkVersionRef.current) return;
         if (isReadyOrInstalling()) return;
 
-        if (result.status === 'not_configured') {
+        if (result.status === "not_configured") {
           setState((prev) => ({
             ...prev,
             checkResult: result,
-            phase: 'not_configured',
+            phase: "not_configured",
             errorMessage: null,
           }));
           return;
         }
 
-        if (result.status === 'available' && result.version) {
+        if (result.status === "available" && result.version) {
           setState((prev) => ({
             ...prev,
             checkResult: result,
-            phase: 'available',
+            phase: "available",
             availableVersion: result.version,
             releaseNotes: result.notes,
             errorMessage: null,
@@ -280,7 +291,7 @@ export function useAutoUpdater(
         setState((prev) => ({
           ...prev,
           checkResult: result,
-          phase: 'up_to_date',
+          phase: "up_to_date",
           availableVersion: null,
           releaseNotes: null,
           errorMessage: null,
@@ -291,7 +302,7 @@ export function useAutoUpdater(
         if (background) return;
         setState((prev) => ({
           ...prev,
-          phase: 'error',
+          phase: "error",
           errorMessage: humanizeError(err).message,
         }));
       }
@@ -301,7 +312,12 @@ export function useAutoUpdater(
 
   // Automatic background startup check + periodic 6-hour check when enabled on desktop
   useEffect(() => {
-    if (!enabled || !platform.supportsNativeFeatures || !settings.autoCheckUpdates) return;
+    if (
+      !enabled ||
+      !platform.supportsNativeFeatures ||
+      !settings.autoCheckUpdates
+    )
+      return;
     if (!state.configStatus?.configured) return;
 
     const timer = window.setTimeout(() => {
@@ -326,14 +342,26 @@ export function useAutoUpdater(
   ]);
 
   useEffect(() => {
-    if (!enabled || !platform.supportsNativeFeatures || !settings.autoCheckUpdates || !settings.autoInstallUpdates) return;
+    if (
+      !enabled ||
+      !platform.supportsNativeFeatures ||
+      !settings.autoCheckUpdates ||
+      !settings.autoInstallUpdates
+    )
+      return;
     const resume = window.setInterval(() => {
-      if (phaseRef.current === 'available' && !isEnjoyingMedia()) {
+      if (phaseRef.current === "available" && !isEnjoyingMedia()) {
         void installNow({ autoRestart: true });
       }
     }, 30_000);
     return () => window.clearInterval(resume);
-  }, [enabled, platform.supportsNativeFeatures, settings.autoCheckUpdates, settings.autoInstallUpdates, installNow]);
+  }, [
+    enabled,
+    platform.supportsNativeFeatures,
+    settings.autoCheckUpdates,
+    settings.autoInstallUpdates,
+    installNow,
+  ]);
 
   const dismissBanner = useCallback(() => {
     setState((prev) => ({

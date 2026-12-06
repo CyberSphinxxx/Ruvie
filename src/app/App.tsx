@@ -1,21 +1,27 @@
-import { NovelPage } from '../features/novels/NovelPage';
-import { NovelReader } from '../features/novels/NovelReader';
-import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AppShell } from './AppShell';
-import { type AppSettings, DEFAULT_APP_SETTINGS, getPlatform } from '../platform';
-import { applyTheme, resolveThemeId } from '../styles/themes';
-import { HomePage } from '../features/home/HomePage';
-import { DiscoverPage } from '../features/discover/DiscoverPage';
-import { DetailsPage } from '../features/details/DetailsPage';
-import { DownloadsPage } from '../features/downloads/DownloadsPage';
-import { LibraryPage } from '../features/library/LibraryPage';
-import { PlayerPage } from '../features/player/PlayerPage';
-import { StreamPage } from '../features/streaming/StreamPage';
-import { ReaderPage } from '../features/reader/ReaderPage';
-import { SettingsPage } from '../features/settings/SettingsPage';
-import { ReleasesPage } from '../features/updates/ReleasesPage';
-import { useAutoUpdater } from '../features/updates/useAutoUpdater';
+import { ExplorePage } from "../features/discovery/ExplorePage";
+import { FollowingPage } from "../features/discovery/FollowingPage";
+import { StatisticsPage } from "../features/statistics/StatisticsPage";
+import { setIncognito } from "../lib/privacy";
+import { NovelPage } from "../features/novels/NovelPage";
+import { NovelReader } from "../features/novels/NovelReader";
+import React, { useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AppShell } from "./AppShell";
+import {
+  type AppSettings,
+  DEFAULT_APP_SETTINGS,
+  getPlatform,
+} from "../platform";
+import { applyTheme, resolveThemeId } from "../styles/themes";
+import { HomePage } from "../features/home/HomePage";
+import { DiscoverPage } from "../features/discover/DiscoverPage";
+import { DetailsPage } from "../features/details/DetailsPage";
+import { DownloadsPage } from "../features/downloads/DownloadsPage";
+import { LibraryPage } from "../features/library/LibraryPage";
+import { ReaderPage } from "../features/reader/ReaderPage";
+import { SettingsPage } from "../features/settings/SettingsPage";
+import { ReleasesPage } from "../features/updates/ReleasesPage";
+import { useAutoUpdater } from "../features/updates/useAutoUpdater";
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -33,16 +39,20 @@ export const App: React.FC = () => {
           ...loaded,
           theme: resolveThemeId(loaded.theme),
         };
+        setIncognito(resolvedLoaded.incognitoMode ?? false);
         setSettings(resolvedLoaded);
       })
       .catch(() => {})
-      .finally(() => { if (active) setSettingsLoaded(true); });
+      .finally(() => {
+        if (active) setSettingsLoaded(true);
+      });
     return () => {
       active = false;
     };
   }, []);
 
   useEffect(() => {
+    setIncognito(settings.incognitoMode ?? false);
     applyTheme(settings.theme);
     document.documentElement.dataset.reducedMotion = String(
       settings.reducedMotionOverride,
@@ -52,9 +62,7 @@ export const App: React.FC = () => {
   return (
     <BrowserRouter>
       <Routes>
-        <Route
-          element={<AppShell updater={updater} />}
-        >
+        <Route element={<AppShell updater={updater} settings={settings} />}>
           <Route path="/" element={<HomePage />} />
           <Route
             path="/movies"
@@ -112,21 +120,28 @@ export const App: React.FC = () => {
             }
           />
           <Route path="/details/:id" element={<DetailsPage />} />
-          <Route path="/stream" element={<StreamPage autoPlayNext={settings.playerAutoPlayNext ?? true} />} />
-          <Route path="/stream/:id" element={<StreamPage autoPlayNext={settings.playerAutoPlayNext ?? true} />} />
-          <Route
-            path="/player/:sourceId"
-            element={<PlayerPage settings={settings} />}
-          />
+          <Route path="/stream" element={null} />
+          <Route path="/stream/:id" element={null} />
+          <Route path="/player/:sourceId" element={null} />
           <Route
             path="/reader/:sourceId"
             element={<ReaderPage settings={settings} />}
           />
           <Route path="/novels" element={<NovelPage />} />
           <Route path="/novels/read/:id" element={<NovelReader />} />
+          <Route path="/anime/watch/:id" element={null} />
+          <Route
+            path="/explore"
+            element={<ExplorePage settings={settings} />}
+          />
+          <Route path="/following" element={<FollowingPage />} />
+          <Route path="/statistics" element={<StatisticsPage />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/downloads" element={<DownloadsPage />} />
-          <Route path="/settings/releases" element={<ReleasesPage updater={updater} />} />
+          <Route
+            path="/settings/releases"
+            element={<ReleasesPage updater={updater} />}
+          />
           <Route
             path="/settings"
             element={

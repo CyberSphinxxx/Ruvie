@@ -298,3 +298,135 @@ impl AniListMetadataProvider {
         })
     }
 }
+
+impl AniListMetadataProvider {
+    /// Fixed, read-only queries. Never accepts arbitrary GraphQL or a caller-supplied host.
+    pub async fn discovery(
+        &self,
+        mode: &str,
+        page: u32,
+        ids: Vec<u64>,
+    ) -> CoreResult<serde_json::Value> {
+        if !self.db.get_settings()?.anilist_enabled {
+            return Err(CoreError::AuthRequired(
+                "Enable AniList in Settings to discover trailers and anime seasons.".into(),
+            ));
+        }
+        if ids.len() > 50
+            || ids.iter().any(|id| *id == 0 || *id > i32::MAX as u64)
+            || !(1..=100).contains(&page)
+        {
+            return Err(CoreError::InvalidInput("Invalid discovery request".into()));
+        }
+        let fields = "id idMal type format status episodes chapters seasonYear startDate { year month day } title { english romaji native } description(asHtml:false) coverImage { large extraLarge } bannerImage genres averageScore trailer { id site } nextAiringEpisode { episode airingAt }";
+        let query = match mode {
+            "feed" => format!("query($page:Int!) {{ Page(page:$page,perPage:24) {{ pageInfo {{ hasNextPage }} media(type:ANIME,isAdult:false,sort:TRENDING_DESC) {{ {fields} }} }} }}"),
+            "relations" if ids.len() == 1 => format!("query($ids:[Int]) {{ Page(perPage:1) {{ media(id_in:$ids,type:ANIME,isAdult:false) {{ {fields} relations {{ edges {{ relationType node {{ {fields} }} }} }} }} }} }}"),
+            "airing" if !ids.is_empty() => format!("query($ids:[Int]) {{ Page(perPage:50) {{ media(id_in:$ids,isAdult:false) {{ {fields} }} }} }}"),
+            _ => return Err(CoreError::InvalidInput("Unknown discovery operation".into())),
+        };
+        let response = self
+            .http
+            .post(&self.endpoint)
+            .json(&serde_json::json!({"query":query,"variables":{"page":page,"ids":ids}}))
+            .send()
+            .await
+            .map_err(|_| CoreError::Offline("AniList could not be reached. Try again.".into()))?;
+        if response.status().as_u16() == 429 {
+            return Err(CoreError::RateLimit(
+                "AniList is busy. Please wait before refreshing.".into(),
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(CoreError::SourceUnavailable(format!(
+                "AniList returned HTTP {}",
+                response.status()
+            )));
+        }
+        let bytes =
+            read_bounded_bytes(response, MAX_ANILIST_RESPONSE_BYTES, "Anime discovery").await?;
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::SourceUnavailable("Invalid anime metadata".into()))?;
+        if value.get("errors").is_some() {
+            return Err(CoreError::SourceUnavailable(
+                "Anime metadata is temporarily unavailable. Try again.".into(),
+            ));
+        }
+        if let Some(media) = value
+            .pointer_mut("/data/Page/media")
+            .and_then(|v| v.as_array_mut())
+        {
+            for node in media {
+                self.ingest_discovery_node(node)?;
+                if let Some(edges) = node
+                    .pointer_mut("/relations/edges")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    for edge in edges {
+                        if let Some(related) = edge.get_mut("node") {
+                            self.ingest_discovery_node(related)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(value)
+    }
+    fn ingest_discovery_node(&self, node: &mut serde_json::Value) -> CoreResult<()> {
+        if node["type"] != "ANIME" {
+            return Ok(());
+        }
+        let m: GqlMedia = serde_json::from_value(node.clone())
+            .map_err(|_| CoreError::SourceUnavailable("Incomplete anime metadata".into()))?;
+        let title = m
+            .title
+            .as_ref()
+            .and_then(|t| t.english.clone().or(t.romaji.clone()))
+            .unwrap_or_else(|| format!("Anime {}", m.id));
+        let item = self.db.upsert_media_item(&NewMediaItem {
+            kind: MediaKind::Anime,
+            title,
+            original_title: m.title.and_then(|t| t.romaji.or(t.native)),
+            overview: m.description,
+            release_year: m.season_year,
+            runtime_minutes: None,
+            poster_url: m.cover_image.and_then(|c| c.extra_large.or(c.large)),
+            backdrop_url: m.banner_image,
+            genres: m.genres,
+            origin: MediaOrigin::Anilist,
+            external_ref: Some(("anilist".into(), "anime".into(), m.id.to_string())),
+        })?;
+        node["ruvieId"] = serde_json::Value::String(item.id);
+        // The exact AniList identity also resolves MAL in the stream adapter, avoiding title-only season guesses.
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    #[tokio::test]
+    async fn discovery_preserves_exact_season_identity_and_rejects_unknown_queries() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::MediaCore::new(Some(dir.path().to_path_buf())).unwrap();
+        let mut root = serde_json::json!({"id":123,"type":"ANIME","title":{"english":"Example Part Two","romaji":"Example 2"},"seasonYear":2026,"genres":["Drama"]});
+        core.anilist.ingest_discovery_node(&mut root).unwrap();
+        let first = root["ruvieId"].as_str().unwrap().to_string();
+        core.anilist.ingest_discovery_node(&mut root).unwrap();
+        assert_eq!(root["ruvieId"], first);
+        let details = core.db.get_media_details(&first).unwrap();
+        assert!(details
+            .external_refs
+            .iter()
+            .any(|r| r.provider == "anilist" && r.external_id == "123"));
+        assert!(core.anilist.discovery("feed", 1, vec![]).await.is_err());
+        let mut settings = core.db.get_settings().unwrap();
+        settings.anilist_enabled = true;
+        core.db.update_settings(&settings).unwrap();
+        assert!(core.anilist.discovery("mutation", 1, vec![]).await.is_err());
+        assert!(core
+            .anilist
+            .discovery("relations", 1, vec![1, 2])
+            .await
+            .is_err());
+    }
+}

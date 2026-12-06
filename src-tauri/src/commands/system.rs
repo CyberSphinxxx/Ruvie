@@ -36,6 +36,7 @@ pub async fn settings_get(state: State<'_, AppState>) -> Result<AppSettings, Api
 #[tauri::command]
 pub async fn settings_update(
     settings: AppSettings,
+    discord: State<'_, crate::commands::discord::DiscordState>,
     state: State<'_, AppState>,
 ) -> Result<AppSettings, ApiError> {
     let saved = state
@@ -45,5 +46,11 @@ pub async fn settings_update(
     state
         .downloads
         .set_max_concurrent(saved.max_concurrent_downloads as usize);
+    if saved.incognito_mode || !saved.discord_presence_enabled {
+        let discord = discord.inner().clone();
+        let _ =
+            tauri::async_runtime::spawn_blocking(move || crate::commands::discord::clear(&discord))
+                .await;
+    }
     Ok(saved)
 }

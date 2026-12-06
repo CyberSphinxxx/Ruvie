@@ -58,6 +58,17 @@ impl Database {
             .unwrap_or_else(|| duration > 1.0 && (clamped_pos / duration) >= 0.92);
         let now = now_utc_iso();
 
+        if self.get_settings()?.incognito_mode {
+            return Ok(WatchProgress {
+                id: String::new(),
+                media_item_id: media_item_id.into(),
+                episode_id: episode_id.map(str::to_owned),
+                position_seconds: clamped_pos,
+                duration_seconds: duration,
+                completed,
+                updated_at: now,
+            });
+        }
         let candidate_id = Uuid::new_v4().to_string();
         let id: String = {
             let conn = self.conn();
@@ -87,6 +98,19 @@ impl Database {
                 |r| r.get(0),
             )?
         };
+
+        if completed {
+            if let Some(item) = self.get_media_item(media_item_id)? {
+                self.record_activity(&crate::db::activity::ActivityInput {
+                    media_id: media_item_id.into(),
+                    kind: item.kind.as_str().into(),
+                    day: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                    seconds: 0.0,
+                    unit_id: Some(episode_id.unwrap_or("movie").into()),
+                    completed: true,
+                })?;
+            }
+        }
 
         Ok(WatchProgress {
             id,
@@ -171,12 +195,17 @@ impl Database {
                 let stream_path = if has_stream {
                     let encoded_id: String =
                         url::form_urlencoded::byte_serialize(media_item_id.as_bytes()).collect();
-                    match (ss_season, ss_episode) {
-                        (Some(s), Some(e)) => {
-                            Some(format!("/stream/{}?season={}&episode={}", encoded_id, s, e))
+                    if kind_str == "anime" {
+                        ss_episode
+                            .map(|episode| format!("/anime/watch/{encoded_id}?episode={episode}"))
+                    } else {
+                        match (ss_season, ss_episode) {
+                            (Some(s), Some(e)) => {
+                                Some(format!("/stream/{}?season={}&episode={}", encoded_id, s, e))
+                            }
+                            (None, None) => Some(format!("/stream/{}", encoded_id)),
+                            _ => None,
                         }
-                        (None, None) => Some(format!("/stream/{}", encoded_id)),
-                        _ => None,
                     }
                 } else {
                     None
@@ -221,6 +250,17 @@ impl Database {
         let completed = completed_override
             .unwrap_or_else(|| total > 0 && clamped_page >= total.saturating_sub(1));
         let now = now_utc_iso();
+        if self.get_settings()?.incognito_mode {
+            return Ok(ReadProgress {
+                id: String::new(),
+                media_item_id: media_item_id.into(),
+                chapter_id: chapter_id.into(),
+                page_index: clamped_page,
+                total_pages: total,
+                completed,
+                updated_at: now,
+            });
+        }
         let candidate_id = Uuid::new_v4().to_string();
 
         let id: String = {
@@ -251,6 +291,17 @@ impl Database {
                 |r| r.get(0),
             )?
         };
+
+        if completed {
+            self.record_activity(&crate::db::activity::ActivityInput {
+                media_id: media_item_id.into(),
+                kind: "manga".into(),
+                day: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                seconds: 0.0,
+                unit_id: Some(chapter_id.into()),
+                completed: true,
+            })?;
+        }
 
         Ok(ReadProgress {
             id,

@@ -1,14 +1,14 @@
-import React, { useEffect } from 'react';
-import { RotateCcw, X } from 'lucide-react';
-import { ICON_STROKE } from '../../components/Icons';
-import { Select } from '../../components/Select';
-import type { ReaderBackgroundMode, ReaderFitMode } from '../../platform';
+import React, { useEffect } from "react";
+import { RotateCcw, X } from "lucide-react";
+import { ICON_STROKE } from "../../components/Icons";
+import { Select } from "../../components/Select";
+import type { ReaderBackgroundMode, ReaderFitMode } from "../../platform";
 import {
   DEFAULT_COLOR_FILTER,
   type EffectiveReaderConfig,
   type NormalizedReaderMode,
   isWebtoonMode,
-} from './readerTypes';
+} from "./readerTypes";
 
 interface ReaderSettingsDrawerProps {
   open: boolean;
@@ -25,26 +25,27 @@ interface ReaderSettingsDrawerProps {
 }
 
 const LAYOUT_OPTIONS = [
-  { value: 'paged', label: 'Single page' },
-  { value: 'double', label: 'Double page spread' },
-  { value: 'webtoon', label: 'Long strip (Manhwa)' },
-  { value: 'webtoon_gaps', label: 'Long strip with gaps' },
+  { value: "paged", label: "Single page" },
+  { value: "paged_vertical", label: "Paged (vertical)" },
+  { value: "double", label: "Double page spread" },
+  { value: "webtoon", label: "Long strip (Manhwa)" },
+  { value: "webtoon_gaps", label: "Long strip with gaps" },
 ];
 
 const FIT_OPTIONS = [
-  { value: 'fit_width', label: 'Fit width' },
-  { value: 'fit_screen', label: 'Fit screen' },
-  { value: 'fit_height', label: 'Fit height' },
-  { value: 'smart', label: 'Smart fit' },
-  { value: 'original', label: 'Original size (1:1)' },
+  { value: "fit_width", label: "Fit width" },
+  { value: "fit_screen", label: "Fit screen" },
+  { value: "fit_height", label: "Fit height" },
+  { value: "smart", label: "Smart fit" },
+  { value: "original", label: "Original size (1:1)" },
 ];
 
 const BACKGROUND_OPTIONS = [
-  { value: 'theme', label: 'Match app theme' },
-  { value: 'black', label: 'Pure black (OLED)' },
-  { value: 'gray', label: 'Dark slate gray' },
-  { value: 'white', label: 'Paper white' },
-  { value: 'auto', label: 'Auto match page edges' },
+  { value: "theme", label: "Match app theme" },
+  { value: "black", label: "Pure black (OLED)" },
+  { value: "gray", label: "Dark slate gray" },
+  { value: "white", label: "Paper white" },
+  { value: "auto", label: "Auto match page edges" },
 ];
 
 export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
@@ -63,13 +64,13 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -86,7 +87,9 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
         <div>
           <h3>Reader settings</h3>
           <span className="caption-copy">
-            {hasSeriesOverride ? 'Customised for this title' : 'Using your default settings'}
+            {hasSeriesOverride
+              ? "Customised for this title"
+              : "Using your default settings"}
           </span>
         </div>
         <button
@@ -113,18 +116,22 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
 
         <div className="form-field">
           <span>Reading direction</span>
-          <div className="segmented" role="group" aria-label="Reading direction">
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Reading direction"
+          >
             <button
               type="button"
-              className={`segmented-btn${config.direction === 'ltr' ? ' active' : ''}`}
-              onClick={() => onChange({ direction: 'ltr' })}
+              className={`segmented-btn${config.direction === "ltr" ? " active" : ""}`}
+              onClick={() => onChange({ direction: "ltr" })}
             >
               Left to right
             </button>
             <button
               type="button"
-              className={`segmented-btn${config.direction === 'rtl' ? ' active' : ''}`}
-              onClick={() => onChange({ direction: 'rtl' })}
+              className={`segmented-btn${config.direction === "rtl" ? " active" : ""}`}
+              onClick={() => onChange({ direction: "rtl" })}
             >
               Right to left
             </button>
@@ -152,8 +159,10 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                 max={45}
                 step={5}
                 value={config.sidePadding}
-                onChange={(e) => onChange({ sidePadding: Number(e.target.value) })}
-                style={{ accentColor: 'var(--accent)' }}
+                onChange={(e) =>
+                  onChange({ sidePadding: Number(e.target.value) })
+                }
+                style={{ accentColor: "var(--accent)" }}
               />
             </label>
 
@@ -175,8 +184,10 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                     max={300}
                     step={10}
                     value={autoScrollSpeed}
-                    onChange={(e) => onAutoScrollChange(true, Number(e.target.value))}
-                    style={{ accentColor: 'var(--accent)' }}
+                    onChange={(e) =>
+                      onAutoScrollChange(true, Number(e.target.value))
+                    }
+                    style={{ accentColor: "var(--accent)" }}
                   />
                 </label>
               )}
@@ -184,7 +195,7 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
           </>
         )}
 
-        {config.mode === 'double' && (
+        {config.mode === "double" && (
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -237,7 +248,9 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
             ariaLabel="Reader canvas background"
             value={config.backgroundMode}
             options={BACKGROUND_OPTIONS}
-            onChange={(val) => onChange({ backgroundMode: val as ReaderBackgroundMode })}
+            onChange={(val) =>
+              onChange({ backgroundMode: val as ReaderBackgroundMode })
+            }
           />
         </div>
 
@@ -249,7 +262,10 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                 checked={config.colorFilter.enabled}
                 onChange={(e) =>
                   onChange({
-                    colorFilter: { ...config.colorFilter, enabled: e.target.checked },
+                    colorFilter: {
+                      ...config.colorFilter,
+                      enabled: e.target.checked,
+                    },
                   })
                 }
               />
@@ -258,9 +274,15 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => onChange({ colorFilter: { ...DEFAULT_COLOR_FILTER } })}
+              onClick={() =>
+                onChange({ colorFilter: { ...DEFAULT_COLOR_FILTER } })
+              }
             >
-              <RotateCcw size={13} strokeWidth={ICON_STROKE} aria-hidden="true" />
+              <RotateCcw
+                size={13}
+                strokeWidth={ICON_STROKE}
+                aria-hidden="true"
+              />
               Reset
             </button>
           </div>
@@ -283,7 +305,7 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                       },
                     })
                   }
-                  style={{ accentColor: 'var(--accent)' }}
+                  style={{ accentColor: "var(--accent)" }}
                 />
               </label>
 
@@ -303,7 +325,7 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                       },
                     })
                   }
-                  style={{ accentColor: 'var(--accent)' }}
+                  style={{ accentColor: "var(--accent)" }}
                 />
               </label>
 
@@ -323,7 +345,7 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                       },
                     })
                   }
-                  style={{ accentColor: 'var(--accent)' }}
+                  style={{ accentColor: "var(--accent)" }}
                 />
               </label>
 
@@ -333,7 +355,10 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                   checked={config.colorFilter.grayscale}
                   onChange={(e) =>
                     onChange({
-                      colorFilter: { ...config.colorFilter, grayscale: e.target.checked },
+                      colorFilter: {
+                        ...config.colorFilter,
+                        grayscale: e.target.checked,
+                      },
                     })
                   }
                 />
@@ -346,7 +371,10 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
                   checked={config.colorFilter.invert}
                   onChange={(e) =>
                     onChange({
-                      colorFilter: { ...config.colorFilter, invert: e.target.checked },
+                      colorFilter: {
+                        ...config.colorFilter,
+                        invert: e.target.checked,
+                      },
                     })
                   }
                 />
@@ -358,11 +386,19 @@ export const ReaderSettingsDrawer: React.FC<ReaderSettingsDrawerProps> = ({
 
         {supportsNative && (
           <div className="header-actions" style={{ paddingTop: 4 }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onSaveForSeries}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onSaveForSeries}
+            >
               Save for this title
             </button>
             {hasSeriesOverride && (
-              <button type="button" className="btn btn-sm" onClick={onResetSeries}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onResetSeries}
+              >
                 Use defaults
               </button>
             )}

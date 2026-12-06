@@ -1,6 +1,7 @@
-import { DownloadButton } from "./DownloadButton";
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import {BatchQueue} from '../content/BatchQueue';
+import { OfflineChapters } from "../content/OfflineChapters";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Download,
@@ -11,27 +12,30 @@ import {
   Trash2,
   X,
   XCircle,
-} from 'lucide-react';
-import { ICON_STROKE } from '../../components/Icons';
+} from "lucide-react";
+import { ICON_STROKE } from "../../components/Icons";
 import {
   formatDownloadKind,
   formatDownloadState,
   formatFileSize,
   humanizeError,
-} from '../../lib/humanize';
+} from "../../lib/humanize";
 import {
   type DownloadJob,
   type DownloadProgressEvent,
   getPlatform,
-} from '../../platform';
+} from "../../platform";
 
 export const formatBytes = formatFileSize;
 
-const TABS: Array<{ id: 'all' | 'active' | 'completed' | 'failed'; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'completed', label: 'Completed' },
-  { id: 'failed', label: 'Issues' },
+const TABS: Array<{
+  id: "all" | "active" | "completed" | "failed";
+  label: string;
+}> = [
+  { id: "all", label: "All" },
+  { id: "active", label: "Active" },
+  { id: "completed", label: "Completed" },
+  { id: "failed", label: "Issues" },
 ];
 
 export const DownloadsPage: React.FC = () => {
@@ -39,10 +43,14 @@ export const DownloadsPage: React.FC = () => {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState<DownloadJob[]>([]);
   const [speeds, setSpeeds] = useState<Record<string, number>>({});
-  const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
+  const [filter, setFilter] = useState<
+    "all" | "active" | "completed" | "failed"
+  >("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [confirmDeleteJob, setConfirmDeleteJob] = useState<DownloadJob | null>(null);
+  const [confirmDeleteJob, setConfirmDeleteJob] = useState<DownloadJob | null>(
+    null,
+  );
   const [busyJobIds, setBusyJobIds] = useState<Set<string>>(() => new Set());
   const jobsRef = useRef<DownloadJob[]>([]);
   jobsRef.current = jobs;
@@ -85,14 +93,19 @@ export const DownloadsPage: React.FC = () => {
           const next = prev.map((j) => {
             if (j.id !== evt.jobId) return j;
             const restarted =
-              evt.state === 'queued' && (j.state === 'failed' || j.state === 'cancelled');
+              evt.state === "queued" &&
+              (j.state === "failed" || j.state === "cancelled");
             return {
               ...j,
               state: evt.state,
               receivedBytes: evt.receivedBytes,
-              totalBytes: restarted ? evt.totalBytes : (evt.totalBytes ?? j.totalBytes),
+              totalBytes: restarted
+                ? evt.totalBytes
+                : (evt.totalBytes ?? j.totalBytes),
               completedUnits: evt.completedUnits,
-              totalUnits: restarted ? evt.totalUnits : (evt.totalUnits ?? j.totalUnits),
+              totalUnits: restarted
+                ? evt.totalUnits
+                : (evt.totalUnits ?? j.totalUnits),
               errorMessage: evt.errorMessage,
             };
           });
@@ -118,10 +131,10 @@ export const DownloadsPage: React.FC = () => {
   useEffect(() => {
     if (!confirmDeleteJob) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmDeleteJob(null);
+      if (e.key === "Escape") setConfirmDeleteJob(null);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [confirmDeleteJob]);
 
   const runAction = async (jobId: string, fn: () => Promise<unknown>) => {
@@ -149,45 +162,59 @@ export const DownloadsPage: React.FC = () => {
   const playOffline = async (job: DownloadJob) => {
     const details = await platform.getMediaDetails(job.mediaItemId);
     const path = job.managedRelPath?.replace(/\\/g, "/");
-    const source = details.sources.find((item) => item.isManaged && item.allowPlay && !item.fileMissing &&
-      (item.episodeId ?? null) === (job.episodeId ?? null) &&
-      (item.chapterId ?? null) === (job.chapterId ?? null) &&
-      path && item.locator.replace(/\\/g, "/").endsWith(`/${path}`));
-    if (!source) throw new Error('The saved copy is missing. Retry the download or open the title to check its sources.');
-    navigate(`/${job.jobKind === 'manga_chapter' ? 'reader' : 'player'}/${source.id}`);
+    const source = details.sources.find(
+      (item) =>
+        item.isManaged &&
+        item.allowPlay &&
+        !item.fileMissing &&
+        (item.episodeId ?? null) === (job.episodeId ?? null) &&
+        (item.chapterId ?? null) === (job.chapterId ?? null) &&
+        path &&
+        item.locator.replace(/\\/g, "/").endsWith(`/${path}`),
+    );
+    if (!source)
+      throw new Error(
+        "The saved copy is missing. Retry the download or open the title to check its sources.",
+      );
+    navigate(
+      `/${job.jobKind === "manga_chapter" ? "reader" : "player"}/${source.id}`,
+    );
   };
 
-  const countFor = (tab: 'all' | 'active' | 'completed' | 'failed') => {
-    if (tab === 'all') return jobs.length;
-    if (tab === 'active') {
+  const countFor = (tab: "all" | "active" | "completed" | "failed") => {
+    if (tab === "all") return jobs.length;
+    if (tab === "active") {
       return jobs.filter(
         (j) =>
-          j.state === 'queued' ||
-          j.state === 'downloading' ||
-          j.state === 'paused' ||
-          j.state === 'verifying',
+          j.state === "queued" ||
+          j.state === "downloading" ||
+          j.state === "paused" ||
+          j.state === "verifying",
       ).length;
     }
-    if (tab === 'completed') return jobs.filter((j) => j.state === 'completed').length;
-    return jobs.filter((j) => j.state === 'failed' || j.state === 'cancelled').length;
+    if (tab === "completed")
+      return jobs.filter((j) => j.state === "completed").length;
+    return jobs.filter((j) => j.state === "failed" || j.state === "cancelled")
+      .length;
   };
 
   const filteredJobs = jobs.filter((j) => {
-    if (filter === 'active') {
+    if (filter === "active") {
       return (
-        j.state === 'queued' ||
-        j.state === 'downloading' ||
-        j.state === 'paused' ||
-        j.state === 'verifying'
+        j.state === "queued" ||
+        j.state === "downloading" ||
+        j.state === "paused" ||
+        j.state === "verifying"
       );
     }
-    if (filter === 'completed') return j.state === 'completed';
-    if (filter === 'failed') return j.state === 'failed' || j.state === 'cancelled';
+    if (filter === "completed") return j.state === "completed";
+    if (filter === "failed")
+      return j.state === "failed" || j.state === "cancelled";
     return true;
   });
 
   const totalCompletedBytes = jobs
-    .filter((j) => j.state === 'completed')
+    .filter((j) => j.state === "completed")
     .reduce((sum, j) => sum + j.receivedBytes, 0);
 
   return (
@@ -204,21 +231,29 @@ export const DownloadsPage: React.FC = () => {
           <span className="caption-copy tabular">
             {formatFileSize(totalCompletedBytes)} saved offline
           </span>
-          <button type="button" className="btn btn-sm" onClick={() => void loadJobs()}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void loadJobs()}
+          >
             <RefreshCw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
             Refresh
           </button>
-          <DownloadButton label="New download" onQueued={() => void loadJobs(true)} />
         </div>
       </div>
 
       {error && (
         <div className="notice-bar tone-danger" role="alert">
-          <AlertTriangle size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />
+          <AlertTriangle
+            size={16}
+            strokeWidth={ICON_STROKE}
+            aria-hidden="true"
+          />
           <div className="notice-bar-body">{error}</div>
         </div>
       )}
 
+      <BatchQueue /><OfflineChapters />
       <div className="tab-bar" role="tablist" aria-label="Filter downloads">
         {TABS.map((tab) => {
           const count = countFor(tab.id);
@@ -228,7 +263,7 @@ export const DownloadsPage: React.FC = () => {
               type="button"
               role="tab"
               aria-selected={filter === tab.id}
-              className={`tab-btn${filter === tab.id ? ' active' : ''}`}
+              className={`tab-btn${filter === tab.id ? " active" : ""}`}
               onClick={() => setFilter(tab.id)}
             >
               <span>{tab.label}</span>
@@ -249,8 +284,9 @@ export const DownloadsPage: React.FC = () => {
           </div>
           <h2>No downloads here</h2>
           <p>
-            Choose New download to save a video link, or choose Download on a title or player.
-            Completed copies are available here for offline playback.
+            Choose New download to save a video link, or choose Download on a
+            title or player. Completed copies are available here for offline
+            playback.
           </p>
         </div>
       ) : (
@@ -258,21 +294,27 @@ export const DownloadsPage: React.FC = () => {
           {filteredJobs.map((job) => {
             const pct =
               job.totalBytes && job.totalBytes > 0
-                ? Math.min(100, Math.round((job.receivedBytes / job.totalBytes) * 100))
+                ? Math.min(
+                    100,
+                    Math.round((job.receivedBytes / job.totalBytes) * 100),
+                  )
                 : job.totalUnits && job.totalUnits > 0
-                  ? Math.min(100, Math.round((job.completedUnits / job.totalUnits) * 100))
-                  : job.state === 'completed'
+                  ? Math.min(
+                      100,
+                      Math.round((job.completedUnits / job.totalUnits) * 100),
+                    )
+                  : job.state === "completed"
                     ? 100
                     : 0;
             const speed = speeds[job.id] ?? 0;
             const toneClass =
-              job.state === 'completed'
-                ? 'tone-positive'
-                : job.state === 'failed'
-                  ? 'tone-danger'
-                  : job.state === 'paused'
-                    ? 'tone-warning'
-                    : 'tone-accent';
+              job.state === "completed"
+                ? "tone-positive"
+                : job.state === "failed"
+                  ? "tone-danger"
+                  : job.state === "paused"
+                    ? "tone-warning"
+                    : "tone-accent";
 
             return (
               <article key={job.id} className="download-row">
@@ -296,62 +338,113 @@ export const DownloadsPage: React.FC = () => {
                   </div>
 
                   <div className="header-actions">
-                    {job.state === 'completed' && <button type="button" className="btn btn-primary btn-sm"
-                      disabled={busyJobIds.has(job.id)} aria-label={`Play offline ${job.title}`}
-                      onClick={() => void runAction(job.id, () => playOffline(job))}>
-                      <Play size={14} aria-hidden="true" />{job.jobKind === 'manga_chapter' ? 'Read offline' : 'Play offline'}
-                    </button>}
-                    {(job.state === 'downloading' || job.state === 'queued') && (
+                    {job.state === "completed" && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busyJobIds.has(job.id)}
+                        aria-label={`Play offline ${job.title}`}
+                        onClick={() =>
+                          void runAction(job.id, () => playOffline(job))
+                        }
+                      >
+                        <Play size={14} aria-hidden="true" />
+                        {job.jobKind === "manga_chapter"
+                          ? "Read offline"
+                          : "Play offline"}
+                      </button>
+                    )}
+                    {(job.state === "downloading" ||
+                      job.state === "queued") && (
                       <button
                         type="button"
                         className="btn btn-sm"
                         aria-label={`Pause ${job.title}`}
                         disabled={busyJobIds.has(job.id)}
-                        onClick={() => void runAction(job.id, () => platform.pauseDownload(job.id))}
+                        onClick={() =>
+                          void runAction(job.id, () =>
+                            platform.pauseDownload(job.id),
+                          )
+                        }
                       >
-                        <Pause size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                        <Pause
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
                         Pause
                       </button>
                     )}
-                    {job.state === 'paused' && (
+                    {job.state === "paused" && (
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
                         aria-label={`Resume ${job.title}`}
                         disabled={busyJobIds.has(job.id)}
-                        onClick={() => void runAction(job.id, () => platform.resumeDownload(job.id))}
+                        onClick={() =>
+                          void runAction(job.id, () =>
+                            platform.resumeDownload(job.id),
+                          )
+                        }
                       >
-                        <Play size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                        <Play
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
                         Resume
                       </button>
                     )}
-                    {(job.state === 'failed' || job.state === 'cancelled') && (
+                    {(job.state === "failed" || job.state === "cancelled") && (
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
                         aria-label={`Retry ${job.title}`}
                         disabled={busyJobIds.has(job.id)}
-                        onClick={() => void runAction(job.id, () => platform.retryDownload(job.id))}
+                        onClick={() =>
+                          void runAction(job.id, () =>
+                            platform.retryDownload(job.id),
+                          )
+                        }
                       >
-                        <RotateCcw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                        <RotateCcw
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
                         Try again
                       </button>
                     )}
-                    {job.state !== 'completed' && job.state !== 'cancelled' && (
+                    {job.state !== "completed" && job.state !== "cancelled" && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
                         aria-label={`Cancel ${job.title}`}
                         disabled={busyJobIds.has(job.id)}
-                        onClick={() => void runAction(job.id, () => platform.cancelDownload(job.id))}
+                        onClick={() =>
+                          void runAction(job.id, () =>
+                            platform.cancelDownload(job.id),
+                          )
+                        }
                       >
-                        <XCircle size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                        <XCircle
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
                         Cancel
                       </button>
                     )}
-                    {job.state === 'completed' && (
-                      <Link to={`/details/${job.mediaItemId}`} className="btn btn-primary btn-sm">
-                        <Play size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    {job.state === "completed" && (
+                      <Link
+                        to={`/details/${job.mediaItemId}`}
+                        className="btn btn-primary btn-sm"
+                      >
+                        <Play
+                          size={14}
+                          strokeWidth={ICON_STROKE}
+                          aria-hidden="true"
+                        />
                         Open
                       </Link>
                     )}
@@ -362,7 +455,11 @@ export const DownloadsPage: React.FC = () => {
                       disabled={busyJobIds.has(job.id)}
                       onClick={() => setConfirmDeleteJob(job)}
                     >
-                      <Trash2 size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                      <Trash2
+                        size={14}
+                        strokeWidth={ICON_STROKE}
+                        aria-hidden="true"
+                      />
                       Remove
                     </button>
                   </div>
@@ -375,17 +472,28 @@ export const DownloadsPage: React.FC = () => {
                 <div className="download-row-foot mono">
                   <span>
                     {formatFileSize(job.receivedBytes)}
-                    {job.totalBytes ? ` of ${formatFileSize(job.totalBytes)}` : ''}
-                    {job.totalUnits ? ` · ${job.completedUnits}/${job.totalUnits} parts` : ''}
-                    {speed > 0 && job.state === 'downloading'
+                    {job.totalBytes
+                      ? ` of ${formatFileSize(job.totalBytes)}`
+                      : ""}
+                    {job.totalUnits
+                      ? ` · ${job.completedUnits}/${job.totalUnits} parts`
+                      : ""}
+                    {speed > 0 && job.state === "downloading"
                       ? ` · ${formatFileSize(speed)}/s`
-                      : ''}
+                      : ""}
                   </span>
                   <span>{pct}%</span>
                 </div>
 
                 {job.errorMessage && (
-                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--tone-danger)' }} role="alert">
+                  <p
+                    style={{
+                      margin: "4px 0 0",
+                      fontSize: 12,
+                      color: "var(--tone-danger)",
+                    }}
+                    role="alert"
+                  >
                     {job.errorMessage}
                   </p>
                 )}
@@ -423,9 +531,11 @@ export const DownloadsPage: React.FC = () => {
               </button>
             </div>
             <p className="muted-copy" style={{ marginTop: 0 }}>
-              This deletes the offline copy of <strong>{confirmDeleteJob.title}</strong> (
-              {formatFileSize(confirmDeleteJob.receivedBytes)}) from Ruvie to free up disk space.
-              Files stored in your own folders will never be touched.
+              This deletes the offline copy of{" "}
+              <strong>{confirmDeleteJob.title}</strong> (
+              {formatFileSize(confirmDeleteJob.receivedBytes)}) from Ruvie to
+              free up disk space. Files stored in your own folders will never be
+              touched.
             </p>
             <div className="modal-actions">
               <button
@@ -441,7 +551,9 @@ export const DownloadsPage: React.FC = () => {
                 onClick={async () => {
                   const target = confirmDeleteJob;
                   setConfirmDeleteJob(null);
-                  await runAction(target.id, () => platform.deleteDownload(target.id));
+                  await runAction(target.id, () =>
+                    platform.deleteDownload(target.id),
+                  );
                 }}
               >
                 Remove copy

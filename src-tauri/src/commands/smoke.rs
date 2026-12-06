@@ -44,6 +44,8 @@ pub struct SmokePlaybackReport {
     pub errors: Vec<String>,
     #[serde(default)]
     pub player_extraction_ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_results: Option<serde_json::Value>,
 }
 
 /// Only active when launched by a local verification harness with `RUVIE_SMOKE_FIXTURES_DIR`
@@ -139,4 +141,40 @@ pub async fn smoke_inspect_player(window: tauri::WebviewWindow) -> Result<bool, 
         let _ = (window, url);
         Ok(false)
     }
+}
+
+/// Exercise the real downloader with self-owned media served by the local test harness.
+#[tauri::command]
+pub async fn smoke_download_renditions(state: State<'_, AppState>) -> Result<String, ApiError> {
+    use ruvie_core::downloads::{
+        hls::{download_clear_hls_vod, HlsDownloadExit},
+        http::ControlSignal,
+    };
+    use ruvie_core::{error::CoreError, providers::url_guard::UrlPolicy};
+    if !matches!(
+        std::env::var("RUVIE_SMOKE_PHASE").as_deref(),
+        Ok("content" | "content-hls")
+    ) || std::env::var("RUVIE_SMOKE_REPORT").is_err()
+    {
+        return Err(CoreError::InvalidInput("Content smoke harness is not active".into()).into());
+    }
+    let directory = state.paths.downloads_dir.join("smoke-renditions");
+    let client = ruvie_core::credentials::build_credential_safe_http_client();
+    let (_sender, mut control) = tokio::sync::watch::channel(ControlSignal::Run);
+    let result = download_clear_hls_vod(
+        &client,
+        "http://127.0.0.1:8299/master.m3u8",
+        &directory,
+        UrlPolicy::loopback_for_tests(),
+        &mut control,
+        |_| {},
+    )
+    .await?;
+    if !matches!(result, HlsDownloadExit::Completed { .. }) {
+        return Err(CoreError::Internal("Fixture download did not complete".into()).into());
+    }
+    let token = state
+        .media_registry
+        .register_directory(&directory, Some("index.m3u8".into()))?;
+    Ok(build_media_scheme_url(&token, Some("index.m3u8")))
 }

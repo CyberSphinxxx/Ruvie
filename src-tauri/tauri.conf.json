@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Ruvie",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "com.ruvie.app",
   "build": {
     "frontendDist": "../dist",
@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co ruvie-media: http://ruvie-media.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost https:; font-src 'self' data:; object-src 'none'; frame-src https://vidsrc.sh https://vidsrc.to; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; font-src 'self' data:; object-src 'none'; frame-src https://vidsrc.sh https://vidsrc.to https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {

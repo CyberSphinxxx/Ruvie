@@ -308,6 +308,20 @@ CREATE TABLE novel_progress (
         name: "player_download_request_context",
         sql: "ALTER TABLE downloads ADD COLUMN request_context TEXT NOT NULL DEFAULT '{}';",
     },
+    Migration {
+        version: 6,
+        name: "activity_statistics",
+        sql: r#"
+CREATE TABLE activity_daily (
+    day TEXT NOT NULL, media_id TEXT NOT NULL, kind TEXT NOT NULL,
+    seconds REAL NOT NULL DEFAULT 0, PRIMARY KEY(day, media_id, kind)
+);
+CREATE TABLE activity_completions (
+    media_id TEXT NOT NULL, unit_id TEXT NOT NULL, kind TEXT NOT NULL,
+    completed_at TEXT NOT NULL, PRIMARY KEY(media_id, unit_id, kind)
+);
+"#,
+    },
 ];
 
 #[cfg(test)]

@@ -12,3 +12,10 @@ pub mod storage;
 pub mod streaming;
 pub mod system;
 pub mod updater;
+
+pub mod activity;
+pub mod content;
+
+pub mod discovery;
+
+pub mod discord;

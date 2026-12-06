@@ -197,6 +197,7 @@ pub fn detect_allowed_mime(path: &Path) -> CoreResult<String> {
     let mime = match ext.as_str() {
         "mp4" | "m4v" => "video/mp4",
         "m4s" => "video/iso.segment",
+        "aac" => "audio/aac",
         "webm" => "video/webm",
         "ts" => "video/mp2t",
         "m3u8" => "application/vnd.apple.mpegurl",

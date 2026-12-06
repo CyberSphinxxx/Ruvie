@@ -1,4 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useDiscordStatus } from "../discovery/presence";
 import React, { useEffect, useRef, useState } from "react";
+import thirdPartyNotices from "../../../THIRD_PARTY_NOTICES.md?raw";
 import { Link } from "react-router-dom";
 import { APP_VERSION } from "../updates/releases";
 import { ReleaseNotes } from "../updates/ReleasesPage";
@@ -56,6 +59,7 @@ const DIRECTION_OPTIONS = [
 
 const READER_MODE_OPTIONS = [
   { value: "paged", label: "Single page" },
+  { value: "paged_vertical", label: "Paged (vertical)" },
   { value: "double", label: "Double page spread" },
   { value: "webtoon", label: "Long strip (Manhwa)" },
   { value: "webtoon_gaps", label: "Long strip with gaps" },
@@ -109,8 +113,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onSettingsChanged,
   updater: externalUpdater,
 }) => {
+  const discordStatus = useDiscordStatus();
+  const [discordTest, setDiscordTest] = useState("");
+  const [testingDiscord, setTestingDiscord] = useState(false);
   const platform = getPlatform();
-  const fallbackUpdater = useAutoUpdater(settings, { enabled: !externalUpdater });
+  const fallbackUpdater = useAutoUpdater(settings, {
+    enabled: !externalUpdater,
+  });
   const updater = externalUpdater ?? fallbackUpdater;
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [storage, setStorage] = useState<StorageSummary | null>(null);
@@ -562,6 +571,165 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               />
               <span>Allow searching anime and manga info on AniList</span>
             </label>
+          </div>
+        </section>
+
+        <section
+          className="settings-section"
+          aria-labelledby="settings-connected-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-connected-heading">Title updates &amp; Discord</h2>
+            <p>Follow new chapters and episodes, and choose what you share.</p>
+          </div>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={localSettings.titleNotifications !== false}
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  titleNotifications: e.target.checked,
+                })
+              }
+            />
+            Check followed titles for new episodes and chapters
+          </label>
+          <p className="muted-copy">
+            Updates appear in the bell and Title updates. Checks run every 15
+            minutes while Ruvie is open and pause in incognito.
+          </p>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={localSettings.discordPresenceEnabled ?? false}
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  discordPresenceEnabled: e.target.checked,
+                })
+              }
+            />
+            Share watching and reading activity on Discord
+          </label>
+          <p className="muted-copy">
+            Shows your title, episode or chapter, and playback state. Incognito
+            clears presence automatically. Discord desktop must be running with
+            activity sharing enabled.
+          </p>
+          <p className="caption-copy" role="status">
+            Discord:{" "}
+            {!platform.supportsNativeFeatures
+              ? "Available in the desktop app"
+              : ({
+                  connected: "Connected",
+                  rejected: "Discord rejected the Application ID or activity",
+                  needs_setup: "Enter an Application ID",
+                  not_running: "Waiting for Discord desktop",
+                  unavailable: "Connection unavailable",
+                  inactive: localSettings.incognitoMode
+                    ? "Hidden by incognito"
+                    : "No active title",
+                }[discordStatus] ?? "Waiting for activity")}
+          </p>
+          <label className="form-field">
+            Discord Application ID
+            <input
+              aria-label="Discord Application ID"
+              inputMode="numeric"
+              maxLength={22}
+              value={
+                localSettings.discordApplicationId ?? "1579066098379399299"
+              }
+              onChange={(e) =>
+                void handleSettingUpdate({
+                  discordApplicationId: e.target.value.replace(/[^0-9]/g, ""),
+                })
+              }
+            />
+          </label>
+          <button
+            className="btn btn-sm"
+            disabled={
+              !platform.supportsNativeFeatures ||
+              testingDiscord ||
+              localSettings.incognitoMode
+            }
+            onClick={async () => {
+              setTestingDiscord(true);
+              try {
+                const result = await invoke<string>("discord_probe");
+                setDiscordTest(
+                  result === "connected"
+                    ? "Connected to Discord. No activity was published."
+                    : result === "not_running"
+                      ? "Discord is not reachable. Open Discord desktop, then retry."
+                      : result === "inactive"
+                        ? "Incognito is hiding Discord activity."
+                        : "Check the Application ID.",
+                );
+              } catch {
+                setDiscordTest(
+                  "Discord connection could not be tested. Try again.",
+                );
+              } finally {
+                setTestingDiscord(false);
+              }
+            }}
+          >
+            {testingDiscord ? "Connecting…" : "Test Discord connection"}
+          </button>
+          {discordTest && (
+            <p role="status" className="caption-copy">
+              {discordTest}
+            </p>
+          )}
+          <p className="caption-copy">
+            Ruvie’s public application identifier. This is not a password or bot
+            token.
+          </p>
+        </section>
+        <section
+          className="settings-section"
+          aria-labelledby="settings-privacy-heading"
+        >
+          <div className="settings-section-head">
+            <h2 id="settings-privacy-heading">Privacy &amp; mini player</h2>
+            <p>Choose what Ruvie remembers while you watch and read.</p>
+          </div>
+          <div className="checkbox-stack">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={localSettings.incognitoMode ?? false}
+                onChange={(event) =>
+                  void handleSettingUpdate({
+                    incognitoMode: event.target.checked,
+                  })
+                }
+              />
+              <span>Incognito mode</span>
+            </label>
+            <p className="muted-copy">
+              Pause watch history, reading progress, and activity statistics.
+              Library changes and downloads you choose to save remain on this
+              device. Content providers can still see requests.
+            </p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={localSettings.autoPictureInPicture ?? true}
+                onChange={(event) =>
+                  void handleSettingUpdate({
+                    autoPictureInPicture: event.target.checked,
+                  })
+                }
+              />
+              <span>Picture in picture when switching away</span>
+            </label>
+            <p className="muted-copy">
+              Keep watching when you switch tabs. Browsing within Ruvie keeps a
+              mini player open; your browser may require using the picture in
+              picture button once.
+            </p>
           </div>
         </section>
 
@@ -1060,7 +1228,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           )}
 
           {updater.state.releaseNotes && (
-            <div className="update-notes-box"><ReleaseNotes text={updater.state.releaseNotes} /></div>
+            <div className="update-notes-box">
+              <ReleaseNotes text={updater.state.releaseNotes} />
+            </div>
           )}
 
           <div className="checkbox-stack" style={{ marginTop: 0 }}>
@@ -1117,7 +1287,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 ? "Checking…"
                 : "Check for updates"}
             </button>
-            <Link className="btn" to="/settings/releases">Release history &amp; what’s new</Link>
+            <Link className="btn" to="/settings/releases">
+              Release history &amp; what’s new
+            </Link>
 
             {(updater.state.phase === "available" ||
               (updater.state.phase === "error" &&
@@ -1171,6 +1343,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             This product uses the TMDB API but is not endorsed or certified by
             TMDB.
           </p>
+          <details className="third-party-notices">
+            <summary>Open source credits and licenses</summary>
+            <p>
+              Online anime and reading adapters are adapted from{" "}
+              <a
+                href="https://github.com/davenarchives/Yorumi"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Yorumi
+              </a>
+              .
+            </p>
+            <pre>{thirdPartyNotices}</pre>
+          </details>
         </section>
       </div>
     </section>

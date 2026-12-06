@@ -6,14 +6,16 @@ import { Dialog } from "./Dialog";
 export function Rui({
   className = "",
   decorative = true,
+  pose = "welcome",
 }: {
   className?: string;
   decorative?: boolean;
+  pose?: "welcome" | "movie-night" | "reading" | "resting";
 }) {
   return (
     <img
       className={`rui-mascot ${className}`}
-      src="/mascot/rui.png"
+      src={pose === "welcome" ? "/mascot/rui.png" : `/mascot/rui-${pose}.png`}
       alt={decorative ? "" : "Rui, Ruvie’s anime fox cinema companion"}
       width="256"
       height="256"

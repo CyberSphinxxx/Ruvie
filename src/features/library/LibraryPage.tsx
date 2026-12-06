@@ -630,7 +630,7 @@ export const LibraryPage: React.FC = () => {
           </p>
         ) : filteredEntries.length === 0 ? (
           <div className="empty-block">
-            <Rui className="empty-rui" />
+            <Rui pose="resting" className="empty-rui" />
             <h2>
               {query || format !== "all"
                 ? "No stories match those filters"

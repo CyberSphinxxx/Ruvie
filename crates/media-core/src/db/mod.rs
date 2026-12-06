@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod catalog;
 pub mod library;
 pub mod migrations;
@@ -109,7 +110,7 @@ impl Database {
             sanitized.reader_mode = "webtoon".to_string();
         } else if !matches!(
             sanitized.reader_mode.as_str(),
-            "paged" | "double" | "webtoon" | "webtoon_gaps"
+            "paged" | "paged_vertical" | "double" | "webtoon" | "webtoon_gaps"
         ) {
             sanitized.reader_mode = "paged".to_string();
         }
@@ -149,7 +150,7 @@ mod tests {
 
         {
             let db = Database::open(&db_path).unwrap();
-            assert_eq!(db.schema_version(), 5);
+            assert_eq!(db.schema_version(), 6);
 
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
@@ -183,7 +184,7 @@ mod tests {
 
         // Reopen database to simulate app restart
         let db2 = Database::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version(), 5);
+        assert_eq!(db2.schema_version(), 6);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
         assert_eq!(loaded.max_concurrent_downloads, 3);

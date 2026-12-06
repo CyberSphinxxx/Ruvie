@@ -60,7 +60,11 @@ export const MediaCard: React.FC<{
               {item.kind === "manga" ? "Ready to read" : "Ready to play"}
             </span>
           ) : (
-            <span className="status-label card-provenance">Info only</span>
+            <span className="status-label card-provenance">
+              {item.kind === "anime" || item.kind === "manga"
+                ? "Online sources"
+                : "Catalog title"}
+            </span>
           )}
         </div>
       </Link>

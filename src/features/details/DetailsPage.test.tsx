@@ -50,7 +50,11 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
     expect(
       screen.queryByRole("link", { name: "Play now" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("No file attached yet")).toBeInTheDocument();
+    expect(screen.queryByText("Attach a source")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
+      "href",
+      "/stream/catalog-film?download=1",
+    );
   });
 
   it("switches playlists without reloading details and preserves view on inline action errors", async () => {
@@ -247,44 +251,38 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
 
 describe("independent favorites", () => {
   it("keeps favorite, notes and rating when the list status is cleared", async () => {
-    const upsert = vi
-      .fn()
-      .mockImplementation(async (input) => ({
-        ...input,
-        addedAt: "2026-01-01",
-        updatedAt: "2026-01-02",
-      }));
+    const upsert = vi.fn().mockImplementation(async (input) => ({
+      ...input,
+      addedAt: "2026-01-01",
+      updatedAt: "2026-01-02",
+    }));
     const remove = vi.fn();
     setPlatformAdapterForTesting({
       ...browserPlatformAdapter,
-      getMediaDetails: vi
-        .fn()
-        .mockResolvedValue({
-          item: {
-            id: "fav",
-            kind: "movie",
-            title: "Favorite film",
-            genres: [],
-            origin: "local",
-            hasPlayableSource: false,
-            hasOfflineCopy: false,
-          },
-          externalRefs: [],
-          sources: [],
-          episodes: [],
-          chapters: [],
-        }),
-      getLibraryEntry: vi
-        .fn()
-        .mockResolvedValue({
-          mediaItemId: "fav",
-          status: "planned",
-          isFavorite: true,
-          userRating: 9,
-          notes: "Keep this note",
-          addedAt: "",
-          updatedAt: "",
-        }),
+      getMediaDetails: vi.fn().mockResolvedValue({
+        item: {
+          id: "fav",
+          kind: "movie",
+          title: "Favorite film",
+          genres: [],
+          origin: "local",
+          hasPlayableSource: false,
+          hasOfflineCopy: false,
+        },
+        externalRefs: [],
+        sources: [],
+        episodes: [],
+        chapters: [],
+      }),
+      getLibraryEntry: vi.fn().mockResolvedValue({
+        mediaItemId: "fav",
+        status: "planned",
+        isFavorite: true,
+        userRating: 9,
+        notes: "Keep this note",
+        addedAt: "",
+        updatedAt: "",
+      }),
       listPlaylists: vi.fn().mockResolvedValue([]),
       upsertLibraryEntry: upsert,
       removeLibraryEntry: remove,

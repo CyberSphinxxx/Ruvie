@@ -11,7 +11,7 @@ const MAX_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 /// while matching `MAX_HLS_SEGMENT_BYTES` so non-Range HLS segment fetches return `200 OK`.
 const MAX_FULL_READ_BYTES: u64 = 64 * 1024 * 1024;
 
-fn is_allowed_media_origin(origin: &str, dev_origins: &[String]) -> bool {
+pub(crate) fn is_allowed_media_origin(origin: &str, dev_origins: &[String]) -> bool {
     if matches!(
         origin,
         "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost"
