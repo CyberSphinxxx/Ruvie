@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from './App';
 
 describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
-  it('renders plain-language navigation, calm empty screening room, and appearance controls in Settings', async () => {
+  it('renders plain-language navigation, a personal Home, and appearance controls in Settings', async () => {
     render(<App />);
     expect(screen.getByText('Ruvie')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Movies' }).length).toBeGreaterThan(0);
@@ -13,7 +13,7 @@ describe('Ruvie App Shell & Multi-Theme Switcher (T01.1 / R17–R19)', () => {
     expect(screen.queryByRole('link', { name: /Title updates/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Statistics' })).not.toBeInTheDocument();
     expect(
-      await screen.findByText(/Your stories,/i),
+      await screen.findByRole('button', { name: 'Customize Home' }),
     ).toBeInTheDocument();
 
     // Appearance changes are available through Settings only.

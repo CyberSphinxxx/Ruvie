@@ -574,63 +574,6 @@ input:focus-visible {
   margin-top: 4px;
   line-height: 1.5;
 }
-.resume-art {
-  position: relative;
-  aspect-ratio: 16/9;
-  border-radius: var(--r-md);
-  overflow: hidden;
-  background: var(--bg-surface);
-}
-.resume-art .artwork > img {
-  object-position: center 28%;
-}
-.resume-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(0deg, rgb(7 9 14 / 45%), transparent);
-  pointer-events: none;
-}
-.resume-play {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: white;
-  z-index: 1;
-}
-.resume-play > svg {
-  box-sizing: content-box;
-  padding: 15px;
-  background: rgb(0 0 0 / 40%);
-  border: 1px solid rgb(255 255 255 / 35%);
-  border-radius: 50%;
-}
-.resume-progress {
-  position: absolute;
-  bottom: 0;
-  inset-inline: 0;
-  height: 4px;
-  background: rgb(255 255 255 / 30%);
-  z-index: 2;
-}
-.resume-progress > span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-}
-.resume-card > h3 {
-  font-size: 0.875rem;
-  margin: 12px 0 5px;
-}
-.resume-card > p {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
 .personal-library-callout {
   display: flex;
   justify-content: space-between;
@@ -676,62 +619,6 @@ input:focus-visible {
   letter-spacing: 0.14em;
   color: var(--text-secondary);
 }
-.welcome-cinema {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  min-height: 430px;
-  padding: 50px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--r-lg);
-  background: var(--bg-surface);
-  overflow: hidden;
-}
-.welcome-copy {
-  max-width: 520px;
-}
-.welcome-copy h2 {
-  font-family: var(--font-display);
-  font-size: clamp(2.5rem, 4.5vw, 4rem);
-  font-weight: 500;
-  line-height: 1.05;
-  letter-spacing: -0.04em;
-  margin: 20px 0;
-}
-.welcome-copy > p:not(.eyebrow) {
-  font-size: 1rem;
-  color: var(--text-secondary);
-  line-height: 1.7;
-  max-width: 42ch;
-  margin-bottom: 26px;
-}
-.welcome-ticket {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 230px;
-  gap: 22px;
-  min-height: 310px;
-  padding: 25px;
-  border: 1px solid var(--border-control);
-  border-radius: 16px;
-  transform: rotate(8deg);
-  color: var(--accent);
-  background: var(--bg-canvas);
-}
-.welcome-ticket > span {
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  font-size: 2rem;
-}
-.welcome-ticket > small {
-  font-size: 0.5625rem;
-  letter-spacing: 0.13em;
-}
-
 /* Browse, details, collections and settings share the same material language. */
 .catalog-page .page-header {
   margin-bottom: 28px;
@@ -1145,9 +1032,6 @@ input:focus-visible {
   .category-ribbon small {
     display: none;
   }
-  .welcome-ticket {
-    flex-basis: 180px;
-  }
 }
 @media (max-width: 920px) {
   :root {
@@ -1386,16 +1270,6 @@ input:focus-visible {
   }
   .personal-library-callout h2 {
     font-size: 1.35rem;
-  }
-  .welcome-cinema {
-    padding: 28px 24px;
-    min-height: 440px;
-  }
-  .welcome-copy h2 {
-    font-size: 2.5rem;
-  }
-  .welcome-ticket {
-    display: none;
   }
 }
 @media (max-width: 380px) {

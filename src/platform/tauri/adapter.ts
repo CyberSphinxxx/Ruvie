@@ -67,6 +67,7 @@ export const tauriPlatformAdapter: PlatformAdapter = {
   importNovel: (input) => callCommand<NovelBook>("novels_import", { input }),
   getNovelProgress: (id) =>
     callCommand<NovelProgress | null>("novels_progress_get", { id }),
+  listNovelProgress: () => callCommand<NovelProgress[]>("novels_progress_list"),
   saveNovelProgress: (progress) =>
     callCommand<NovelProgress>("novels_progress_save", { progress }),
   runtime: "tauri",

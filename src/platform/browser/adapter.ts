@@ -6,6 +6,7 @@ import {
   getBrowserNovel,
   importBrowserNovel,
   getBrowserNovelProgress,
+  listBrowserNovelProgress,
   saveBrowserNovelProgress,
 } from "./novels";
 import {
@@ -117,6 +118,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
   getNovel: getBrowserNovel,
   importNovel: importBrowserNovel,
   getNovelProgress: getBrowserNovelProgress,
+  listNovelProgress: listBrowserNovelProgress,
   saveNovelProgress: saveBrowserNovelProgress,
   runtime: "browser",
   supportsNativeFeatures: false,

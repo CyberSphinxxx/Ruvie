@@ -169,6 +169,8 @@ export const getBrowserNovelProgress = async (id: string) =>
   (await storage<NovelProgress | undefined>("progress", "readonly", (s) =>
     s.get(id),
   )) ?? null;
+export const listBrowserNovelProgress = () =>
+  storage<NovelProgress[]>("progress", "readonly", (s) => s.getAll());
 export async function saveBrowserNovelProgress(progress: NovelProgress) {
   if (isIncognito()) return progress;
   const doc = await getBrowserNovel(progress.bookId);

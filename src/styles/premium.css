@@ -175,9 +175,6 @@
   top: 34%;
   border-radius: var(--r-sm);
 }
-.resume-card .resume-art {
-  border: 1px solid var(--border-hairline);
-}
 
 /* Mood destinations use actual catalog artwork and existing genre filters. */
 .mood-discovery {
@@ -528,10 +525,6 @@
   font-size: 0.4375rem;
   letter-spacing: 0.14em;
   color: var(--text-muted);
-}
-.welcome-rui {
-  width: min(36%, 300px);
-  height: 340px;
 }
 .empty-block > .empty-rui {
   width: 140px;
@@ -891,18 +884,6 @@
   }
   .movie-night .text-link {
     font-size: 0.75rem;
-  }
-  .welcome-rui {
-    width: 150px;
-    height: 180px;
-  }
-  .welcome-cinema {
-    flex-direction: column-reverse;
-    align-items: start;
-    gap: 8px;
-  }
-  .welcome-copy h2 {
-    margin-top: 16px;
   }
   .cinema-dialog {
     width: calc(100% - 24px);

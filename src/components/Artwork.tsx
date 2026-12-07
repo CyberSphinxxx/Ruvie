@@ -13,13 +13,14 @@ export const Artwork: React.FC<{
   title: string;
   eager?: boolean;
   className?: string;
-}> = ({ src, title, eager, className = "" }) => {
+  fallbackIcon?: React.ReactNode;
+}> = ({ src, title, eager, className = "", fallbackIcon }) => {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const failed = Boolean(src && failedSrc === src);
   return (
     <div className={`artwork ${className}`}>
       <div className="artwork-fallback" aria-hidden="true">
-        <Film size={28} />
+        {fallbackIcon ?? <Film size={28} />}
         <span>{title.slice(0, 2).toUpperCase()}</span>
       </div>
       {src && !failed && (

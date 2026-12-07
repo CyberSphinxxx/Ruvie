@@ -8,6 +8,7 @@ import "./styles/refinements.css";
 import "./styles/content.css";
 import "./styles/discovery.css";
 import "./styles/composition.css";
+import "./features/home/home.css";
 import { App } from "./app/App";
 import { maybeRunNativeSmokeChecks } from "./app/smokeRunner";
 

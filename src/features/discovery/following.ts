@@ -15,6 +15,7 @@ export interface FollowedTitle {
   error?: string;
   originalTitle?: string;
   anilistId?: number;
+  nextAiring?: { episode: number; airingAt: number };
 }
 export interface TitleNotice {
   id: string;
@@ -85,6 +86,7 @@ export async function checkFollowing(force = false) {
         continue;
       if (isIncognito()) break;
       try {
+        let nextAiring: FollowedTitle["nextAiring"];
         let units =
           snapshot.kind === "anime"
             ? (
@@ -104,6 +106,7 @@ export async function checkFollowing(force = false) {
         if (snapshot.kind === "anime" && snapshot.anilistId) {
           const root = (await animeQuery("airing", 1, [snapshot.anilistId]))
             .data.Page.media[0];
+          nextAiring = root?.nextAiringEpisode;
           const count = root?.nextAiringEpisode
             ? Math.max(0, root.nextAiringEpisode.episode - 1)
             : root?.status === "FINISHED"
@@ -140,6 +143,7 @@ export async function checkFollowing(force = false) {
         current.known = [
           ...new Set([...current.known, ...units.map((u) => u.id)]),
         ];
+        current.nextAiring = nextAiring;
         current.error = undefined;
         current.lastChecked = Date.now();
         await save();

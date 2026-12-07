@@ -148,11 +148,6 @@
 
 /* Personal, reading, and management pages share a restrained page rhythm. */
 .discovery-home { gap: 32px; }
-.personal-home .feature-hero { min-height: 390px; }
-.personal-home .spotlight .feature-copy { padding: 32px 36px 48px; gap: 14px; width: min(760px, 75%); }
-.personal-home .spotlight .feature-title { font-size: clamp(26px, 2.5vw, 38px); }
-.personal-home .spotlight .feature-synopsis { display: none; }
-.personal-home .welcome-cinema { min-height: 330px; border: 0; border-radius: var(--r-lg); }
 .shelf-heading { margin-bottom: 18px; }
 .shelf-heading h2, .section-header h2 { font-size: 22px; font-weight: 600; }
 .collection-header .eyebrow { display: none; }
@@ -276,7 +271,6 @@
   .stats-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .theme-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .novel-page .spotlight .feature-copy { padding: 90px 24px; }
-  .personal-home .spotlight .feature-copy { padding: 32px 24px; width: 100%; }
   .reader-toolbar { position: relative; top: auto; flex-wrap: wrap; }
   .novel-prose { padding-inline: 22px; }
   .novel-reader-top { flex-wrap: wrap; }

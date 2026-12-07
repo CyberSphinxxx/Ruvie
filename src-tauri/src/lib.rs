@@ -70,6 +70,7 @@ macro_rules! build_invoke_handler {
             commands::novels::novels_get,
             commands::novels::novels_import,
             commands::novels::novels_progress_get,
+            commands::novels::novels_progress_list,
             commands::novels::novels_progress_save,
             commands::sources::source_list,
             commands::streaming::streaming_prepare,

@@ -161,15 +161,23 @@ impl NovelService {
         Ok(NovelDocument { book, chapters })
     }
     pub fn list(&self) -> CoreResult<Vec<NovelBook>> {
-        let ids: Vec<String> = {
-            let conn = self.db.conn();
-            let mut stmt=conn.prepare("SELECT id FROM novel_books WHERE chapters_json IS NOT NULL ORDER BY imported_at DESC")?;
-            let rows = stmt
-                .query_map([], |r| r.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows
-        };
-        ids.iter().map(|id| self.get(id).map(|d| d.book)).collect()
+        let conn = self.db.conn();
+        let mut stmt = conn.prepare(
+            "SELECT metadata_json, json_array_length(chapters_json), imported_at
+             FROM novel_books WHERE chapters_json IS NOT NULL ORDER BY imported_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        rows.map(|row| {
+            let (metadata, chapter_count, imported_at) = row?;
+            let mut book: NovelBook = serde_json::from_str(&metadata)
+                .map_err(|_| CoreError::Internal("Book metadata could not be read.".into()))?;
+            book.chapter_count = chapter_count;
+            book.imported_at = imported_at;
+            Ok(book)
+        })
+        .collect()
     }
     pub fn import(&self, input: NovelImport) -> CoreResult<NovelBook> {
         let title = input.title.trim();
@@ -222,6 +230,24 @@ impl NovelService {
     }
     pub fn progress(&self, id: &str) -> CoreResult<Option<NovelProgress>> {
         self.db.conn().query_row("SELECT book_id,chapter_index,paragraph_index,font_size,line_height,updated_at FROM novel_progress WHERE book_id=?1",[id],|r| Ok(NovelProgress{book_id:r.get(0)?,chapter_index:r.get(1)?,paragraph_index:r.get(2)?,font_size:r.get(3)?,line_height:r.get(4)?,updated_at:r.get(5)?})).optional().map_err(Into::into)
+    }
+    pub fn list_progress(&self) -> CoreResult<Vec<NovelProgress>> {
+        let conn = self.db.conn();
+        let mut stmt = conn.prepare(
+            "SELECT book_id, chapter_index, paragraph_index, font_size, line_height, updated_at
+             FROM novel_progress ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(NovelProgress {
+                book_id: row.get(0)?,
+                chapter_index: row.get(1)?,
+                paragraph_index: row.get(2)?,
+                font_size: row.get(3)?,
+                line_height: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
     pub fn save_progress(&self, mut value: NovelProgress) -> CoreResult<NovelProgress> {
         let doc = self.get(&value.book_id)?;
@@ -378,6 +404,12 @@ mod tests {
         drop(svc);
         let reopened = NovelService::new(Arc::new(Database::open(&path).unwrap()));
         assert_eq!(reopened.get(&book.id).unwrap().chapters.len(), 2);
+        let books = reopened.list().unwrap();
+        assert_eq!(books[0].id, book.id);
+        assert_eq!(books[0].chapter_count, 2);
+        let positions = reopened.list_progress().unwrap();
+        assert_eq!(positions[0].book_id, book.id);
+        assert_eq!(positions[0].chapter_index, 1);
         assert_eq!(
             reopened.progress(&book.id).unwrap().unwrap().chapter_index,
             1

@@ -16,6 +16,8 @@ pub struct ContinueWatchingItem {
     pub episode_label: Option<String>,
     pub episode_title: Option<String>,
     pub preferred_source_id: Option<String>,
+    pub preferred_source_is_offline: bool,
+    pub backdrop_url: Option<String>,
     pub stream_path: Option<String>,
 }
 
@@ -159,7 +161,16 @@ impl Database {
                 w.id, w.media_item_id, w.episode_id, w.position_seconds, w.duration_seconds, w.completed, w.updated_at,
                 m.title, m.kind, m.poster_url,
                 e.display_label, e.title,
-                (
+                preferred.id AS source_id,
+                ss.media_item_id IS NOT NULL AS has_stream,
+                ss.season_number,
+                ss.episode_number,
+                COALESCE(preferred.source_kind IN ('local_video', 'local_hls'), 0),
+                m.backdrop_url
+            FROM watch_progress w
+            JOIN media_items m ON m.id = w.media_item_id
+            LEFT JOIN episodes e ON e.id = w.episode_id
+            LEFT JOIN sources preferred ON preferred.id = (
                     SELECT s.id FROM sources s
                     WHERE s.media_item_id = w.media_item_id
                       AND COALESCE(s.episode_id, '') = COALESCE(w.episode_id, '')
@@ -170,13 +181,7 @@ impl Database {
                       s.is_managed DESC,
                       s.updated_at DESC
                     LIMIT 1
-                ) AS source_id,
-                ss.media_item_id IS NOT NULL AS has_stream,
-                ss.season_number,
-                ss.episode_number
-            FROM watch_progress w
-            JOIN media_items m ON m.id = w.media_item_id
-            LEFT JOIN episodes e ON e.id = w.episode_id
+                )
             LEFT JOIN stream_sessions ss
               ON ss.media_item_id = w.media_item_id
              AND ss.episode_key = COALESCE(w.episode_id, '')
@@ -226,6 +231,8 @@ impl Database {
                     episode_label: r.get(10)?,
                     episode_title: r.get(11)?,
                     preferred_source_id: r.get(12)?,
+                    preferred_source_is_offline: r.get(16)?,
+                    backdrop_url: r.get(17)?,
                     stream_path,
                 })
             })?
@@ -486,6 +493,7 @@ mod tests {
         assert_eq!(cw.len(), 1);
         assert_eq!(cw[0].media_title, "Resume Test");
         assert_eq!(cw[0].preferred_source_id.as_deref(), Some("src-vid-local"));
+        assert!(cw[0].preferred_source_is_offline);
 
         let ch = db2
             .add_chapter(&media_id, None, "Ch. 1", None, Some(10), 1)

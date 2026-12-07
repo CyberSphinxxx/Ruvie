@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -11,7 +11,24 @@ import {
 import { plainSynopsis } from "../../lib/text";
 import { humanizeError } from "../../lib/humanize";
 import { animeQuery, animeTitle, youtubeId, type AnimeNode } from "./anilist";
+import { PopularCatalogs } from "./PopularCatalogs";
+
 export function ExplorePage() {
+  const [params] = useSearchParams();
+  const trailers = params.get("view") === "trailers";
+  return (
+    <section className="explore-page">
+      <header className="page-header"><h1 className="page-title">Explore</h1></header>
+      <nav className="explore-views" aria-label="Explore views">
+        <Link to="/explore" aria-current={!trailers ? "page" : undefined}>Popular</Link>
+        <Link to="/explore?view=trailers" aria-current={trailers ? "page" : undefined}>Trailers</Link>
+      </nav>
+      {trailers ? <AnimeTrailers /> : <PopularCatalogs />}
+    </section>
+  );
+}
+
+function AnimeTrailers() {
   const loadingRef = useRef(false);
   const [items, setItems] = useState<AnimeNode[]>([]);
   const [index, setIndex] = useState(0);
@@ -74,8 +91,9 @@ export function ExplorePage() {
     const key = (e: KeyboardEvent) => {
       if (
         (e.target as HTMLElement).closest(
-          'input,select,textarea,button,[role="combobox"]',
+          'a,input,select,textarea,button,[role="combobox"]',
         ) ||
+        e.defaultPrevented ||
         e.ctrlKey ||
         e.metaKey ||
         e.altKey
@@ -91,18 +109,8 @@ export function ExplorePage() {
   }, [move]);
   const genres = ["All genres", ...new Set(items.flatMap((n) => n.genres))];
   return (
-    <section className="explore-page">
-      <div className="page-header">
-        <div>
-          <p className="eyebrow">FOLLOW YOUR CURIOSITY</p>
-          <h1 className="page-title">Explore</h1>
-          <p className="page-subtitle">
-            A first look at your next obsession. Anime trailers, curated by
-            what’s trending on AniList.
-          </p>
-        </div>
-        <span className="caption-copy">↑ ↓ to browse · sound starts muted</span>
-      </div>
+    <div className="explore-trailers">
+      <p className="caption-copy">Use ↑ and ↓ to browse trailers. Sound starts muted.</p>
       <div
         className="explore-filters"
         role="group"
@@ -303,6 +311,6 @@ export function ExplorePage() {
       <p className="caption-copy">
         Metadata by AniList · Trailers hosted by YouTube
       </p>
-    </section>
+    </div>
   );
 }

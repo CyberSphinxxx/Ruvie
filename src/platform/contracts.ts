@@ -386,6 +386,8 @@ export interface ContinueWatchingItem {
   episodeLabel: string | null;
   episodeTitle: string | null;
   preferredSourceId: string | null;
+  preferredSourceIsOffline?: boolean;
+  backdropUrl?: string | null;
 }
 
 export type DownloadJobKind = "direct_video" | "hls_vod" | "manga_chapter";
@@ -697,6 +699,7 @@ export interface PlatformAdapter {
   getNovel(id: string): Promise<NovelDocument>;
   importNovel(input: NovelImport): Promise<NovelBook>;
   getNovelProgress(id: string): Promise<NovelProgress | null>;
+  listNovelProgress(): Promise<NovelProgress[]>;
   saveNovelProgress(progress: NovelProgress): Promise<NovelProgress>;
 
   // Discovery & Details

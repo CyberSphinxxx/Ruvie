@@ -172,7 +172,7 @@ export async function saveOnlineReadProgress(
       const entry: ContinueReadingItem = {
         progress: result,
         mediaTitle: info.title,
-        posterUrl: null,
+        posterUrl: details?.coverImage || null,
         chapterLabel:
           details?.chapters.find((chapter) => chapter.url === info.chapterUrl)
             ?.title ?? "Chapter",

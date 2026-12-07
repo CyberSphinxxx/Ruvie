@@ -25,6 +25,7 @@ export function NovelPage() {
   const platform = getPlatform();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const catalogQuery = params.get("q") ?? "";
   const [tab, setTab] = useState(
     params.get("view") === "library" ? "library" : "catalog",
   );
@@ -66,7 +67,7 @@ export function NovelPage() {
             setBooks([...all.values()]);
           })
         : platform
-            .searchNovels(params.get("q") ?? undefined, page)
+            .searchNovels(catalogQuery || undefined, page)
             .then((value) => {
               if (load === version.current) setCatalog(value);
             })
@@ -85,12 +86,22 @@ export function NovelPage() {
     return () => {
       requests.current++;
     };
-  }, [platform, tab, params, page, retry]);
+  }, [platform, tab, catalogQuery, page, retry]);
   useEffect(() => {
     setTab(params.get("view") === "library" ? "library" : "catalog");
     setQuery(params.get("q") ?? "");
   }, [params]);
   const items = tab === "library" ? books : (catalog?.books ?? []);
+  const bookId = tab === "library" ? params.get("book") : null;
+  const detailBook = selected ?? (bookId ? books.find((book) => book.id === bookId) : undefined);
+  const closeDetails = () => {
+    setSelected(null);
+    if (bookId) {
+      const next = new URLSearchParams(params);
+      next.delete("book");
+      setParams(next, { replace: true });
+    }
+  };
   const readingPath = (book: NovelBook) => {
     const online = onlineBooks.find((session) => session.book.id === book.id);
     return online && !book.importedAt
@@ -397,32 +408,32 @@ export function NovelPage() {
           </div>
         )}
       </div>
-      {selected && !importing && (
+      {detailBook && !importing && (
         <Dialog
-          label={selected.title}
-          onDismiss={() => setSelected(null)}
+          label={detailBook.title}
+          onDismiss={closeDetails}
           className="novel-dialog"
         >
           <div className="novel-detail">
-            <Artwork src={selected.coverUrl} title={selected.title} />
+            <Artwork src={detailBook.coverUrl} title={detailBook.title} />
             <div>
               <p className="eyebrow">
-                LIGHT NOVEL · {selected.releaseYear ?? "CATALOG"}
+                LIGHT NOVEL · {detailBook.releaseYear ?? "CATALOG"}
               </p>
-              <h2>{selected.title}</h2>
-              <p className="text-muted">{selected.genres.join(" · ")}</p>
+              <h2>{detailBook.title}</h2>
+              <p className="text-muted">{detailBook.genres.join(" · ")}</p>
               <p className="novel-description">
-                {plainSynopsis(selected.description) ||
+                {plainSynopsis(detailBook.description) ||
                   "Browse available chapters below to start reading."}
               </p>
-              {selected.chapterCount > 0 ? (
-                <Link className="btn btn-primary" to={readingPath(selected)}>
+              {detailBook.chapterCount > 0 ? (
+                <Link className="btn btn-primary" to={readingPath(detailBook)}>
                   Read book
                 </Link>
               ) : null}
             </div>
           </div>
-          <OnlineContentPanel key={selected.id} book={selected} />
+          <OnlineContentPanel key={detailBook.id} book={detailBook} />
         </Dialog>
       )}
       {importing && (

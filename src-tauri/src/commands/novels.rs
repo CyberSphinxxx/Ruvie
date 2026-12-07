@@ -39,6 +39,10 @@ pub fn novels_progress_get(
     state.novels.progress(&id).map_err(Into::into)
 }
 #[tauri::command]
+pub fn novels_progress_list(state: State<'_, AppState>) -> Result<Vec<NovelProgress>, ApiError> {
+    state.novels.list_progress().map_err(Into::into)
+}
+#[tauri::command]
 pub fn novels_progress_save(
     progress: NovelProgress,
     state: State<'_, AppState>,
