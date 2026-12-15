@@ -12,7 +12,6 @@ export function WindowDragRegion() {
 export function WindowChrome({ menu }: { menu?: (modal: boolean) => ReactNode }) {
   const [enabled, setEnabled] = useState(false);
   const [maximized, setMaximized] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
   const [modal, setModal] = useState(false);
   const [error, setError] = useState("");
   const [layer] = useState(() => document.createElement("div"));
@@ -21,33 +20,50 @@ export function WindowChrome({ menu }: { menu?: (modal: boolean) => ReactNode })
     if (!showLayer) return;
     layer.className = "window-chrome-layer";
     const place = () => {
-      const dialogs = document.querySelectorAll('dialog[open], .modal-backdrop[role="dialog"]');
-      const target = dialogs[dialogs.length - 1] ?? document.body;
+      // A native modal makes everything outside it inert, even a later
+      // sibling in the DOM. Keep the buttons in the active modal's tree.
+      const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+      const dialog = document.activeElement?.closest("dialog[open]") ?? dialogs[dialogs.length - 1];
+      const backdrop = document.querySelectorAll('.modal-backdrop[role="dialog"]');
+      const target = dialog ?? backdrop[backdrop.length - 1] ?? document.body;
       if (layer.parentElement !== target) {
+        layer.removeAttribute("popover");
         target.appendChild(layer);
-        setModal(dialogs.length > 0);
+        setModal(target !== document.body);
+        // A dialog's transform or overflow can clip even fixed descendants.
+        // A manual popover keeps the controls in viewport coordinates.
+        if (dialog && typeof layer.showPopover === "function") {
+          layer.popover = "manual";
+          try { layer.showPopover(); }
+          catch { layer.removeAttribute("popover"); }
+        }
       }
     };
     place();
     const observer = new MutationObserver(place);
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
-    return () => { observer.disconnect(); layer.remove(); };
+    return () => { observer.disconnect(); layer.remove(); layer.removeAttribute("popover"); };
   }, [showLayer, layer]);
   useEffect(() => {
     if (!isTauri() || !navigator.userAgent.includes("Windows")) return;
     const win = getCurrentWindow();
     let active = true;
+    let revision = 0;
     let unsubscribe: (() => void) | undefined;
     const update = async () => {
-      const [max, full] = await Promise.all([win.isMaximized(), win.isFullscreen()]);
-      if (active) { setMaximized(max); setFullscreen(full); document.documentElement.dataset.nativeFullscreen = String(full); }
+      const current = ++revision;
+      const max = await win.isMaximized();
+      if (active && current === revision) setMaximized(max);
     };
+    const refresh = () => { void update().catch(() => {}); };
     void (async () => {
       try {
         await update();
-        const stop = await win.onResized(() => { void update().catch(() => {}); });
+        if (!active) return;
+        const stop = await win.onResized(refresh);
         if (!active) { stop(); return; }
         unsubscribe = stop;
+        window.addEventListener("focus", refresh);
         await win.setDecorations(false);
         if (active) { setEnabled(true); document.documentElement.dataset.customChrome = "true"; }
         else await win.setDecorations(true);
@@ -56,16 +72,21 @@ export function WindowChrome({ menu }: { menu?: (modal: boolean) => ReactNode })
     return () => {
       active = false;
       unsubscribe?.();
-      delete document.documentElement.dataset.nativeFullscreen;
+      window.removeEventListener("focus", refresh);
       delete document.documentElement.dataset.customChrome;
       void win.setDecorations(true).catch(() => {});
     };
   }, []);
-  if (fullscreen) return null;
   if (!enabled) return menu ? createPortal(<div className="window-menu-only">{menu(modal)}</div>, layer) : null;
   async function run(action: () => Promise<unknown>) {
     try { await action(); setError(""); }
-    catch { setError("Window action unavailable. Use system window controls."); }
+    catch {
+      try {
+        await win.setDecorations(true);
+        delete document.documentElement.dataset.customChrome;
+        setEnabled(false);
+      } catch { setError("Window controls unavailable. Press Alt+F4 to close Ruvie."); }
+    }
   }
   const win = getCurrentWindow();
   const directions = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"] as const;
