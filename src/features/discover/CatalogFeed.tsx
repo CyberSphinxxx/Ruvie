@@ -1,21 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { humanizeError } from "../../lib/humanize";
 import { publicCache } from "../../lib/resources";
-import { getPlatform, type CatalogPage, type MediaItem } from "../../platform";
+import { getPlatform } from "../../platform";
 
 // Keep recent grids in memory so Back can restore scroll and focus immediately.
 const browseHistory = publicCache(6);
 
-interface CatalogFeedProps {
-  feedKey: string;
-  first: CatalogPage;
-  loadPage: (page: number) => Promise<CatalogPage>;
-  children: (items: MediaItem[], hasMore: boolean) => ReactNode;
+interface FeedPage<T> {
+  items: T[];
+  page: number;
+  totalPages: number;
 }
 
-export function CatalogFeed({ feedKey, first, loadPage, children }: CatalogFeedProps) {
+interface CatalogFeedProps<T> {
+  feedKey: string;
+  first: FeedPage<T>;
+  loadPage: (page: number) => Promise<FeedPage<T>>;
+  children: (items: T[], hasMore: boolean) => ReactNode;
+}
+
+export function CatalogFeed<T extends { id: string }>({ feedKey, first, loadPage, children }: CatalogFeedProps<T>) {
   const history = browseHistory(getPlatform());
-  const [pages, setPages] = useState(() => history.snapshot<CatalogPage[]>(feedKey) ?? []);
+  const [pages, setPages] = useState(() => history.snapshot<FeedPage<T>[]>(feedKey) ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const sentinel = useRef<HTMLDivElement>(null);
@@ -32,7 +38,7 @@ export function CatalogFeed({ feedKey, first, loadPage, children }: CatalogFeedP
   const last = pages[pages.length - 1] ?? first;
   const hasMore = last.page < last.totalPages;
   const { items, added } = useMemo(() => {
-    const titles = new Map<string, MediaItem>();
+    const titles = new Map<string, T>();
     let added = 0;
     for (const page of [first, ...pages]) {
       const before = titles.size;
