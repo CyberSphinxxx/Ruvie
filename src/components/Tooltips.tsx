@@ -28,7 +28,8 @@ export function Tooltips() {
         ? event.target.closest<HTMLElement>('button, a[aria-label], a[data-tooltip], [role="combobox"]') : null;
       if (!next || next === target) return;
       hide();
-      const text = next.dataset.tooltip || next.getAttribute("aria-label");
+      // An empty data-tooltip keeps the accessible name without repeating it visually.
+      const text = next.dataset.tooltip ?? next.getAttribute("aria-label");
       if (!text || text.length > 120 || (next.matches(':disabled, [aria-disabled="true"]') && !next.dataset.tooltip)) return;
       target = next;
       const reveal = () => {
