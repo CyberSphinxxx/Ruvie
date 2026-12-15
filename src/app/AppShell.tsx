@@ -128,6 +128,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     pathname.startsWith("/novels/read/") ||
     pathname.startsWith("/reader");
   const RouteFeedback = viewing ? React.Fragment : RuiToastProvider;
+  // Chapter URLs share the mounted manga reader and its next-chapter preload.
+  const routeKey = pathname.startsWith("/reader/") ? "/reader" : pathname;
   const currentPath = useRef(pathname);
   currentPath.current = pathname;
   useEffect(() => {
@@ -565,7 +567,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
           <PersistentPlayback settings={settings} />
           <RootScrollbar />
-          <React.Suspense key={pathname} fallback={<div className="route-content" role="status">Loading…</div>}>
+          <React.Suspense key={routeKey} fallback={<div className="route-content" role="status">Loading…</div>}>
             <RouteFeedback>
               <div className={viewing ? "route-content" : "route-content route-enter"}>
                 {children && <Routes>{children}</Routes>}
