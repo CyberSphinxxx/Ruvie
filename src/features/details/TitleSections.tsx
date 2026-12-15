@@ -108,10 +108,15 @@ export function TitleSections({ details, sourcesPending = false }: { details: Ti
     if (warm) { commit(warm); setLoading(false); setError(""); return; }
     setLoading(true); setError("");
     const load = async () => {
-      const identity = tmdbId ? { type: item.kind === "movie" ? "movie" : "tv", id: tmdbId } : await metadataIdentity(item);
+      const identity = tmdbId ? { type: item.kind === "movie" ? "movie" : "tv", id: tmdbId } as const : await metadataIdentity(item);
       if (!identity) return [];
-      if (tab === "cast") { const result = await publicMetadata<{ cast: CastMember[] }>(`/${identity.type}/${identity.id}/credits?language=en-US`); return result.cast.slice(0, 30); }
-      const result = await publicMetadata<{ results: Related[] }>(`/${identity.type}/${identity.id}/recommendations?language=en-US&page=1`); return result.results.slice(0, 20);
+      const title = { op: "title", kind: identity.type, id: identity.id } as const;
+      if (tab === "cast") {
+        const result = await publicMetadata<{ cast: CastMember[] }>({ ...title, panel: "credits" });
+        return result.cast.slice(0, 30);
+      }
+      const result = await publicMetadata<{ results: Related[] }>({ ...title, panel: "recommendations" });
+      return result.results.slice(0, 20);
     };
     void load().then(value => {
       if (!active || !value) return;
