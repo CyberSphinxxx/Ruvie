@@ -1,3 +1,4 @@
+import { useCatalogBackdrop } from "../../lib/useCatalogBackdrop";
 import { ReadingSections, useChapterLink } from "./ReadingSections";
 import { TitleFacts } from "../../components/TitleFacts";
 import { loadTitle, titleItem, titleSnapshot, type TitleDetails, type TitleSource } from "../../lib/titleCache";
@@ -171,6 +172,7 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
     }
   };
 
+  const backdrop = useCatalogBackdrop(details?.item);
   const pageClass = stageTarget ? "title-details-page inline-details" : "title-details-page media-browse-layout";
   const back = !stageTarget && (
     <Link to={originRoute ?? (details ? `/${details.item.kind === "movie" ? "movies" : details.item.kind}` : "/")}
@@ -215,7 +217,7 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
 
       <DetailStage id={item.id} description={item.overview} title={item.title} originalTitle={item.originalTitle}
         titleContent={isManga ? undefined : <TitleLogo item={item} />}
-        image={item.backdropUrl} poster={item.posterUrl} genres={item.genres}
+        image={backdrop} poster={item.posterUrl} genres={item.genres}
         back={back} stageTarget={stageTarget}
         meta={<TitleFacts item={item} />}>
         <span className={`details-primary-slot${item.hasPlayableSource || streamTarget || awaitingStream || isManga || item.kind === "anime" ? " is-reserved" : ""}`}>
