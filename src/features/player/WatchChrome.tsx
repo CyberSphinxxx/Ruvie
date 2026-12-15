@@ -1,10 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Minimize, SlidersHorizontal } from "lucide-react";
+import { Artwork, wideArtwork } from "../../components/Artwork";
+import type { MediaItem } from "../../platform";
+import { WatchDetails } from "./WatchDetails";
 import "./watch.css";
 
 export function WatchHeading({
   title,
+  item,
   subtitle,
   backTo,
   status,
@@ -13,6 +17,7 @@ export function WatchHeading({
   children,
 }: {
   title: string;
+  item?: MediaItem | null;
   subtitle?: string;
   backTo: string;
   status?: string;
@@ -20,13 +25,31 @@ export function WatchHeading({
   titleId?: string;
   children?: ReactNode;
 }) {
+  const heading = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const header = heading.current;
+    const screen = header?.closest<HTMLElement>(".watch-screen");
+    if (!header || !screen || typeof ResizeObserver === "undefined") return;
+    // Keep the bottom of the video in view when a logo loads or episode text wraps.
+    const observer = new ResizeObserver(() => {
+      screen.style.setProperty("--watch-heading-height", `${header.offsetHeight}px`);
+    });
+    observer.observe(header, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      screen.style.removeProperty("--watch-heading-height");
+    };
+  }, []);
   return (
-    <header className="watch-heading">
+    <header ref={heading} className={`watch-heading${item ? " has-title-card" : ""}`}>
+      {item?.backdropUrl && (
+        <Artwork className="watch-backdrop" src={wideArtwork(item.backdropUrl, "w780") ?? null}
+          title={title} showFallback={false} eager />
+      )}
       <Link className="watch-back" to={backTo} aria-label="Back to title" title="Back to title">
         <ArrowLeft size={18} aria-hidden="true" />
       </Link>
-      <div className="watch-title">
-        <h1 id={titleId}>{title}</h1>
+      <WatchDetails item={item} title={title} titleId={titleId}>
         <div className="watch-meta">
           {subtitle && <span>{subtitle}</span>}
           {status && (
@@ -36,7 +59,7 @@ export function WatchHeading({
             </span>
           )}
         </div>
-      </div>
+      </WatchDetails>
       {children && <div className="watch-actions">{children}</div>}
     </header>
   );
