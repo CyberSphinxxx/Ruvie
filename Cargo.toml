@@ -18,7 +18,7 @@ serde_json = "1.0"
 thiserror = "2.0"
 log = "0.4"
 tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
 futures-util = "0.3"
 url = "2.5"
