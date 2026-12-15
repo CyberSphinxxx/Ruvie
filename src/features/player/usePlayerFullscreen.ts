@@ -61,7 +61,7 @@ export function usePlayerFullscreen(enabled = true) {
         windowFull &&
         event.key === "Escape" &&
         !event.defaultPrevented &&
-        !document.querySelector('.player-drawer, [role="listbox"]')
+        !document.querySelector('.player-drawer:not([hidden]), [role="listbox"]')
       ) {
         setWindowFull(false);
         setError("");
