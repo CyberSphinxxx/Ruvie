@@ -11,6 +11,7 @@ interface Setting {
 export const settingsControls = {
   themes: { category: "appearance", label: "Color themes", terms: "palette light dark " + THEMES.map(theme => theme.name).join(" ") },
   sidebar: { category: "appearance", label: "Sidebar design", terms: "side bar layout navigation menu icons labels collapse " + SIDEBAR_DESIGNS.map(design => design.name).join(" ") },
+  ambientLight: { category: "appearance", label: "Ambient light", terms: "spotlight details artwork poster background glow colors" },
   motion: { category: "appearance", label: "Reduce motion", terms: "animations screen transitions" },
   speed: { category: "playback", label: "Default video speed", terms: "playback rate normal" },
   subtitles: { category: "playback", label: "Default subtitle size", terms: "captions text font size" },
