@@ -102,7 +102,10 @@ impl MediaCore {
         let tmdb = Arc::new(TmdbMetadataProvider::new(credentials.clone(), db.clone()));
         let anilist = Arc::new(AniListMetadataProvider::new(db.clone()));
         let sources = Arc::new(SourceService::new(db.clone()));
-        let novels = Arc::new(novels::NovelService::new(db.clone()));
+        let novels = Arc::new(novels::NovelService::with_provider(
+            db.clone(),
+            anilist.clone(),
+        ));
         let downloads = Arc::new(DownloadManager::new(
             db.clone(),
             paths.downloads_dir.clone(),
@@ -137,6 +140,6 @@ mod tests {
         assert!(core.paths.downloads_dir.is_dir());
         assert!(core.paths.manga_cache_dir.is_dir());
         assert!(core.paths.subtitle_cache_dir.is_dir());
-        assert_eq!(core.db.schema_version(), 7);
+        assert_eq!(core.db.schema_version(), 8);
     }
 }
