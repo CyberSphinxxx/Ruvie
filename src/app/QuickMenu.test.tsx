@@ -6,11 +6,13 @@ import { isIncognito, setIncognito } from "../lib/privacy";
 import { DEFAULT_APP_SETTINGS, setPlatformAdapterForTesting, type AppSettings } from "../platform";
 import { browserPlatformAdapter } from "../platform/browser/adapter";
 import { mangaSourceId } from "../features/content/online";
-import { contentGet, contentKeys } from "../features/content/storage";
+import { readingHistoryPage, contentKeys } from "../features/content/storage";
 import { saveSettingsPatch } from "../features/settings/saveSettingsPatch";
 
 vi.mock("../features/content/storage", () => ({
   contentGet: vi.fn(async () => undefined),
+  contentRange: vi.fn(async () => []),
+  readingHistoryPage: vi.fn(async () => []),
   contentKeys: vi.fn(async () => new Set()),
   listOfflineChapters: async () => [],
 }));
@@ -133,14 +135,17 @@ it("filters the Library and playlists using local copies and saved online chapte
 it("shows completed and in-progress history in date order with direct resume links", async () => {
   setPlatformAdapterForTesting({
     ...browserPlatformAdapter,
-    listContinueWatching: vi.fn().mockResolvedValue([{
-      progress: { id: "watch", mediaItemId: "a", updatedAt: "2026-12-01T12:00:00Z", completed: true },
-      mediaTitle: "Finished film", mediaKind: "movie", streamPath: "/stream/a",
-    }]),
-    listContinueReading: vi.fn().mockResolvedValue([{
-      progress: { id: "read", mediaItemId: "b", pageIndex: 1, totalPages: 10, updatedAt: "2026-12-03T12:00:00Z" },
-      mediaTitle: "Morning story", chapterLabel: "Chapter 3", preferredSourceId: "reader/file",
-    }]),
+    historyPage: vi.fn().mockImplementation(async (filter: string) => ({
+      watch: filter === "reading" ? [] : [{
+        progress: { id: "watch", mediaItemId: "a", updatedAt: "2026-12-01T12:00:00Z", completed: true },
+        mediaTitle: "Finished film", mediaKind: "movie", streamPath: "/stream/a",
+      }],
+      manga: [{
+        progress: { id: "read", mediaItemId: "b", pageIndex: 1, totalPages: 10, updatedAt: "2026-12-03T12:00:00Z" },
+        mediaTitle: "Morning story", chapterLabel: "Chapter 3", preferredSourceId: "reader/file",
+      }],
+      novel: [],
+    })),
   });
   await openApp();
   fireEvent.click(menu());
@@ -152,10 +157,12 @@ it("shows completed and in-progress history in date order with direct resume lin
   expect(reading.compareDocumentPosition(film)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(screen.getByRole("button", { name: "Reading" }));
   expect(film).not.toBeInTheDocument();
-  vi.mocked(contentGet).mockResolvedValueOnce([]).mockResolvedValueOnce([{
-    book: { id: "n", title: "Last light", chapterCount: 12 }, readerId: "online-novel:n",
-    progress: { chapterIndex: 2, paragraphIndex: 3, updatedAt: "2026-12-05T12:00:00Z" },
-  }]);
+  vi.mocked(readingHistoryPage).mockResolvedValueOnce([{
+    key: "novel:n", updatedAt: "2026-12-05T12:00:00Z", novel: {
+      book: { id: "n", title: "Last light", chapterCount: 12 }, readerId: "online-novel:n",
+      progress: { chapterIndex: 2, paragraphIndex: 3, updatedAt: "2026-12-05T12:00:00Z" },
+    },
+  }] as Awaited<ReturnType<typeof readingHistoryPage>>);
   act(() => { window.dispatchEvent(new Event("ruvie:reading-changed")); });
   expect(await screen.findByRole("link", { name: /Last light.*Chapter 3 of 12/ }))
     .toHaveAttribute("href", "/novels/read/online-novel%3An");
