@@ -21,7 +21,9 @@
     }
   }, true);
 
+  let subtitleCheck;
   window.addEventListener("click", event => {
+    window.clearTimeout(subtitleCheck);
     if (event.button !== 0 || event.defaultPrevented || event.ctrlKey ||
         event.altKey || event.shiftKey || event.metaKey) return;
     const target = event.target;
@@ -31,6 +33,19 @@
     if (!button || button.getAttribute("aria-disabled") === "true") return;
 
     const player = button.closest(".vf-player");
+    // Let the provider open its own menu. Only offer Ruvie's finder when
+    // the viewer clicked CC and the menu explicitly reports an empty list.
+    if (button.matches(".vf-subtitles-button")) {
+      const checkMenu = retries => {
+        if (!player.isConnected) return;
+        if (/^\s*no subtitles?(?: available| found)?[.!]?\s*$/im.test(player.innerText)) {
+          window.parent.postMessage("ruvie:missing-subtitles", "*");
+        } else if (retries > 0) {
+          subtitleCheck = window.setTimeout(() => checkMenu(retries - 1), 250);
+        }
+      };
+      subtitleCheck = window.setTimeout(() => checkMenu(3), 150);
+    }
     const video = player.querySelector("video");
     if (video && button.matches(".vf-play-button, .vf-center-play")) {
       event.preventDefault();
