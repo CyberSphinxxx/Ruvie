@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { BookOpen, ChevronRight, Trash2 } from "lucide-react";
 import { Dialog } from "../../components/Dialog";
+import { DownloadPoster } from "../downloads/DownloadPoster";
 import { formatFileSize } from "../../lib/humanize";
 import { offlineChapterKey } from "./online";
 import { openedLinkProps, useOpenedChapters } from "./openedChapters";
@@ -37,9 +38,10 @@ export function OfflineChapters({ items }: { items?: OfflineChapter[] }) {
   const opened = useOpenedChapters(visible.length ? "opened:" : undefined);
   const groups = new Map<string, OfflineChapter[]>();
   for (const chapter of visible) {
-    const group = groups.get(chapter.title);
+    const key = `${chapter.kind}:${chapter.title}`;
+    const group = groups.get(key);
     if (group) group.push(chapter);
-    else groups.set(chapter.title, [chapter]);
+    else groups.set(key, [chapter]);
   }
   if (!visible.length && !error) return null;
   return (
@@ -47,11 +49,13 @@ export function OfflineChapters({ items }: { items?: OfflineChapter[] }) {
       <h2>Saved chapters</h2>
       {error && <p role="alert">{error}</p>}
       <ul className="content-chapter-list">
-        {Array.from(groups, ([title, saved]) => (
-          <li className="download-chapter-group" key={title}>
+        {Array.from(groups, ([key, saved]) => {
+          const { title } = saved[0];
+          return <li className="download-chapter-group" key={key}>
             <details open>
               <summary>
                 <ChevronRight size={16} aria-hidden="true" />
+                <DownloadPoster src={saved.find(chapter => chapter.coverUrl)?.coverUrl} title={title} reading />
                 <strong>{title}</strong>
                 <span>{saved.length} {saved.length === 1 ? "chapter" : "chapters"}</span>
               </summary>
@@ -76,8 +80,8 @@ export function OfflineChapters({ items }: { items?: OfflineChapter[] }) {
                 ))}
               </ul>
             </details>
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
       {deleting && (
         <Dialog
