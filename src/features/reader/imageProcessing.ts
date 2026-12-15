@@ -229,30 +229,3 @@ export async function processPageImage(
     return fallback;
   }
 }
-
-export async function exportPageAsPngBytes(url: string): Promise<Uint8Array> {
-  const img = await loadHtmlImage(url);
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Image canvas is unavailable.');
-  ctx.drawImage(img, 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!blob) throw new Error('Could not encode PNG image.');
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
-export async function buildSeriesCoverDataUrl(url: string): Promise<string> {
-  const img = await loadHtmlImage(url);
-  const maxW = 360;
-  const maxH = 540;
-  const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Image canvas is unavailable.');
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.86);
-}
