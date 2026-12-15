@@ -1,7 +1,9 @@
+import { useCatalogBackdrop } from "../../lib/useCatalogBackdrop";
 import { usePlayerFullscreen } from "../player/usePlayerFullscreen";
 import { usePlaybackPresentation } from "../player/PlaybackPresentation";
 import { useWatchedEpisodes } from "../details/useWatchedEpisodes";
 import { StreamEpisodes } from "./StreamEpisodes";
+import { StreamSubtitles, type SubtitleSample } from "./StreamSubtitles";
 import { isIncognito } from "../../lib/privacy";
 import { ExitFullscreenButton, WatchHeading, WatchOptions } from "../player/WatchChrome";
 import {usePresence} from '../discovery/presence';
@@ -11,7 +13,7 @@ import { isTauriRuntime } from "../../platform";
 import { DownloadButton } from "../downloads/DownloadButton";
 import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
 import { loadTitle, seasonOptions, seasonSnapshot, titleItem, titleSnapshot, type TitleDetails } from "../../lib/titleCache";
-import type { StreamOptions } from "../../platform";
+import type { AppSettings, StreamOptions } from "../../platform";
 import React, {
   useCallback,
   useEffect,
@@ -25,6 +27,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import {
+  Captions,
   Play,
   RefreshCw,
   Repeat2,
@@ -60,13 +63,15 @@ interface Session {
 }
 
 export const StreamPage: React.FC<{
+  settings?: AppSettings;
   autoPlayNext?: boolean;
   autoPictureInPicture?: boolean;
-}> = ({ autoPlayNext = true, autoPictureInPicture = true }) => {
+}> = ({ settings, autoPlayNext = true, autoPictureInPicture = true }) => {
   const location = useLocation();
   return (
     <StreamScreen
       key={location.pathname + location.search}
+      settings={settings}
       autoPlayNext={autoPlayNext}
       autoPictureInPicture={autoPictureInPicture}
     />
@@ -74,9 +79,10 @@ export const StreamPage: React.FC<{
 };
 
 const StreamScreen: React.FC<{
+  settings?: AppSettings;
   autoPlayNext: boolean;
   autoPictureInPicture: boolean;
-}> = ({ autoPlayNext, autoPictureInPicture }) => {
+}> = ({ settings, autoPlayNext: autoPlayNextEnabled, autoPictureInPicture }) => {
   const { id: mediaItemId } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const platform = getPlatform();
@@ -88,12 +94,17 @@ const StreamScreen: React.FC<{
   });
   const [title, setTitle] = useState(initial.item?.title ?? (mediaItemId ? "Loading title…" : "Stream a title"));
   const [mediaDetails, setMediaDetails] = useState<TitleDetails | null>(initial.details ?? null);
-  const [backdrop, setBackdrop] = useState(initial.item?.backdropUrl ?? initial.item?.posterUrl ?? null);
+  const artworkItem = mediaDetails?.item ?? initial.item;
+  const backdrop = useCatalogBackdrop(artworkItem ?? undefined) ?? artworkItem?.posterUrl ?? null;
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initial.target?.mediaType ?? "movie");
   const { isWatched, markWatched } = useWatchedEpisodes(mediaType === "tv" ? mediaItemId : undefined);
   const [externalId, setExternalId] = useState(initial.target?.id ?? "");
   const [season, setSeason] = useState(params.get("season")?.trim() || "1");
   const [episode, setEpisode] = useState(params.get("episode")?.trim() || "1");
+  // Keep the last listed selection so even a manually entered special can return to the list.
+  const [listed, setListed] = useState<{ id: string; season: string; episode: string } | null>(null);
+  const manual = mediaType === "tv" && listed?.id === externalId;
+  const autoPlayNext = autoPlayNextEnabled && !manual;
   const [options, setOptions] = useState<StreamOptions | null>(() =>
     initial.target?.mediaType === "tv" ? seasonSnapshot(platform, initial.target.id, Number(season)) ?? null : null);
   const [optionsLoading, setOptionsLoading] = useState(false);
@@ -104,20 +115,27 @@ const StreamScreen: React.FC<{
   const [session, setSession] = useState<Session | null>(null);
   const [attempt, setAttempt] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
+  const subtitleClock = useRef<SubtitleSample | null>(null);
+  const subtitleTrigger = useRef<HTMLButtonElement>(null);
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
+  const closeSubtitles = useCallback(() => setSubtitlesOpen(false), []);
   const { stageRef, isFullscreen, windowFull, toggleFullscreen, fullscreenError } = usePlayerFullscreen(Boolean(session));
   const presentation = usePlaybackPresentation();
+  useEffect(() => {
+    if (presentation === "mini" || !session) setSubtitlesOpen(false);
+  }, [presentation, session]);
   useLayoutEffect(() => {
     if (presentation === "mini" || !session?.provider.startsWith("vidfast-")) return;
-    const onFullscreen = (event: MessageEvent) => {
+    const onPlayerControl = (event: MessageEvent) => {
       if (event.origin !== "https://player.vidfast.vc" || !frame.current ||
           event.source !== frame.current.contentWindow) return;
       if (event.data === "ruvie:exit-fullscreen" && windowFull) void toggleFullscreen();
-      if (event.data === "ruvie:toggle-fullscreen" && navigator.userActivation?.isActive) {
-        void toggleFullscreen();
-      }
+      if (!navigator.userActivation?.isActive) return;
+      if (event.data === "ruvie:toggle-fullscreen") void toggleFullscreen();
+      if (event.data === "ruvie:missing-subtitles") setSubtitlesOpen(true);
     };
-    window.addEventListener("message", onFullscreen);
-    return () => window.removeEventListener("message", onFullscreen);
+    window.addEventListener("message", onPlayerControl);
+    return () => window.removeEventListener("message", onPlayerControl);
   }, [session, presentation, windowFull, toggleFullscreen]);
   const [status, setStatus] = useState<
     | "loading"
@@ -168,7 +186,6 @@ const StreamScreen: React.FC<{
           throw new Error("This title has no supported movie or TV reference.");
         setMediaDetails(details);
         setTitle(details.item.title);
-        setBackdrop(details.item.backdropUrl ?? details.item.posterUrl);
         setMediaType(target.mediaType);
         setProvider(automaticServers[0]);
         setExternalId(target.id);
@@ -190,6 +207,7 @@ const StreamScreen: React.FC<{
   useLayoutEffect(() => {
     if (
       !catalogReady ||
+      manual ||
       mediaType !== "tv" ||
       !/^\d+$/.test(externalId) ||
       season === "" ||
@@ -226,7 +244,7 @@ const StreamScreen: React.FC<{
     return () => {
       active = false;
     };
-  }, [catalogReady, mediaType, externalId, season, platform, offline]);
+  }, [catalogReady, mediaType, externalId, season, platform, offline, manual]);
 
   const flushPendingProgress = useCallback(() => {
     const cur = sessionRef.current;
@@ -313,12 +331,16 @@ const StreamScreen: React.FC<{
       // A player can report "play" or "pause" while still buffering at zero.
       // Require a moving clock before accepting playback history or ending recovery.
       if (!started.current) {
-        if (progress.status !== "playing") return;
+        if (progress.status !== "playing") {
+          subtitleClock.current = { ...progress, receivedAt: performance.now() };
+          return;
+        }
         const advancing = previousTime !== undefined && progress.position > previousTime;
         previousTime = progress.position;
         if (!advancing) return;
       }
       started.current = true;
+      subtitleClock.current = { ...progress, receivedAt: performance.now() };
       window.clearTimeout(timeout);
       activityAt.current = Date.now();
       setStatus(progress.status);
@@ -463,6 +485,7 @@ const StreamScreen: React.FC<{
           ? session.url
           : buildEmbedUrl(nextProvider, target, resume, autoPlayNext, true);
         sessionVersion.current += 1;
+        subtitleClock.current = null;
         started.current = false;
         lastPosition.current = resume;
         lastDuration.current = 0;
@@ -554,6 +577,7 @@ const StreamScreen: React.FC<{
     const [next, ...remaining] = session.remaining;
     if (!next) return;
     sessionVersion.current++;
+    subtitleClock.current = null;
     setProvider(next);
     setStatus("loading");
     setSession({
@@ -570,6 +594,7 @@ const StreamScreen: React.FC<{
   }, [mediaItemId, catalogReady, offline, start]);
 
   useEffect(() => {
+    if (manual && status === "completed") autoNextHandled.current = sessionVersion.current;
     if (
       !autoPlayNext ||
       status !== "completed" ||
@@ -641,7 +666,7 @@ const StreamScreen: React.FC<{
           );
       }
     })();
-  }, [autoPlayNext, status, session, offline, platform, start]);
+  }, [manual, autoPlayNext, status, session, offline, platform, start]);
 
   const currentEpisode = playing?.id === externalId && playing.season === Number(season)
     ? playing.episode : undefined;
@@ -666,7 +691,7 @@ const StreamScreen: React.FC<{
   const controlsDisabled = busy || !catalogReady || offline;
   const hasSeasonMenu = Boolean(options?.seasons.length);
   const hasEpisodes = Boolean(options?.episodes.length) && !optionsError && !optionsLoading;
-  const playingTitle = playing?.mediaType === "tv"
+  const playingTitle = !manual && playing?.mediaType === "tv"
     ? seasonSnapshot(platform, playing.id, playing.season!)?.episodes
       .find(entry => entry.episodeNumber === playing.episode)?.title : undefined;
 
@@ -709,6 +734,14 @@ const StreamScreen: React.FC<{
                       : status[0].toUpperCase() + status.slice(1)
         }
       >
+        {session && !isFullscreen && (
+          <button type="button" ref={subtitleTrigger} className="btn stream-subtitle-trigger"
+            data-tooltip="Find subtitles even when the server has none"
+            aria-label="Subtitles" aria-expanded={subtitlesOpen} aria-haspopup="dialog"
+            onClick={() => setSubtitlesOpen(value => !value)}>
+            <Captions size={18} aria-hidden="true" /><span>Subtitles</span>
+          </button>
+        )}
         {session && !isFullscreen && (
           <button type="button" className="btn btn-icon" aria-label="Enter fullscreen"
             aria-keyshortcuts="F" data-tooltip="Fullscreen (F)" onClick={toggleFullscreen}>
@@ -794,8 +827,8 @@ const StreamScreen: React.FC<{
               </button>
             </div>
             <p className="watch-provider-note">
-              The selected server runs its own player and may show ads. Video, subtitles and quality
-              are controlled inside the video.{" "}
+              The selected server runs its own player and may show ads. Use Subtitles above the
+              video to add a track when the server has none.{" "}
               {session.descriptor
                 ? "Progress is saved on this device when the server reports it."
                 : "Direct ID sessions do not save history."}
@@ -830,6 +863,17 @@ const StreamScreen: React.FC<{
             {status === "loading" && backdrop && (
               <img className="watch-start-art" decoding="async" src={wideArtwork(backdrop, "original")} alt="" />
             )}
+            {isFullscreen && (
+              <button type="button" ref={subtitleTrigger} className="btn watch-fullscreen stream-subtitle-trigger"
+                data-tooltip="Find subtitles even when the server has none"
+                aria-label="Subtitles" aria-expanded={subtitlesOpen} aria-haspopup="dialog"
+                onClick={() => setSubtitlesOpen(value => !value)}>
+                <Captions size={18} aria-hidden="true" />
+              </button>
+            )}
+            <StreamSubtitles key={[session.target.mediaType, session.target.id, session.target.season, session.target.episode].join(":")}
+              target={session.target} settings={settings} clock={subtitleClock} trigger={subtitleTrigger}
+              open={subtitlesOpen && presentation !== "mini"} onClose={closeSubtitles} />
             {isFullscreen && <ExitFullscreenButton onExit={toggleFullscreen} />}
             {fullscreenError && (
               <div className="player-osd" role="alert">
@@ -909,6 +953,7 @@ const StreamScreen: React.FC<{
                     { value: "tv", label: "TV series" },
                   ]}
                   onChange={(value) => {
+                    setListed(null);
                     setMediaType(value as "movie" | "tv");
                   }}
                 />
@@ -919,6 +964,7 @@ const StreamScreen: React.FC<{
                   value={externalId}
                   onChange={(e) => {
                     const id = e.target.value;
+                    setListed(null);
                     setExternalId(id);
                     if (id.trim().startsWith("tt")) setProvider("vidsrc");
                     else if (externalId.trim().startsWith("tt")) setProvider(automaticServers[0]);
@@ -934,6 +980,25 @@ const StreamScreen: React.FC<{
           {mediaType === "tv" && (
             <>
               {hasEpisodes && <h2 className="stream-episodes-heading">Episodes</h2>}
+              {(manual || hasSeasonMenu || hasEpisodes) && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={controlsDisabled || optionsLoading}
+                  onClick={() => {
+                    setAutoNextNotice(null);
+                    if (manual) {
+                      setSeason(listed.season);
+                      setEpisode(listed.episode);
+                      setListed(null);
+                    } else {
+                      setListed({ id: externalId, season, episode });
+                    }
+                  }}
+                >
+                  {manual ? "Use episode list" : "Enter numbers"}
+                </button>
+              )}
               <div className="stream-field stream-season-field">
                 <label htmlFor="stream-season">Season</label>
                 {hasSeasonMenu || optionsLoading ? (
@@ -1049,7 +1114,9 @@ const StreamScreen: React.FC<{
           )}
           {mediaType === "tv" && !hasEpisodes && (
             <p className="stream-controls-hint" role="status">
-              {optionsLoading
+              {manual
+                ? "Use the player’s numbering. Enter season 0 for specials. Automatic episode selection is paused."
+                : optionsLoading
                 ? "Loading episode list..."
                 : optionsError
                   ? "Episode list unavailable. Enter the season and episode numbers to keep watching."
