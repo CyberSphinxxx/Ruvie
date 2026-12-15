@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { canPrefetch } from "../lib/canPrefetch";
 import { titlePresentation } from "../features/discovery/titleMetadata";
 import { plainSynopsis } from "../lib/text";
 import type { ContinueWatchingItem, MediaItem } from "../platform";
@@ -24,7 +25,7 @@ export function FeaturedHero({
   sceneKey?: string;
 }) {
   const next = items[1];
-  useEffect(() => { if (next) void titlePresentation(next).catch(() => {}); }, [next]);
+  useEffect(() => { if (next && canPrefetch()) void titlePresentation(next).catch(() => {}); }, [next]);
   return (
     <SpotlightCarousel
       label={label}
