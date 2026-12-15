@@ -1,6 +1,6 @@
 # Ruvie Source, Credential & Security Policy (T00.2)
 
-**Last Updated:** 2026-12-06 (+08:00)
+**Last Updated:** 2026-12-15 (+08:00)
 
 ---
 
@@ -20,12 +20,17 @@ Ruvie strictly separates **Metadata Providers** (catalog information, posters, s
 | Provider ID | Scope | Auth Model | Terms & Policy Constraints |
 | --- | --- | --- | --- |
 | `local` | Local Movies, Series, Anime, Manga | None (offline) | Canonical user-owned SQLite catalog; always enabled. |
-| `tmdb` | Movies & TV Series metadata (`https://api.themoviedb.org/3`, images `https://image.tmdb.org/t/p`) | Optional BYOK Read Access Token (Bearer) stored in OS Credential Vault | Official TMDB v3 API only. Must display required TMDB attribution notice ("This product uses the TMDB API but is not endorsed or certified by TMDB"). Metadata only — never implies streaming/download rights. Respects HTTP 429 (`RATE_LIMIT`). |
-| `anilist` | Optional Anime & Manga metadata (`https://graphql.anilist.co`) | Optional / Unauthenticated read-only metadata lookup, **opt-in** in Settings | Evaluated carefully against AniList Terms of Use: disabled by default until user opts in; never bulk-scrapes or mirrors AniList catalog; short-lived query cache only; clearly attributed; metadata only. |
+| `tmdb` public mode | Default movie and TV information | None | [FlickLedger](https://flickledger.com/developers) discovery, exact ID lookup and public search. Selected film series use bundled [Wikidata](https://www.wikidata.org/wiki/Wikidata:Data_access) identifiers (CC0). Preserve TMDB IDs. Artwork from `image.tmdb.org`. |
+| `tvmaze` | Episode metadata for public mode | None | [TVmaze](https://www.tvmaze.com/api) via exact IMDb or TheTVDB IDs. [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). |
+| `tmdb` direct mode | Optional movies and TV | Personal API Read Access Token in OS credential vault | [TMDB](https://developer.themoviedb.org/docs/faq) with attribution. Only `api.themoviedb.org` gets the token. No redirects. |
+| `anilist` | Anime and manga | Public read-only access | `https://graphql.anilist.co`. No personal token required. |
+
+See [direct catalogs](direct-catalog.md) for cache lifetimes, rate limiting and provider differences.
 
 ### 2.2 Playable & Readable Content Sources
 | Adapter ID | Scope | Permission Enforcement |
 | --- | --- | --- |
+| [SubtitleDB](https://github.com/thesubtitledb/subtitledb-integrations) | Optional movie and numbered TV episode subtitles | Opening the finder sends no request. A viewer starts a lookup by submitting the search or choosing a suggested language. Ruvie sends the public ID or editable title and available year, plus language. Series lookups resolve a numbered episode to its IMDb ID. The viewer selects a track before Ruvie requests its text by numeric ID. No video, file path, audio, account credentials or progress is sent. The desktop app uses the existing bounded HTTPS transport. Tracks stay in memory for the session. |
 | `local_file` | User-selected local MP4, WebM, clear local `.m3u8` VOD, `.vtt` subtitles, `.cbz` archives, and image folders | Imported explicitly by user action or file dialog. Registered in `sources` with opaque IDs. Playback allowed; "Download" not applicable (already local). Deleting a library/playlist entry never deletes user-owned external files; only Ruvie-managed download files may be deleted via confirmed storage cleanup. |
 | `authorized_https` | User-configured direct HTTPS video (MP4/WebM), clear HLS VOD (`.m3u8`), or JSON chapter-page manifest from a user-authorized host (e.g., openly licensed / CC0 / personal authorized media server) | Requires explicit user confirmation of playback/offline download rights (`allow_play`, `allow_download`). Strictly enforces URL validation, redirect re-validation, content-type/size checks, and rejects private/loopback/link-local hosts by default (except explicit loopback test mode compiled/configured strictly for automated tests or explicitly opt-in local-network flag). |
 
