@@ -11,10 +11,44 @@ import {
 } from "../../platform";
 import { browserPlatformAdapter } from "../../platform/browser/adapter";
 import { HIDDEN_PROGRESS_KEY } from "../home/homeActivity";
+import * as storage from "../content/storage";
+
+HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+HTMLDialogElement.prototype.close = function () { this.open = false; };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   setPlatformAdapterForTesting(null);
   localStorage.removeItem(HIDDEN_PROGRESS_KEY);
+});
+
+it("shows the latest unsaved manga chapter in All and Reading, even after its last page", async () => {
+  const manga = {
+    progress: { id: "1", mediaItemId: "sakamoto", chapterId: "ch1", pageIndex: 1, totalPages: 10,
+      completed: false, updatedAt: "2026-12-01T00:00:00Z" },
+    mediaTitle: "Sakamoto", posterUrl: null, chapterLabel: "Chapter 1", chapterTitle: null, preferredSourceId: "local",
+  };
+  const online = { ...manga, chapterLabel: "Chapter 2", preferredSourceId: "online:next/2",
+    progress: { ...manga.progress, id: "2", chapterId: "ch2", pageIndex: 9, completed: true, updatedAt: "2026-12-02T00:00:00Z" } };
+  const read = vi.spyOn(storage, "contentRange").mockResolvedValue([]);
+  const upsert = vi.fn();
+  setPlatformAdapterForTesting({ ...browserPlatformAdapter, upsertLibraryEntry: upsert,
+    listLibraryEntries: async () => [], listContinueReading: async () => [manga] });
+  render(<MemoryRouter><LibraryPage /></MemoryRouter>);
+  expect(await screen.findByRole("link", { name: "Resume Sakamoto" })).toHaveAttribute("href", "/reader/local");
+  read.mockResolvedValue([online]);
+  fireEvent(window, new Event("ruvie:reading-changed"));
+  await screen.findByText("Chapter 2");
+  expect(screen.getAllByRole("heading", { name: "Sakamoto" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("tab", { name: "Watching" }));
+  expect(screen.queryByText("Sakamoto")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Reading" }));
+  expect(screen.getByRole("link", { name: "Resume Sakamoto" })).toHaveAttribute("href", "/reader/online%3Anext%2F2");
+  expect(screen.getByText("Page 10 of 10")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Remove Sakamoto from Reading" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove from Reading" }));
+  expect(screen.queryByText("Sakamoto")).toBeNull();
+  expect(upsert).not.toHaveBeenCalled();
 });
 
 describe("Library watching progress", () => {
@@ -72,6 +106,121 @@ describe("Library watching progress", () => {
       expect(screen.getByRole("heading", { name: "Island Days" })).toBeVisible();
     }
     expect(screen.queryByRole("heading", { name: "Last Train" })).not.toBeInTheDocument();
+  });
+
+  it("groups removal with the card actions in both layouts, outside the title link", async () => {
+    openLibrary([episode], [saved]);
+    const view = await screen.findByRole("link", { name: "View Island Days" });
+    const card = view.closest("article");
+    for (const mode of ["Poster grid", "Compact list"]) {
+      fireEvent.click(screen.getByRole("button", { name: mode }));
+      const remove = screen.getByRole("button", { name: "Remove Island Days from Watching" });
+      expect(card).toContainElement(remove);
+      expect(view).not.toContainElement(remove);
+      expect(remove).toHaveAttribute("data-tooltip", "Remove from Watching");
+      expect(remove).toHaveAttribute("aria-haspopup", "dialog");
+      fireEvent.click(remove);
+      expect(screen.getByRole("dialog", { name: "Remove from Watching" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+  });
+
+  it("offers one confirmed Library removal for a saved catalog movie without playback", async () => {
+    const title = "Recep İvedik 8 - Part 1: On Tab";
+    const removeLibraryEntry = vi.fn().mockResolvedValue(true);
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter, removeLibraryEntry,
+      listLibraryEntries: vi.fn().mockResolvedValue([{
+        item: { ...saved.item, id: "recep-8", title, kind: "movie" },
+        entry: { ...saved.entry, mediaItemId: "recep-8", status: "unlisted", isFavorite: false, userRating: null },
+      }]),
+      listPlaylists: vi.fn().mockResolvedValue([]),
+      listContinueWatching: vi.fn().mockResolvedValue([local]),
+    });
+    render(<MemoryRouter><LibraryPage /></MemoryRouter>);
+    const remove = await screen.findByRole("button", { name: `Remove ${title} from Library` });
+    expect(remove).toHaveAttribute("data-tooltip", "Remove from Library");
+    expect(screen.queryByRole("button", { name: `Remove ${title} from your list` })).toBeNull();
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(removeLibraryEntry).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Library" }));
+    await waitFor(() => expect(screen.queryByText(title)).toBeNull());
+    expect(removeLibraryEntry).toHaveBeenCalledExactlyOnceWith("recep-8");
+    expect(screen.getByRole("link", { name: "Resume Last Train" })).toBeVisible();
+    expect(localStorage.getItem(HIDDEN_PROGRESS_KEY)).toBeNull();
+  });
+
+  it("allows cancel, then removes unsaved playback without resurfacing earlier episodes", async () => {
+    const older = { ...episode, progress: { ...episode.progress, id: "old", updatedAt: "2026-11-01" } };
+    const items = [older, episode];
+    const upsert = openLibrary(items);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Island Days from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(localStorage.getItem(HIDDEN_PROGRESS_KEY)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Island Days from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Watching" }));
+    expect(await screen.findByText("Nothing in Watching")).toBeVisible();
+    expect(JSON.parse(localStorage.getItem(HIDDEN_PROGRESS_KEY)!)).toEqual({ "watch:episode-2": updatedAt });
+    expect(upsert).not.toHaveBeenCalled();
+    fireEvent(window, new Event("ruvie:offline-changed"));
+    await waitFor(() => expect(screen.queryByText("Island Days")).toBeNull());
+    items.push({ ...episode, progress: { ...episode.progress, updatedAt: "2026-12-04T01:00:00Z" } });
+    fireEvent(window, new Event("ruvie:offline-changed"));
+    expect(await screen.findByRole("link", { name: "Resume Island Days" })).toBeVisible();
+  });
+
+  it("keeps filters accessible after removing the last matching title", async () => {
+    openLibrary([local]);
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "Train" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Last Train from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByText("Your next favorite belongs here.")).toBeVisible();
+  });
+
+  it("keeps a saved favorite when removing its episode from Watching", async () => {
+    const upsert = openLibrary([episode, local], [saved]);
+    await screen.findByRole("link", { name: "Resume Island Days" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "A new day" } });
+    expect(screen.queryByText("Last Train")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Island Days from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
+    expect(await screen.findByText("Island Days")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Resume Island Days" })).toBeNull();
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("clears explicit Watching status and preserves notes, rating and favorite", async () => {
+    const entry = { ...saved.entry, status: "watching" as const, notes: "Good cast" };
+    const entries: LibraryEntryWithMedia[] = [{ ...saved, entry }];
+    const upsert = openLibrary([episode], entries);
+    upsert.mockImplementation(request => {
+      entries[0] = { ...saved, entry: { ...entry, ...request } };
+      return entries[0].entry;
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Watching" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Island Days from Watching" }));
+    expect(screen.getByText(/will stay saved/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Watching" }));
+    expect(await screen.findByText("Nothing in Watching")).toBeVisible();
+    expect(upsert).toHaveBeenCalledWith({ mediaItemId: "series", status: "unlisted", isFavorite: true, notes: "Good cast", userRating: 5 });
+    fireEvent.click(screen.getByRole("tab", { name: "Favorites" }));
+    expect(await screen.findByText("Island Days")).toBeVisible();
+  });
+
+  it("keeps progress visible when the status change fails", async () => {
+    const upsert = openLibrary([episode], [{ ...saved, entry: { ...saved.entry, status: "watching" } }]);
+    upsert.mockRejectedValue(new Error("Could not save"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Island Days from Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Watching" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("link", { name: "Resume Island Days" })).toBeVisible();
+    expect(localStorage.getItem(HIDDEN_PROGRESS_KEY)).toBeNull();
   });
 
   it("excludes hidden and finished titles without resurfacing old episodes", async () => {
@@ -264,7 +413,7 @@ describe("LibraryPage custom playlists and keyboard reordering (T06.1)", () => {
     );
   });
 
-  it('includes a Dropped tab and removes unsaved titles immediately without per-card lookup', async () => {
+  it('includes a Dropped tab and removes confirmed titles without per-card lookup', async () => {
     const removeLibraryEntry = vi.fn().mockResolvedValue(true);
     const getLibraryEntry = vi.fn();
 
@@ -318,7 +467,8 @@ describe("LibraryPage custom playlists and keyboard reordering (T06.1)", () => {
     expect(await screen.findByText('Dropped Flick')).toBeInTheDocument();
     expect(getLibraryEntry).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Dropped Flick from your list' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Dropped Flick from Library' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from Library' }));
     await waitFor(() => expect(removeLibraryEntry).toHaveBeenCalledWith('m-drop'));
     await waitFor(() => expect(screen.queryByText('Dropped Flick')).not.toBeInTheDocument());
   });
