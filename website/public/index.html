@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0e1020">
+    <title>Ruvie — Watch and read at your own pace</title>
+    <meta name="description" content="Keep movies, series, anime, manga and light novels in one desktop library. Use your own files offline. Free and open source for Windows, macOS and Linux.">
+    <meta property="og:title" content="Ruvie — Watch and read at your own pace">
+    <meta property="og:description" content="A desktop library for movies, series, anime, manga and light novels. Free and open source.">
+    <meta property="og:type" content="website">
+    <link rel="icon" type="image/png" href="assets/rui.png">
+    <link rel="preload" as="font" href="assets/InterVariable.woff2" crossorigin>
+    <link rel="preload" as="image" href="assets/twilight.webp">
+    <link rel="stylesheet" href="style.css">
+    <script src="site.js" defer></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
+      <symbol id="down" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+      </symbol>
+      <symbol id="github" viewBox="0 0 16 16">
+        <path fill="currentColor" stroke="none" d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.02 8.02 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+      <symbol id="book" viewBox="0 0 24 24">
+        <path d="M12 6c-3-2-6-2.5-10-1v14c4-1.5 7-1 10 1 3-2 6-2.5 10-1V5c-4-1.5-7-1-10 1v14"/>
+      </symbol>
+      <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="movie" viewBox="0 0 24 24">
+        <path d="m2 9 19-4-.7-3L2 6l.7 3H22v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9M6 5l3 2.5M13 3.6 16 6"/>
+      </symbol>
+      <symbol id="home" viewBox="0 0 24 24">
+        <path d="m3 10 9-8 9 8v9a2 2 0 0 1-2 2h-4v-8H9v8H5a2 2 0 0 1-2-2Z"/>
+      </symbol>
+      <symbol id="spark" viewBox="0 0 24 24">
+        <path d="M10 4Q9 12 2 13q7 1 8 9 1-8 8-9-7-1-8-9ZM19 2v6m-3-3h6"/>
+      </symbol>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="masthead">
+      <div class="bar">
+        <a class="brand" href="#top"><img src="assets/rui.png" alt="" width="38" height="38">Ruvie</a>
+        <nav aria-label="Page sections">
+          <a href="#preview">Preview</a>
+          <a href="#features">Features</a>
+          <a href="#reader">Reader</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="actions">
+          <a class="social" href="https://github.com/CyberSphinxxx/Ruvie" aria-label="Ruvie on GitHub">
+            <svg aria-hidden="true"><use href="#github"/></svg>
+          </a>
+          <a class="button small" href="#download"><svg aria-hidden="true"><use href="#down"/></svg>Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <div class="intro">
+          <h1 id="title">Watch and read<br><span>at your own pace.</span></h1>
+          <p class="lead">Ruvie brings movies, series, anime, manga, and light novels together in one desktop library. Pick up where you left off, even offline.</p>
+          <div class="cta">
+            <a class="button primary" href="#download"><svg aria-hidden="true"><use href="#down"/></svg><span id="get-app">Download Ruvie</span></a>
+            <a class="button secondary" href="https://github.com/CyberSphinxxx/Ruvie"><svg aria-hidden="true"><use href="#github"/></svg>View source</a>
+          </div>
+          <p class="byline">Free and open source <span>·</span> No account required</p>
+        </div>
+
+        <figure id="preview" aria-label="Ruvie desktop preview">
+          <a class="window" href="assets/movies.webp" target="_blank" rel="noopener" aria-label="Open full-size screenshot in a new tab" aria-describedby="screenshot">
+            <span class="titlebar" aria-hidden="true">
+              <i></i>Ruvie
+              <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+            </span>
+            <img id="screenshot" width="1265" height="820" fetchpriority="high" src="assets/movies.webp" alt="Ruvie’s Movies view with Dune Part Two in the spotlight and a shelf of movie posters.">
+          </a>
+          <figcaption>
+            <div class="views" role="group" aria-label="Choose a screenshot" hidden>
+              <button aria-pressed="true" data-view="movies"><svg aria-hidden="true"><use href="#movie"/></svg>Movies</button>
+              <button aria-pressed="false" data-view="anime"><svg aria-hidden="true"><use href="#spark"/></svg>Anime</button>
+              <button aria-pressed="false" data-view="home"><svg aria-hidden="true"><use href="#home"/></svg>Home</button>
+              <button aria-pressed="false" data-view="search"><svg aria-hidden="true"><use href="#search"/></svg>Search</button>
+            </div>
+            <p id="caption" aria-live="polite">Browse movies by genre or mood, then save a pick for movie night.</p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="wrap block" id="features" aria-labelledby="features-title">
+        <div class="kicker">Features</div>
+        <h2 id="features-title">From the first scene<br>to the last page.</h2>
+        <div class="features">
+          <article>
+            <svg aria-hidden="true"><use href="#home"/></svg>
+            <h3>One shelf for unfinished stories</h3>
+            <p>Come back to an episode, a manga page, or a paragraph. The Continue shelf keeps your place across all three.</p>
+          </article>
+          <article>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 12h4m4 0h4M6 16h2m4 0h6"/></svg>
+            <h3>Two sets of subtitles</h3>
+            <p>Keep a translation alongside the original dialogue. Adjust the timing or loop a scene to catch a line again.</p>
+          </article>
+          <article>
+            <svg aria-hidden="true"><use href="#book"/></svg>
+            <h3>Manga, page by page</h3>
+            <p>Read one page at a time, open a two-page spread, or scroll through a long strip. Press <kbd>B</kbd> to bookmark a favorite page.</p>
+          </article>
+          <article>
+            <svg aria-hidden="true"><use href="#search"/></svg>
+            <h3>Search from anywhere</h3>
+            <p>Press <kbd>Ctrl</kbd> + <kbd>K</kbd> or <kbd>⌘</kbd> + <kbd>K</kbd> to look through your library and online catalogs, even while a video plays.</p>
+          </article>
+          <article>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9ZM10 21a3 3 0 0 0 4 0"/></svg>
+            <h3>Follow a series</h3>
+            <p>Check for new episodes and chapters in your library. Clear a notice without marking the story as watched or read.</p>
+          </article>
+          <article>
+            <svg aria-hidden="true"><use href="#down"/></svg>
+            <h3>Take your library offline</h3>
+            <p>Open your own files without a connection. Save supported videos and chapters for later and retry interrupted downloads.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="wrap block reader" id="reader" aria-labelledby="reader-title">
+        <div class="reader-copy">
+          <div class="kicker">Reader &amp; themes</div>
+          <h2 id="reader-title">One more chapter?</h2>
+          <p>Try Ruvie’s six themes on a short story. Adjust the text size and line spacing until the page feels right.</p>
+        </div>
+        <div class="sample" data-theme="default">
+          <div class="chapter-art">
+            <img src="assets/last-train.webp" width="1440" height="480" loading="lazy" alt="Rui looks up from a book at a shooting star outside the train window.">
+            <div class="chapter">Chapter 1</div>
+            <h3 id="story-title">The last train home</h3>
+          </div>
+          <div class="paper" tabindex="0" role="region" aria-labelledby="story-title">
+            <div class="prose">
+              <p>The last train was halfway across the lake when Rui noticed the extra star.</p>
+              <p>Every time the train passed a lamp, the star blinked. Rui closed his book and clicked his reading light twice.</p>
+              <p>High above the hills, the star blinked twice.</p>
+            </div>
+          </div>
+        </div>
+        <div class="controls" hidden>
+          <div class="themes" role="group" aria-label="App theme">
+            <button data-theme="default" aria-pressed="true">Default</button>
+            <button data-theme="paper" aria-pressed="false">Archival Paper</button>
+            <button data-theme="nordic" aria-pressed="false">Nordic Slate</button>
+            <button data-theme="sepia" aria-pressed="false">Celluloid Sepia</button>
+            <button data-theme="velvet" aria-pressed="false">Velvet Theatre</button>
+            <button data-theme="contrast" aria-pressed="false">High Contrast</button>
+          </div>
+          <div class="text-options">
+            <div role="group" aria-label="Text size">
+              <button id="smaller" aria-label="Smaller text">−</button>
+              <output id="size" aria-label="Text size">20px</output>
+              <button id="larger" aria-label="Larger text">+</button>
+            </div>
+            <label>Line height
+              <select id="height">
+                <option value="1.4">1.4×</option><option value="1.6">1.6×</option><option value="1.8">1.8×</option><option value="1.9" selected>1.9×</option><option value="2">2×</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" aria-labelledby="download-title">
+        <div class="wrap downloads">
+          <h2 id="download-title">Download Ruvie</h2>
+          <p>Free and open source <span aria-hidden="true">·</span> <a data-notes href="https://github.com/CyberSphinxxx/Ruvie/releases/tag/v1.2.1"><span data-version>v1.2.1</span> release notes</a></p>
+          <div class="installers">
+            <div class="platform" id="windows">
+              <h3><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"/></svg>Windows</h3>
+              <p>Windows 10 or 11, x64</p>
+              <a data-file="x64-setup.exe" href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.1/Ruvie_1.2.1_x64-setup.exe">Windows installer <span>EXE</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+            </div>
+            <div class="platform" id="macos">
+              <h3><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M17 1c0 2.4-1.8 5-4.7 5 0-2.4 2.1-4.9 4.7-5ZM21 17c-.6 2-3 6-4.8 6-1.4 0-2-1-3.9-1s-2.6 1-3.8 1C6 23 3 17.8 3 13.4 3 9.5 5.6 7 8.7 7c1.3 0 2.5.9 3.7.9 1.1 0 2.4-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2.1a4.65 4.65 0 0 0 .2 8.1Z"/></svg>macOS</h3>
+              <p>Choose your Mac’s chip</p>
+              <a data-file="aarch64.dmg" href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.1/Ruvie_1.2.1_aarch64.dmg">Apple silicon <span>DMG</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+              <a data-file="x64.dmg" href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.1/Ruvie_1.2.1_x64.dmg">Intel <span>DMG</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+            </div>
+            <div class="platform" id="linux">
+              <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h4"/></svg>Linux</h3>
+              <p>64-bit Intel or AMD</p>
+              <a data-file="amd64.deb" href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.1/Ruvie_1.2.1_amd64.deb">Ubuntu / Debian <span>DEB</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+              <a data-file="amd64.AppImage" href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.1/Ruvie_1.2.1_amd64.AppImage">Other Linux <span>AppImage</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+            </div>
+          </div>
+          <p class="install-links"><a href="#install">Installation help</a> <span aria-hidden="true">·</span> <a href="https://github.com/CyberSphinxxx/Ruvie/releases/latest">All downloads</a></p>
+          <p class="notice">Windows and macOS may show a warning because the installers lack Windows publisher signing and Mac notarization.</p>
+        </div>
+      </section>
+
+      <section class="wrap block faq" id="faq" aria-labelledby="faq-title">
+        <div>
+          <div class="kicker">FAQ</div>
+          <h2 id="faq-title">Good to know.</h2>
+          <a class="more" href="https://github.com/CyberSphinxxx/Ruvie#readme">Read the guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <div>
+          <details>
+            <summary>Is Ruvie free?</summary>
+            <p>Yes. Ruvie is open source under the <a href="https://github.com/CyberSphinxxx/Ruvie/blob/main/LICENSE">MIT license</a>. There’s no Ruvie subscription or account to set up.</p>
+          </details>
+          <details id="install">
+            <summary>Which installer should I choose?</summary>
+            <p>On Windows 10 or 11 x64, run the EXE. On a Mac, check Apple menu → About This Mac for an M-series chip (Apple silicon) or Intel processor. Open the matching DMG and drag Ruvie to Applications.</p>
+            <p>On Ubuntu or Debian x64, open the DEB with your software installer. For other x64 Linux distributions, make the AppImage executable in file properties before opening it.</p>
+          </details>
+          <details>
+            <summary>What can I open offline?</summary>
+            <p>Bring your MP4 and WebM videos, manga in CBZ archives or folders of images, and novels in plain text or Markdown. You can also open completed downloads offline.</p>
+          </details>
+          <details>
+            <summary>Does Ruvie provide the movies and books?</summary>
+            <p>Ruvie organizes your files and lets you browse online catalogs. A listing doesn’t guarantee playback or a chapter to read. Online sources are run by third parties. Only download content you own or have permission to save.</p>
+          </details>
+          <details>
+            <summary>Where does my progress go?</summary>
+            <p>Your library and progress stay on your computer. There’s no automatic sync. Use Settings → Backup &amp; restore to move your library and keep separate copies of your media files. Online catalogs, players, downloads, and update checks connect to their respective services.</p>
+          </details>
+          <details>
+            <summary>How do I update Ruvie?</summary>
+            <p>Open Settings → Updates to check for a release or turn on automatic updates. Ruvie verifies each update’s signature and waits for you to finish watching or reading before installing automatically.</p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <div>
+        <a class="brand" href="#top"><img src="assets/rui.png" alt="" width="32" height="32">Ruvie</a>
+        <nav aria-label="Project links">
+          <a href="https://github.com/CyberSphinxxx/Ruvie">GitHub</a>
+          <a href="https://github.com/CyberSphinxxx/Ruvie/releases">Releases</a>
+          <a href="https://github.com/CyberSphinxxx/Ruvie/issues">Report a bug</a>
+          <a href="https://github.com/CyberSphinxxx/Ruvie/blob/main/LICENSE">MIT license</a>
+        </nav>
+      </div>
+      <p>Ruvie uses the TMDB API but is not endorsed or certified by TMDB. Anime and manga catalog information comes from AniList. Artwork in screenshots belongs to its respective owners.</p>
+    </footer>
+  </body>
+</html>
