@@ -1,4 +1,7 @@
 import { usePlayerFullscreen } from "../player/usePlayerFullscreen";
+import { usePlaybackPresentation } from "../player/PlaybackPresentation";
+import { useWatchedEpisodes } from "../details/useWatchedEpisodes";
+import { StreamEpisodes } from "./StreamEpisodes";
 import { isIncognito } from "../../lib/privacy";
 import { ExitFullscreenButton, WatchHeading, WatchOptions } from "../player/WatchChrome";
 import {usePresence} from '../discovery/presence';
@@ -29,6 +32,7 @@ import {
   SkipBack,
   SkipForward,
   PictureInPicture2,
+  Maximize,
 } from "lucide-react";
 import { Select } from "../../components/Select";
 import { getPlatform, type StreamDescriptor } from "../../platform";
@@ -86,6 +90,7 @@ const StreamScreen: React.FC<{
   const [mediaDetails, setMediaDetails] = useState<TitleDetails | null>(initial.details ?? null);
   const [backdrop, setBackdrop] = useState(initial.item?.backdropUrl ?? initial.item?.posterUrl ?? null);
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initial.target?.mediaType ?? "movie");
+  const { isWatched, markWatched } = useWatchedEpisodes(mediaType === "tv" ? mediaItemId : undefined);
   const [externalId, setExternalId] = useState(initial.target?.id ?? "");
   const [season, setSeason] = useState(params.get("season")?.trim() || "1");
   const [episode, setEpisode] = useState(params.get("episode")?.trim() || "1");
@@ -98,7 +103,22 @@ const StreamScreen: React.FC<{
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const frame = useRef<HTMLIFrameElement>(null);
   const { stageRef, isFullscreen, windowFull, toggleFullscreen, fullscreenError } = usePlayerFullscreen(Boolean(session));
+  const presentation = usePlaybackPresentation();
+  useLayoutEffect(() => {
+    if (presentation === "mini" || !session?.provider.startsWith("vidfast-")) return;
+    const onFullscreen = (event: MessageEvent) => {
+      if (event.origin !== "https://player.vidfast.vc" || !frame.current ||
+          event.source !== frame.current.contentWindow) return;
+      if (event.data === "ruvie:exit-fullscreen" && windowFull) void toggleFullscreen();
+      if (event.data === "ruvie:toggle-fullscreen" && navigator.userActivation?.isActive) {
+        void toggleFullscreen();
+      }
+    };
+    window.addEventListener("message", onFullscreen);
+    return () => window.removeEventListener("message", onFullscreen);
+  }, [session, presentation, windowFull, toggleFullscreen]);
   const [status, setStatus] = useState<
     | "loading"
     | "opened"
@@ -109,7 +129,14 @@ const StreamScreen: React.FC<{
     | "slow"
     | "error"
   >("loading");
-  usePresence({identity:(mediaItemId??externalId)+':'+season+':'+episode,title,kind:'watching',state:`${mediaType==='tv'?`Season ${season} · Episode ${episode} · `:''}${status==='playing'?'Playing':'Paused'}`,cover:backdrop,active:['playing','paused','seeked'].includes(status),paused:status!=='playing'});
+  const playing = session?.target;
+  const episodeLabel = playing?.mediaType === "tv" ? `Season ${playing.season} · Episode ${playing.episode}` : "";
+  usePresence({
+    identity: [mediaItemId ?? playing?.id, playing?.season, playing?.episode].join(":"),
+    title, kind: "watching",
+    state: [episodeLabel, status === "playing" ? "Playing" : "Paused"].filter(Boolean).join(" · "),
+    cover: backdrop, active: ["playing", "paused", "seeked"].includes(status), paused: status !== "playing",
+  });
   const [error, setError] = useState<string | null>(null);
 
   const [autoNextNotice, setAutoNextNotice] = useState<string | null>(null);
@@ -118,7 +145,6 @@ const StreamScreen: React.FC<{
   autoPlayNextRef.current = autoPlayNext;
   const [saveError, setSaveError] = useState(false);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const frame = useRef<HTMLIFrameElement>(null);
   const autoStarted = useRef(false);
   const requestVersion = useRef(0);
   const sessionVersion = useRef(0);
@@ -161,7 +187,7 @@ const StreamScreen: React.FC<{
     };
   }, [mediaItemId, platform, initial]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       !catalogReady ||
       mediaType !== "tv" ||
@@ -225,9 +251,13 @@ const StreamScreen: React.FC<{
           durationSeconds: dur,
         }),
       )
-      .then(() => undefined)
+      .then(saved => {
+        if (saved?.id && saved.completed && cur.target.mediaType === "tv") {
+          markWatched(cur.target.season!, cur.target.episode!);
+        }
+      })
       .catch(() => {});
-  }, [platform]);
+  }, [platform, markWatched]);
 
   useEffect(() => {
     const requests = requestVersion;
@@ -319,13 +349,16 @@ const StreamScreen: React.FC<{
             progress.status === "completed" ||
             (progress.duration > 1 &&
               progress.position / progress.duration >= 0.92);
-          await platform.saveWatchProgress({
+          const saved = await platform.saveWatchProgress({
             mediaItemId: descriptor.mediaItemId,
             episodeId: descriptor.episodeId,
             positionSeconds: progress.position,
             durationSeconds: progress.duration,
             completed: isCompleted,
           });
+          if (saved?.id && saved.completed && session.target.mediaType === "tv") {
+            markWatched(session.target.season!, session.target.episode!);
+          }
           if (active) setSaveError(false);
         } catch {
           if (active) setSaveError(true);
@@ -339,7 +372,7 @@ const StreamScreen: React.FC<{
       player?.removeEventListener("error", onFrameError);
       window.removeEventListener("message", onMessage);
     };
-  }, [session, attempt, platform, offline]);
+  }, [session, attempt, platform, offline, markWatched]);
 
   const activityAt = useRef(0);
   useActivity({
@@ -610,8 +643,11 @@ const StreamScreen: React.FC<{
     })();
   }, [autoPlayNext, status, session, offline, platform, start]);
 
+  const currentEpisode = playing?.id === externalId && playing.season === Number(season)
+    ? playing.episode : undefined;
   const changeEpisode = (value: string) => {
-    if (value === episode && session?.target.season === Number(season)) return;
+    stageRef.current?.scrollIntoView?.({ block: "center" });
+    if (currentEpisode === Number(value)) return;
     void start(provider, false, {
       mediaType: "tv",
       id: externalId,
@@ -621,7 +657,7 @@ const StreamScreen: React.FC<{
   };
   const episodeIndex =
     options?.episodes.findIndex(
-      (item) => item.episodeNumber === Number(episode),
+      (item) => item.episodeNumber === currentEpisode,
     ) ?? -1;
   const previousEpisode =
     episodeIndex > 0 ? options?.episodes[episodeIndex - 1] : undefined;
@@ -629,7 +665,10 @@ const StreamScreen: React.FC<{
     episodeIndex >= 0 ? options?.episodes[episodeIndex + 1] : undefined;
   const controlsDisabled = busy || !catalogReady || offline;
   const hasSeasonMenu = Boolean(options?.seasons.length);
-  const hasEpisodeMenu = Boolean(options?.episodes.length) && !optionsError;
+  const hasEpisodes = Boolean(options?.episodes.length) && !optionsError && !optionsLoading;
+  const playingTitle = playing?.mediaType === "tv"
+    ? seasonSnapshot(platform, playing.id, playing.season!)?.episodes
+      .find(entry => entry.episodeNumber === playing.episode)?.title : undefined;
 
   const movie = session?.target.mediaType === "movie";
   const numericTarget = session && !session.target.id.startsWith("tt");
@@ -641,11 +680,12 @@ const StreamScreen: React.FC<{
     <section className="stream-screen watch-screen" aria-labelledby="stream-title">
       <WatchHeading
         titleId="stream-title"
+        item={mediaDetails?.item ?? initial.item}
         title={title}
         backTo={mediaItemId ? `/details/${encodeURIComponent(mediaItemId)}` : "/movies"}
         subtitle={
           session
-            ? `${session.target.mediaType === "movie" ? "Movie" : `Season ${session.target.season} · Episode ${session.target.episode}`} · ${providerLabel}`
+            ? [episodeLabel, playingTitle, providerLabel].filter(Boolean).join(" · ")
             : "Movies & series"
         }
         playing={status === "playing"}
@@ -669,6 +709,12 @@ const StreamScreen: React.FC<{
                       : status[0].toUpperCase() + status.slice(1)
         }
       >
+        {session && !isFullscreen && (
+          <button type="button" className="btn btn-icon" aria-label="Enter fullscreen"
+            aria-keyshortcuts="F" data-tooltip="Fullscreen (F)" onClick={toggleFullscreen}>
+            <Maximize size={17} aria-hidden="true" />
+          </button>
+        )}
         {session && (
           <WatchOptions>
             <div className="stream-recovery">
@@ -887,6 +933,7 @@ const StreamScreen: React.FC<{
           )}
           {mediaType === "tv" && (
             <>
+              {hasEpisodes && <h2 className="stream-episodes-heading">Episodes</h2>}
               <div className="stream-field stream-season-field">
                 <label htmlFor="stream-season">Season</label>
                 {hasSeasonMenu || optionsLoading ? (
@@ -920,32 +967,9 @@ const StreamScreen: React.FC<{
                   />
                 )}
               </div>
-              <div className="stream-field stream-episode-field">
-                <label htmlFor="stream-episode">Episode</label>
-                {hasEpisodeMenu || optionsLoading ? (
-                  <Select
-                    id="stream-episode"
-                    ariaLabel="Episode"
-                    value={episode}
-                    disabled={controlsDisabled || optionsLoading}
-                    placeholder={optionsLoading ? "Loading episodes..." : "Choose an episode"}
-                    options={[
-                      ...(episode && !optionsLoading && episodeIndex < 0
-                        ? [
-                            {
-                              value: episode,
-                              label: `Episode ${episode} (current)`,
-                            },
-                          ]
-                        : []),
-                      ...(options?.episodes ?? []).map((item) => ({
-                        value: String(item.episodeNumber),
-                        label: `E${String(item.episodeNumber).padStart(2, "0")}${item.title ? ` - ${item.title}` : ""}`,
-                      })),
-                    ]}
-                    onChange={changeEpisode}
-                  />
-                ) : (
+              {!hasEpisodes && !optionsLoading && (
+                <div className="stream-field stream-episode-field">
+                  <label htmlFor="stream-episode">Episode</label>
                   <input
                     id="stream-episode"
                     type="number"
@@ -957,9 +981,9 @@ const StreamScreen: React.FC<{
                     value={episode}
                     onChange={(e) => setEpisode(e.target.value)}
                   />
-                )}
-              </div>
-              {hasEpisodeMenu && (
+                </div>
+              )}
+              {hasEpisodes && (
                 <div
                   className="stream-episode-navigation"
                   role="group"
@@ -1013,7 +1037,7 @@ const StreamScreen: React.FC<{
           </div>
           {(!session ||
             !mediaItemId ||
-            (mediaType === "tv" && !hasEpisodeMenu && !optionsLoading)) && (
+            (mediaType === "tv" && !hasEpisodes && !optionsLoading)) && (
             <button
               className="btn btn-primary stream-open"
               type="submit"
@@ -1023,19 +1047,22 @@ const StreamScreen: React.FC<{
               {busy ? "Opening..." : session && mediaType === "tv" ? "Play episode" : "Load player"}
             </button>
           )}
-          {mediaType === "tv" && (
+          {mediaType === "tv" && !hasEpisodes && (
             <p className="stream-controls-hint" role="status">
               {optionsLoading
                 ? "Loading episode list..."
                 : optionsError
                   ? "Episode list unavailable. Enter the season and episode numbers to keep watching."
-                  : hasEpisodeMenu
-                    ? "Choose an episode to play. Switch servers if playback stalls."
-                    : "No episodes listed for this season. Enter an episode number to play."}
+                  : "No episodes listed for this season. Enter an episode number to play."}
             </p>
           )}
         </form>
       </div>
+      {mediaType === "tv" && hasEpisodes && options && (
+        <StreamEpisodes key={`${externalId}:${season}`} tmdbId={externalId} season={season}
+          episodes={options.episodes} current={currentEpisode} disabled={controlsDisabled}
+          isWatched={isWatched} onSelect={changeEpisode} />
+      )}
       <MovieCollectionShelf details={mediaDetails} />
     </section>
   );
