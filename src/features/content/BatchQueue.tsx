@@ -1,4 +1,5 @@
 import { matchesBatchTask, type DownloadFilter, type DownloadMedia } from "../downloads/downloadFilters";
+import { DownloadPoster } from "../downloads/DownloadPoster";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   batchSnapshot,
@@ -82,6 +83,7 @@ export function BatchQueue({ filter = "all", media = "all" }: { filter?: Downloa
           .slice(0, 50)
           .map((t) => (
             <li key={t.id}>
+              <DownloadPoster src={t.coverUrl} title={t.label} reading={t.payload.kind !== "anime"} />
               <strong>{t.label}</strong>
               <span>{t.state === "working" ? "Preparing…" : t.state}</span>
               {t.error && <p>{t.error}</p>}
