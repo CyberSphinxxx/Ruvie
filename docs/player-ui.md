@@ -1,15 +1,22 @@
 # Player interface
 
-Movie, anime, and local playback share a compact title row with one back button,
-playback status, and a video-first layout. Source and episode selection sit below
-the video. Anime seasons and parts are available in a disclosure below the player.
+Movies, series, anime and local playback share a compact title card above the
+video. It shows playback status alongside available title artwork, facts, genres
+and a short synopsis. Read more expands the synopsis in place. Source selection,
+episodes and anime seasons and parts stay below the video.
+Series use the same numbered stills as the details page. Completed episodes
+are dimmed and checked, and an accent outline marks the current episode.
+Browsing a different season leaves playback alone until an episode is selected.
 
 For streams and anime, Options sits beside the title. Use the fullscreen control
-inside the video or frame. F toggles fullscreen while Ruvie has
+inside the video or frame. Streams also have a fullscreen button beside
+Options. F toggles fullscreen while Ruvie has
 keyboard focus. A provider handles keys while focus is inside the embed. The
 exit button sits at the top center of the expanded frame. If the browser denies
 fullscreen, the video fills the window instead. On desktop, Ruvie also asks the
 host window to expand and restores it on exit if it was previously windowed.
+Windows controls stay in the top-right corner, including when a dialog opens.
+They hide during fullscreen playback and return when the video leaves fullscreen.
 
 For local video, double-clicking the picture also toggles fullscreen. The playback
 studio stays inside the video stage. Escape dismisses it and returns focus to the
@@ -23,8 +30,9 @@ its button on Escape. Opening it keeps the playback element mounted. Provider
 embeds continue to supply their own video controls.
 
 On desktop, `vidfast-controls.js` handles clicks in direct VidFast movie and
-episode frames. Play and Pause use the current video, and fullscreen expands
-the entire player so its toolbar stays visible. Settings and submenu clicks
+episode frames. Play and Pause use the current video. The fullscreen button
+and F ask Ruvie to expand the entire stage. Ruvie checks the current frame,
+provider origin and active user gesture before toggling. Settings and submenu clicks
 reach the provider's own handlers. The timeline and volume slider retain
 their usual input handling. When updating VidFast support, check both directions
 of fullscreen and playback, then open Settings and its Quality submenu.
