@@ -45,3 +45,47 @@
 /* Movies have no episode controls: keep the single server picker compact. */
 .stream-controls.stream-controls-movie { justify-content: flex-start; padding: 0; border: 0; background: transparent; }
 .stream-controls-movie .stream-server-field { flex: 0 1 260px; margin-inline-start: 0; }
+
+.stream-episodes-heading {
+  margin: 0 6px 0 0;
+  font: 650 20px/40px var(--font-display);
+  letter-spacing: -.025em;
+}
+.watch-screen .stream-episodes-heading ~ .stream-server-field { margin-inline-start: auto; }
+.stream-episodes { margin-top: 20px; }
+.stream-episodes button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.stream-episodes button:disabled { cursor: default; }
+.stream-episodes .episode-still { transition: box-shadow var(--dur-fast); }
+.stream-episodes button:hover:enabled .episode-still {
+  box-shadow: 0 0 0 2px var(--border-strong);
+}
+.stream-episodes button[aria-current] .episode-still {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.stream-episodes button[aria-current] .episode-still > span:first-of-type {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.stream-episode-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 10px;
+  font: 600 14px/20px var(--font-sans);
+}
+@media (max-width: 760px) {
+  .stream-episodes-heading { flex-basis: 100%; }
+}
