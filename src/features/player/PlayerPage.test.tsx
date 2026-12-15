@@ -47,6 +47,7 @@ describe('PlayerPage controls, captions, next episode, and progress persistence 
     </MemoryRouter>);
     const add = await screen.findByRole('button', { name: 'Add subtitles' });
     const video = document.querySelector('video')!;
+    await waitFor(() => expect(video).toHaveAttribute('src', 'blob:example'));
     const load = vi.spyOn(video, 'load');
     fireEvent.click(add);
     const query = await screen.findByLabelText('Title to search');
@@ -65,6 +66,7 @@ describe('PlayerPage controls, captions, next episode, and progress persistence 
     video.currentTime = 10;
     fireEvent.timeUpdate(video);
     expect(await screen.findByText('Sample line')).toBeVisible();
+    expect(document.querySelector('video')).toBe(video);
     expect(load).not.toHaveBeenCalled();
   });
 
