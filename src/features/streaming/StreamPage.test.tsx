@@ -57,6 +57,122 @@ function playback(frame: HTMLIFrameElement, season = 1, episode = 1, status = 'c
 }
 
 describe('online playback flow', () => {
+  it('offers available languages after an empty search and waits for the viewer to choose one', async () => {
+    const title = { media_type: 'movie', tmdb_id: 969681, name: 'Spider-Man: Brand New Day',
+      subtitle_languages: { id: 36, en: 54, tl: 0 } };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ title, subtitles: { items: [] } }))
+      .mockResolvedValueOnce(Response.json({ title, subtitles: { items: [
+        { id: 21, language: 'en', format: 'srt', release_name: 'English WEB-DL' },
+      ] } }));
+    vi.stubGlobal('fetch', fetch);
+    const { container } = mount();
+    fireEvent.change(screen.getByLabelText('TMDB or IMDb ID'), { target: { value: '969681' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    const frame = container.querySelector('iframe')!;
+    const missing = (source = frame.contentWindow, origin = 'https://player.vidfast.vc') =>
+      fireEvent(window, new MessageEvent('message', { source, origin, data: 'ruvie:missing-subtitles' }));
+    const activation = { isActive: false };
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation });
+    try {
+      missing();
+      activation.isActive = true;
+      missing(window);
+      missing(undefined, 'https://example.org');
+      expect(screen.queryByRole('dialog', { name: 'Subtitles' })).toBeNull();
+      missing();
+      expect(screen.getByRole('dialog', { name: 'Subtitles' })).toBeVisible();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, 'userActivation');
+    }
+    fireEvent.click(screen.getByLabelText('Subtitle language'));
+    fireEvent.click(screen.getByRole('option', { name: 'Filipino / Tagalog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find subtitles' }));
+    const english = await screen.findByRole('button', { name: 'Find English' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0].searchParams.get('lang')).toBe('tl');
+    fireEvent.click(english);
+    expect(await screen.findByRole('button', { name: /English WEB-DL/ })).toBeVisible();
+    expect(fetch.mock.calls[1][0].searchParams.get('lang')).toBe('en');
+    expect(container.querySelector('iframe')).toBe(frame);
+  });
+
+  it('adds a track to a movie without replacing the frame and follows verified timestamps, offsets and pauses', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({
+      title: { media_type: 'movie', tmdb_id: 321, name: 'Sample film' },
+      subtitles: { items: [{ id: 21, language: 'en', format: 'srt', release_name: 'Test version' }] },
+    })).mockResolvedValueOnce(new Response(
+      '1\n00:00:10,000 --> 00:00:12,000\nFirst caption\n\n2\n00:00:21,000 --> 00:00:25,000\nSecond caption',
+    ));
+    vi.stubGlobal('fetch', fetch);
+    const { container } = mount();
+    fireEvent.change(screen.getByLabelText('TMDB or IMDb ID'), { target: { value: '321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    const frame = container.querySelector('iframe')!;
+    const send = (currentTime: number, event = 'pause', tmdbId = 321) =>
+      fireEvent(window, new MessageEvent('message', { origin: 'https://player.vidfast.vc', source: frame.contentWindow,
+        data: { type: 'PLAYER_EVENT', data: { tmdbId, mediaType: 'movie', event, currentTime, duration: 90 } },
+      }));
+    const trigger = screen.getByRole('button', { name: 'Subtitles' });
+    fireEvent.click(trigger);
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Find subtitles' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Test version/ }));
+    expect(await screen.findByText(/Waiting for playback timing/)).toBeVisible();
+    send(10, 'seeked', 322);
+    expect(screen.queryByText('First caption')).not.toBeInTheDocument();
+    send(10.25);
+    expect(await screen.findByText('First caption')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: '+0.5s' }));
+    expect(screen.queryByText('First caption')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByText('First caption')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync to dialogue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next subtitle line' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start this line now' }));
+    expect(screen.getByText('-10750 ms')).toBeVisible();
+    expect(screen.getByText('Second caption')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByText('First caption')).toBeVisible();
+    const toggle = screen.getByRole('button', { name: 'Show Ruvie subtitles' });
+    fireEvent.click(toggle);
+    expect(screen.queryByText('First caption')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    fireEvent.keyDown(toggle, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(screen.getByText('First caption')).toBeVisible();
+    send(22, 'seeked');
+    await waitFor(() => expect(screen.queryByText('First caption')).not.toBeInTheDocument());
+    expect(container.querySelector('iframe')).toBe(frame);
+  });
+
+  it('keeps a local subtitle file across server changes but clears it on the next episode', async () => {
+    catalogShow();
+    const { container } = mount('/stream/show');
+    const trigger = await screen.findByRole('button', { name: 'Subtitles' });
+    fireEvent.click(trigger);
+    const file = { name: 'sample.vtt', size: 64, arrayBuffer: async () =>
+      new TextEncoder().encode('WEBVTT\n\n00:49.000 --> 00:54.000\nEpisode line').buffer };
+    fireEvent.change(screen.getByLabelText('Choose subtitle file'), { target: { files: [file] } });
+    await screen.findByText('sample.vtt');
+    fireEvent.click(screen.getByRole('button', { name: 'Close subtitles' }));
+    const frame = container.querySelector('iframe')!;
+    await act(async () => playback(frame, 1, 1, 'paused'));
+    await screen.findByText('Episode line');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
+    fireEvent.click(screen.getByRole('option', { name: 'VidFast · Delta' }));
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBe(frame));
+    await waitFor(() => expect(screen.queryByText('Episode line')).not.toBeInTheDocument());
+    await act(async () => playback(container.querySelector('iframe')!, 1, 1, 'paused'));
+    await screen.findByText('Episode line');
+    fireEvent.click(screen.getByRole('button', { name: 'Next episode' }));
+    await waitFor(() => expect(container.querySelector('iframe')!.src).toContain('/1/2?'));
+    await act(async () => playback(container.querySelector('iframe')!, 1, 2, 'paused'));
+    fireEvent.click(trigger);
+    expect(screen.queryByText('sample.vtt')).not.toBeInTheDocument();
+    expect(screen.queryByText('Episode line')).not.toBeInTheDocument();
+  });
+
   it('recovers a missing IMDb movie using its verified TMDB ID without saving direct-ID progress', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ imdb_id: 'tt1234567', type: 'movie', tmdb_id: '42' }) });
     vi.stubGlobal('fetch', fetch);
@@ -422,6 +538,31 @@ describe('online playback flow', () => {
     fireEvent.click(screen.getByRole('option', { name: 'VidLink' }));
     await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidlink.pro/tv/1399/2/1?autoplay=true&nextbutton=false'));
     expect(getStreamOptions).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows a different episode order without reloading the player or fetching each number', async () => {
+    const getStreamOptions = vi.fn().mockResolvedValue({
+      seasons: [{ seasonNumber: 1, name: 'Season 1', episodeCount: 2 }],
+      episodes: [{ episodeNumber: 1, title: 'First' }, { episodeNumber: 2, title: 'Second' }],
+    });
+    const { prepareStream } = catalogShow(getStreamOptions);
+    const { container } = mount('/stream/show');
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    const current = container.querySelector('iframe');
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter numbers' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Season' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Episode' }), { target: { value: '9' } });
+    expect(container.querySelector('iframe')).toBe(current);
+    expect(prepareStream).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Play episode' }));
+    await waitFor(() => expect(prepareStream).toHaveBeenLastCalledWith('show', 0, 9));
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBe(current));
+    playback(container.querySelector('iframe')!, 0, 9);
+    await screen.findByText('Completed');
+    fireEvent.click(screen.getByRole('button', { name: 'Use episode list' }));
+    await screen.findByRole('button', { name: 'Episode 1 · First' });
+    expect(getStreamOptions).toHaveBeenCalledTimes(1);
+    expect(prepareStream).toHaveBeenCalledTimes(2);
   });
 
   it('retains number entry when episode metadata is unavailable', async () => {
