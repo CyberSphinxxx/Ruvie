@@ -298,3 +298,25 @@ it("preserves the last good list during a refresh, then updates it or retries a 
   window.dispatchEvent(new Event("ruvie:cache-cleared"));
   expect(indexSnapshot(platform, book).entries).toHaveLength(0);
 });
+
+it("caps automatic lookups on a large grid while preserving explicit title intent", async () => {
+  const platform = setup();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) { this.callback([{ target, isIntersecting: true }]); }
+    unobserve() {}
+  });
+  const queue = detailPrefetch(platform);
+  stop = queue.start();
+  const cards = Array.from({length: 20}, (_, index) => {
+    const node = document.createElement("a");
+    queue.watch(node, { ...media("manga").item, id: "manga-" + index });
+    return node;
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(platform.getMediaDetails).toHaveBeenCalledTimes(2);
+  queue.prioritize(cards[19]);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(platform.getMediaDetails).toHaveBeenCalledTimes(3);
+  expect(platform.getMediaDetails).toHaveBeenLastCalledWith("manga-19");
+});
