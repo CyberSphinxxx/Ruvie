@@ -192,6 +192,23 @@ mod tests {
     }
 
     #[test]
+    fn watched_episodes_distinguish_seasons_and_survive_rewinds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("watched.db")).unwrap();
+        let id = seed(&db, MediaKind::Series, "tv", "1399");
+        let special = db.prepare_stream(&id, Some(0), Some(1)).unwrap();
+        let pilot = db.prepare_stream(&id, Some(1), Some(1)).unwrap();
+        db.save_watch_progress(&id, pilot.episode_id.as_deref(), 45.0, 100.0, None)
+            .unwrap();
+        assert!(db.watched_episodes(&id).unwrap().is_empty());
+        for position in [95.0, 5.0] {
+            db.save_watch_progress(&id, special.episode_id.as_deref(), position, 100.0, None)
+                .unwrap();
+            assert_eq!(db.watched_episodes(&id).unwrap(), vec![(0, 1)]);
+        }
+    }
+
+    #[test]
     fn tv_sessions_are_idempotent_and_resume_the_exact_episode_after_restart() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("stream.db");
@@ -283,7 +300,7 @@ mod tests {
             .unwrap();
         drop(db);
         let db = Database::open(path).unwrap();
-        assert_eq!(db.schema_version(), 6);
+        assert_eq!(db.schema_version(), 7);
         let restored = db.get_library_entry(&id).unwrap().unwrap();
         assert_eq!(restored.notes, original.notes);
         assert_eq!(restored.user_rating, Some(9.0));
