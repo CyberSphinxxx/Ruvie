@@ -54,6 +54,9 @@ export function AboutRuvie() {
         <h3>Catalog information and artwork</h3>
         <p><img src="/branding/tmdb.svg" alt="TMDB" width="80" height="11" />
           This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        <p><strong>FlickLedger</strong> Movie and TV discovery, title details and artwork via flickledger.com.</p>
+        <p><strong>Wikidata</strong> Film series names and membership from www.wikidata.org (CC0).</p>
+        <p><strong>TVmaze</strong> Episode lists and stills from www.tvmaze.com. Ruvie selects numbered episodes and formats the lists for the player. Episode data is available under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0/).</p>
         <p><strong>AniList</strong> Anime and manga information comes from AniList’s public catalog.</p>
       </div>
     </section>
