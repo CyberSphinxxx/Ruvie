@@ -5,7 +5,9 @@ export function isIncognito() {
   return incognito;
 }
 export function setIncognito(value: boolean) {
+  if (incognito === value) return;
   incognito = value;
+  window.dispatchEvent(new Event("ruvie:privacy-changed"));
   for (const listener of listeners) listener();
 }
 export function useIncognito() {
