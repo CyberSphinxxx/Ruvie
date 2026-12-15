@@ -62,6 +62,8 @@ macro_rules! build_invoke_handler {
             commands::credentials::credential_test,
             commands::credentials::credential_remove,
             commands::catalog::moods_list,
+            commands::catalog::catalog_metadata,
+            commands::catalog::catalog_clear_cache,
             commands::catalog::catalog_browse,
             commands::catalog::catalog_search,
             commands::catalog::catalog_details,
