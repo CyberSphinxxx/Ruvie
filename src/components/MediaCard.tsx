@@ -8,6 +8,7 @@ import { WatchlistButton } from "./WatchlistButton";
 import { QuickView } from "./QuickView";
 import { useDetailOrigin } from "../lib/useDetailOrigin";
 import { useTitleIntent } from "../lib/useTitleIntent";
+import { showClippedTitle } from "../lib/showClippedTitle";
 
 // Playback history already has enough information to render a card. Only a
 // full catalog item can be used to prefetch a title or open Quick Look.
@@ -17,9 +18,11 @@ export const MediaCard: React.FC<{
   item: MediaItem | MediaCardSummary;
   activity?: { progress: number | null; unit: string | null };
   variant?: "poster" | "landscape";
+  cornerAction?: React.ReactNode;
+  showWatchlistButton?: boolean;
   savedOverride?: boolean;
   onSavedChange?: (mediaItemId: string, saved: boolean) => void;
-}> = ({ item, variant = "poster", savedOverride, onSavedChange, activity }) => {
+}> = ({ item, variant = "poster", savedOverride, onSavedChange, activity, cornerAction, showWatchlistButton = true }) => {
   const [preview, setPreview] = useState(false);
   const origin = useDetailOrigin();
   const fullItem = "origin" in item ? item : undefined;
@@ -31,6 +34,7 @@ export const MediaCard: React.FC<{
         to={`/details/${encodeURIComponent(item.id)}`}
         state={{ ...origin, mediaKind: item.kind, returnFocus: item.id }}
         className="title-card-link"
+        data-tooltip=""
         aria-label={`View ${item.title}`}
       >
         <div className="title-card-poster">
@@ -55,11 +59,11 @@ export const MediaCard: React.FC<{
           </div>
         </div>
         <div className="title-card-body">
-          <h3 className="title-card-title" title={item.title}>
+          <h3 className="title-card-title" onPointerEnter={showClippedTitle}>
             {item.title}
           </h3>
           {activity?.unit ? (
-            <p className="title-card-meta" title={activity.unit}><span>{activity.unit}</span></p>
+            <p className="title-card-meta"><span onPointerEnter={showClippedTitle}>{activity.unit}</span></p>
           ) : (
             <p className="title-card-meta">
               <span>{item.releaseYear ?? formatMediaKind(item.kind)}</span>
@@ -81,12 +85,12 @@ export const MediaCard: React.FC<{
           ))}
         </div>
       </Link>
-      <WatchlistButton
+      {showWatchlistButton && <WatchlistButton
         item={item}
         compact
         savedOverride={savedOverride}
         onSavedChange={onSavedChange}
-      />
+      />}
       {fullItem && <button
         type="button"
         className="title-card-quick"
@@ -96,6 +100,7 @@ export const MediaCard: React.FC<{
       >
         <Info size={17} aria-hidden="true" />
       </button>}
+      {cornerAction}
       {preview && fullItem && <QuickView item={fullItem} onDismiss={() => setPreview(false)} />}
     </article>
   );
