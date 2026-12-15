@@ -67,8 +67,12 @@ pub async fn progress_save_read(
 #[tauri::command]
 pub async fn progress_list_continue_reading(
     limit: Option<u32>,
+    by_title: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<ContinueReadingItem>, ApiError> {
+    if by_title.unwrap_or(false) {
+        return state.db.library_reading().map_err(ApiError::from);
+    }
     state
         .db
         .list_continue_reading(limit.unwrap_or(20))
