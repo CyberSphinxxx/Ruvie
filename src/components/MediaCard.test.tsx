@@ -1,12 +1,67 @@
 import { Artwork } from "./Artwork";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MediaCard } from "./MediaCard";
+import { Tooltips } from "./Tooltips";
 import { RuiToastProvider } from "./RuiToast";
 import { browserPlatformAdapter } from "../platform/browser/adapter";
 import { setPlatformAdapterForTesting, type MediaItem } from "../platform";
 afterEach(() => setPlatformAdapterForTesting(null));
+
+const item: MediaItem = {
+  id: "film", title: "Test Film", kind: "movie", origin: "local", genres: ["Drama"],
+  releaseYear: 2024, originalTitle: null, overview: null, runtimeMinutes: null,
+  posterUrl: null, backdropUrl: null, hasOfflineCopy: false, hasPlayableSource: false,
+  createdAt: "", updatedAt: "",
+};
+
+async function renderCardWithTooltips() {
+  setPlatformAdapterForTesting({
+    ...browserPlatformAdapter,
+    listLibraryEntries: vi.fn().mockResolvedValue([]),
+  });
+  render(<MemoryRouter><MediaCard item={item} /><Tooltips /></MemoryRouter>);
+  return screen.findByRole("button", { name: "Save Test Film to your list" });
+}
+
+it("keeps tooltips on card actions without repeating the whole card's accessible name", async () => {
+  const save = await renderCardWithTooltips();
+  const link = screen.getByRole("link", { name: "View Test Film" });
+  const quick = screen.getByRole("button", { name: "Quick look at Test Film" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerOver(screen.getByText("View title"));
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => link.focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.pointerOver(quick);
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Quick look");
+    fireEvent.pointerOut(quick, { relatedTarget: link });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => save.focus());
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Save Test Film to your list");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("only offers the full title on the text while it is clipped", async () => {
+  await renderCardWithTooltips();
+  const title = screen.getByRole("heading", { name: "Test Film" });
+  Object.defineProperty(title, "scrollHeight", { value: 60 });
+  Object.defineProperty(title, "clientHeight", { value: 40, configurable: true });
+  fireEvent.pointerEnter(title);
+  expect(title).toHaveAttribute("title", "Test Film");
+  fireEvent.pointerLeave(title);
+  Object.defineProperty(title, "clientHeight", { value: 60 });
+  fireEvent.pointerEnter(title);
+  expect(title).not.toHaveAttribute("title");
+});
+
 describe("poster save action", () => {
   it("saves a title without navigating and keeps its status visible", async () => {
     const upsertLibraryEntry = vi
@@ -18,16 +73,6 @@ describe("poster save action", () => {
       upsertLibraryEntry,
       removeLibraryEntry: vi.fn().mockResolvedValue(undefined),
     });
-    const item = {
-      id: "film",
-      title: "Test Film",
-      kind: "movie",
-      genres: ["Drama"],
-      releaseYear: 2024,
-      posterUrl: null,
-      hasOfflineCopy: false,
-      hasPlayableSource: false,
-    } as MediaItem;
     render(
       <MemoryRouter>
         <RuiToastProvider>
