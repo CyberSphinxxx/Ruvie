@@ -11,7 +11,7 @@ import {
   HomeNext, HomeOffline, HomeTitleShelf, type HomeNextItem,
 } from "./HomeSections";
 import {
-  byRecency, chooseFeature, continuingTitles, HIDDEN_PROGRESS_KEY, readHiddenProgress,
+  byRecency, chooseFeature, continuingTitles, HIDDEN_PROGRESS_KEY, readHiddenProgress, withHiddenProgress,
   kindLabel, mangaActivity, matchesContinue, mediaTitle, novelActivity,
   novelTitle, offlineTitles, progressMode, uniqueTitles, watchActivity,
   type HomeActivity, type HomeTitle,
@@ -181,8 +181,7 @@ export function HomePage() {
     }
   };
   const hideProgress = (item: HomeActivity, message: string, kind: "hidden" | "complete") => {
-    const next = Object.fromEntries(Object.entries({ ...hidden, [item.unitId]: item.updatedAt })
-      .sort((a, b) => Date.parse(b[1]) - Date.parse(a[1])).slice(0, 200));
+    const next = withHiddenProgress(hidden, item);
     setHidden(next);
     try {
       localStorage.setItem(HIDDEN_PROGRESS_KEY, JSON.stringify(next));
