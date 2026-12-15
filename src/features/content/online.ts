@@ -7,6 +7,7 @@ import type {
   MangaBookmark,
   ContinueReadingItem,
 } from "../../platform";
+import { mapLimited } from "../../lib/mapLimited";
 import { isIncognito } from "../../lib/privacy";
 import { chapterPrefix, storedReaderId } from "./openedChapters";
 import { sourceCache } from "./sources/detailsCache";
@@ -177,11 +178,11 @@ function checkPageCount(count: number) {
 async function onlinePages(url: string) {
   const pages = await mangaKatanaSource.getContent(url);
   checkPageCount(pages.length);
-  return Promise.all(pages.map(async (page, index) => ({
+  return mapLimited(pages, 8, async (page, index) => ({
     index,
     name: `Page ${index + 1}`,
     imageUrl: await createLocalMediaProxyUrl(page.imageUrl, "https://mangakatana.com/"),
-  })));
+  }));
 }
 
 export async function openOnlineManga(id: string): Promise<MangaChapterView> {
