@@ -4,10 +4,12 @@
   max-width: 1440px;
   min-width: 0;
   margin-inline: auto;
-  --watch-height: max(200px, calc(100dvh - var(--desktop-header) - 202px));
+  /* Allow for the page padding, title gap and a small margin below the video. */
+  --watch-height: max(200px, calc(100dvh - var(--desktop-header) - var(--watch-heading-height, 140px) - 54px));
 }
 .watch-heading {
   position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -51,6 +53,7 @@
   margin-top: 6px;
   color: var(--text-secondary);
   font: 450 12px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
 }
 .watch-status {
   gap: 7px;
@@ -139,6 +142,112 @@
 }
 .watch-start-art, .stream-placeholder-art {
   transform: translateZ(0);
+}
+.watch-heading.has-title-card {
+  container-type: inline-size;
+  padding: 18px 20px;
+  gap: 20px;
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+}
+.watch-heading .watch-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 44%;
+  border-radius: inherit;
+  background: transparent;
+  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 18%) 48%, black 82%);
+  pointer-events: none;
+}
+.watch-heading .watch-backdrop img { object-position: 50% 36%; }
+.has-title-card .watch-back {
+  background: var(--bg-raised);
+}
+.has-title-card .watch-back:hover { background: var(--accent-soft); }
+.has-title-card .watch-title {
+  display: grid;
+  grid-template-columns: minmax(0, 20cqw) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(16px, 2cqw, 32px);
+}
+.has-title-card .watch-title h1 {
+  font-size: clamp(18px, 2.1cqw, 26px);
+}
+.watch-heading .title-logo {
+  width: 100%;
+  max-height: 76px;
+  object-fit: contain;
+  object-position: center;
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 30%));
+}
+.has-title-card .watch-details-copy {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  max-width: 52cqw;
+  overflow-wrap: anywhere;
+  padding-inline-start: clamp(16px, 2cqw, 32px);
+  border-inline-start: 1px solid var(--border-control);
+}
+.has-title-card .watch-meta { margin: 0; }
+.has-title-card .watch-actions { flex-shrink: 0; }
+.ruvie-shell .watch-heading.has-title-card .watch-actions {
+  & > .btn-icon, & .watch-options-trigger, & .header-actions .btn:not(.btn-primary) {
+    background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+    border: 1px solid var(--border-control);
+    backdrop-filter: blur(12px);
+    &:enabled:hover, &[aria-expanded="true"] {
+      background: var(--bg-raised);
+      border-color: var(--accent);
+    }
+  }
+}
+.watch-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font: 550 13px/1.5 var(--font-sans);
+}
+.watch-facts .title-score { color: var(--text-primary); }
+.watch-facts .title-score svg { color: var(--accent); }
+.watch-facts .title-facts:not(:has(> span:not(:empty))) { display: none; }
+.watch-genres { color: var(--text-secondary); }
+.watch-details-copy p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 430 13px/1.5 var(--font-sans);
+}
+.watch-details-copy p button {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 650;
+  background: none;
+  cursor: pointer;
+}
+.watch-details-copy p button:hover { text-decoration: underline; }
+@container (max-width: 900px) {
+  .has-title-card .watch-title { grid-template-columns: 1fr; gap: 6px; }
+  .watch-heading .title-logo { width: auto; max-width: min(100%, 200px); max-height: 36px; }
+  .has-title-card .watch-details-copy { max-width: none; padding: 0; border: 0; gap: 4px; }
+  .watch-heading .watch-backdrop { opacity: .6; }
+}
+@media (max-height: 700px) {
+  .watch-heading.has-title-card { padding-block: 12px; margin-bottom: 12px; }
+}
+@container (max-width: 660px) {
+  .has-title-card .watch-actions { flex-shrink: 1; }
+  .has-title-card .watch-actions .header-actions { flex-wrap: wrap; justify-content: end; }
+  .has-title-card .watch-options-trigger > span[aria-hidden],
+  .has-title-card .watch-options-trigger svg:last-child { display: none; }
+  .watch-heading .watch-backdrop { opacity: .22; width: 75%; }
+}
+@media (max-width: 760px) {
+  .watch-heading.has-title-card { padding: 14px; gap: 12px; }
 }
 .anime-stage:has(.watch-stage-message) video {
   visibility: hidden;
@@ -406,7 +515,7 @@
   height: 100%;
 }
 .player-stage:not(:fullscreen, [data-window-full="true"]) .player-video {
-  max-height: max(220px, calc(100dvh - var(--desktop-header) - 158px));
+  max-height: var(--watch-height);
 }
 .player-overlay-top,
 .player-stats-card {
