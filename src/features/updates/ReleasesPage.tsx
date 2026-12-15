@@ -32,7 +32,7 @@ export function ReleaseNotes({ text }: { text: string }) {
   return <div className="release-notes">{content}</div>;
 }
 
-export function ReleasesPage({ updater }: { updater: AutoUpdaterController }) {
+export function ReleasesPage({ updater, inSettings = false }: { updater: AutoUpdaterController; inSettings?: boolean }) {
   const [releases, setReleases] = useState<Release[]>([]);
   const [latest, setLatest] = useState<Release | null>(null);
   const latestRef = useRef<Release | null>(null);
@@ -72,7 +72,7 @@ export function ReleasesPage({ updater }: { updater: AutoUpdaterController }) {
 
   const updating = ['checking', 'downloading', 'installing'].includes(state.phase);
   return <section className="releases-page">
-    <Link className="release-back" to="/settings"><ArrowLeft size={16} aria-hidden="true" /> Settings</Link>
+    <Link className="release-back" to="/settings" replace={inSettings}><ArrowLeft size={16} aria-hidden="true" /> {inSettings ? "Updates" : "Settings"}</Link>
     <div className="page-header"><div><h1 className="page-title">What’s new in Ruvie</h1>
       <p className="page-subtitle">New features, thoughtful improvements, and fixes for your next movie night.</p></div></div>
     <section className="settings-section" aria-labelledby="installed-heading">

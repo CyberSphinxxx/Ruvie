@@ -17,6 +17,71 @@ afterEach(() => {
 });
 
 describe('GitHub Releases Auto-Updater (useAutoUpdater + SettingsPage)', () => {
+  it('keeps a session behind Settings safe until the player or reader closes', async () => {
+    vi.useFakeTimers();
+    window.history.replaceState({}, '', '/settings/statistics');
+    const downloadUpdate = vi.fn().mockResolvedValue(true);
+    const installUpdate = vi.fn().mockResolvedValue(true);
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true,
+      getUpdaterStatus: vi.fn().mockResolvedValue({ configured: true }),
+      checkForUpdates: vi.fn().mockResolvedValue({ status: 'available', version: '2.0.0' }),
+      downloadUpdate, installUpdate, restartForUpdate: vi.fn() });
+    const view = render(<main data-media-active="true" inert />);
+    const { result } = renderHook(() => useAutoUpdater(DEFAULT_APP_SETTINGS, { startupDelayMs: 10 }));
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(result.current.state.phase).toBe('available');
+    expect(downloadUpdate).not.toHaveBeenCalled();
+    view.rerender(<div className="persistent-playback is-mini" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(installUpdate).not.toHaveBeenCalled();
+    view.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(installUpdate).toHaveBeenCalledOnce();
+  });
+
+  it.each(['autoInstallUpdates', 'autoCheckUpdates'] as const)('honors disabling %s during an automatic download', async key => {
+    vi.useFakeTimers();
+    window.history.replaceState({}, '', '/settings');
+    let finish!: (downloaded: boolean) => void;
+    const downloadUpdate = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const installUpdate = vi.fn().mockResolvedValue(true);
+    const restartForUpdate = vi.fn();
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true,
+      getUpdaterStatus: vi.fn().mockResolvedValue({ configured: true }),
+      checkForUpdates: vi.fn().mockResolvedValue({ status: 'available', version: '2.0.0' }),
+      downloadUpdate, installUpdate, restartForUpdate });
+    const { result, rerender } = renderHook(settings => useAutoUpdater(settings, { startupDelayMs: 10 }),
+      { initialProps: DEFAULT_APP_SETTINGS });
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(11); });
+    expect(downloadUpdate).toHaveBeenCalledOnce();
+    rerender({ ...DEFAULT_APP_SETTINGS, [key]: false });
+    await act(async () => { finish(true); });
+    expect(installUpdate).not.toHaveBeenCalled();
+    expect(restartForUpdate).not.toHaveBeenCalled();
+    expect(result.current.state.phase).toBe('available');
+    await act(async () => { await result.current.installNow({ autoRestart: true }); });
+    expect(downloadUpdate).toHaveBeenCalledOnce();
+    expect(installUpdate).toHaveBeenCalledOnce();
+    expect(restartForUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('does not let the scheduled check replace an in-flight manual check', async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const checkForUpdates = vi.fn().mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ status: 'up_to_date' });
+    })).mockRejectedValue(new Error('offline'));
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true,
+      getUpdaterStatus: vi.fn().mockResolvedValue({ configured: true }), checkForUpdates });
+    const { result } = renderHook(() => useAutoUpdater(DEFAULT_APP_SETTINGS, { startupDelayMs: 10 }));
+    await act(async () => { void result.current.checkNow(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(11); finish(); });
+    expect(result.current.state.phase).toBe('up_to_date');
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+  });
+
   it('holds a verified download if playback starts during download, then resumes after leaving', async () => {
     vi.useFakeTimers();
     window.history.pushState({}, '', '/settings');

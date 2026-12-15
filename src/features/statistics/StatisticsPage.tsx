@@ -19,7 +19,7 @@ import type { OnlineNovelSession } from "../content/online";
 import { contentGet } from "../content/storage";
 import { listOfflineChapters } from "../content/storage";
 
-export function StatisticsPage() {
+export function StatisticsPage({ inSettings = false }: { inSettings?: boolean }) {
   const [summary, setSummary] = useState<ActivitySummary | null>(null);
   const [entries, setEntries] = useState<LibraryEntryWithMedia[]>([]);
   const [books, setBooks] = useState<NovelBook[]>([]);
@@ -93,15 +93,15 @@ export function StatisticsPage() {
   const genreMax = Math.max(1, ...genres.map((genre) => genre[1]));
   return (
     <section className="statistics-page">
-      <Link className="btn btn-ghost btn-sm" to="/settings">
+      {!inSettings && <Link className="btn btn-ghost btn-sm" to="/settings">
         ← Settings
-      </Link>
+      </Link>}
       <div className="page-header">
         <div>
-          <p className="eyebrow">YOUR TIME, YOUR STORIES</p>
+          {!inSettings && <p className="eyebrow">YOUR TIME, YOUR STORIES</p>}
           <h1 className="page-title">Statistics</h1>
           <p className="page-subtitle">
-            A little perspective on everything you watch and read.
+            Your watch time, reading activity and saved titles on this device.
           </p>
         </div>
         <button
@@ -195,16 +195,15 @@ export function StatisticsPage() {
                       height: `${Math.max(day.seconds > 0 ? 3 : 0, (day.seconds / maximum) * 100)}%`,
                     }}
                   />
-                  {index % 3 === 0 || index === 13 ? (
+                  {(index % 3 === 0 && index < 12) || index === 13 ? (
                     <small>{day.label}</small>
                   ) : null}
                 </div>
               ))}
             </div>
-            {!summary.days.length && (
+            {!days.some(day => day.seconds > 0) && (
               <p className="muted-copy">
-                Your first session starts the story. Time is counted while video
-                plays or you read, starting with this update.
+                No activity in the past two weeks. Time counts while you watch or read.
               </p>
             )}
           </section>

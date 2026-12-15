@@ -43,7 +43,8 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 function isEnjoyingMedia() {
   const path = window.location.pathname;
-  if (document.querySelector(".persistent-playback.is-mini")) return true;
+  // Settings changes the browser URL while keeping the underlying route alive.
+  if (document.querySelector('[data-media-active="true"], .persistent-playback.is-mini')) return true;
   return (
     ["/player/", "/reader/", "/novels/read/", "/stream/", "/anime/watch/"].some(
       (prefix) => path.startsWith(prefix),
@@ -59,11 +60,12 @@ export function useAutoUpdater(
   const enabled = options?.enabled ?? true;
   const startupDelayMs = options?.startupDelayMs ?? 3500;
   const mountedRef = useRef(true);
-  const autoInstallRef = useRef(settings.autoInstallUpdates);
-  autoInstallRef.current = settings.autoInstallUpdates;
+  const autoInstallRef = useRef(false);
+  autoInstallRef.current = enabled && settings.autoCheckUpdates && settings.autoInstallUpdates;
   const installingRef = useRef(false);
   const downloadedRef = useRef(false);
   const checkVersionRef = useRef(0);
+  const checkingRef = useRef(false);
 
   const [state, setState] = useState<AutoUpdaterState>({
     configStatus: null,
@@ -178,11 +180,13 @@ export function useAutoUpdater(
   }, [platform]);
 
   const installNow = useCallback(
-    async (opts?: { autoRestart?: boolean }) => {
-      if (installingRef.current) return;
+    async (opts?: { autoRestart?: boolean; background?: boolean }) => {
+      if (installingRef.current || phaseRef.current === "ready") return;
       // Windows installers exit the app during install, before restartNow can run.
       // Defer the entire automatic install while someone is watching or reading.
-      if (opts?.autoRestart && isEnjoyingMedia()) return;
+      const shouldDefer = () =>
+        (opts?.background && !autoInstallRef.current) || (opts?.autoRestart && isEnjoyingMedia());
+      if (shouldDefer()) return;
       installingRef.current = true;
       let installedOk = false;
       setState((prev) => ({
@@ -194,7 +198,7 @@ export function useAutoUpdater(
         dismissedVersion: null,
       }));
       try {
-        const downloaded = await platform.downloadUpdate();
+        const downloaded = downloadedRef.current || await platform.downloadUpdate();
         if (!mountedRef.current) return;
         if (!downloaded) {
           phaseRef.current = "up_to_date";
@@ -202,7 +206,7 @@ export function useAutoUpdater(
           return;
         }
         downloadedRef.current = true;
-        if (opts?.autoRestart && isEnjoyingMedia()) {
+        if (shouldDefer()) {
           phaseRef.current = "available";
           setState((prev) => ({ ...prev, phase: "available" }));
           return;
@@ -218,7 +222,7 @@ export function useAutoUpdater(
         installedOk = true;
         phaseRef.current = "ready";
         setState((prev) => ({ ...prev, phase: "ready" }));
-        if (opts?.autoRestart && !isEnjoyingMedia()) {
+        if (opts?.autoRestart && !shouldDefer()) {
           await platform.restartForUpdate();
         }
       } catch (err) {
@@ -242,12 +246,13 @@ export function useAutoUpdater(
         installingRef.current ||
         downloadedRef.current ||
         phaseRef.current === "ready";
-      if (isReadyOrInstalling()) return;
+      if (isReadyOrInstalling() || (background && checkingRef.current)) return;
       if (background && typeof navigator !== "undefined" && !navigator.onLine) {
         return;
       }
 
       const checkVer = ++checkVersionRef.current;
+      checkingRef.current = true;
       if (!background) {
         setState((prev) => ({
           ...prev,
@@ -283,7 +288,7 @@ export function useAutoUpdater(
           }));
 
           if (background && autoInstallRef.current) {
-            await installNow({ autoRestart: true });
+            await installNow({ autoRestart: true, background: true });
           }
           return;
         }
@@ -297,7 +302,7 @@ export function useAutoUpdater(
           errorMessage: null,
         }));
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || checkVer !== checkVersionRef.current || isReadyOrInstalling()) return;
         // Background startup checks stay silent when offline or unreachable
         if (background) return;
         setState((prev) => ({
@@ -305,6 +310,8 @@ export function useAutoUpdater(
           phase: "error",
           errorMessage: humanizeError(err).message,
         }));
+      } finally {
+        if (checkVer === checkVersionRef.current) checkingRef.current = false;
       }
     },
     [platform, installNow],
@@ -351,7 +358,7 @@ export function useAutoUpdater(
       return;
     const resume = window.setInterval(() => {
       if (phaseRef.current === "available" && !isEnjoyingMedia()) {
-        void installNow({ autoRestart: true });
+        void installNow({ autoRestart: true, background: true });
       }
     }, 30_000);
     return () => window.clearInterval(resume);
