@@ -43,13 +43,19 @@ export function SceneBackdrop({ mediaKey, image, title, portrait = false, onDisp
     const timeout = window.setTimeout(() => setOutgoing(null), 300);
     return () => clearTimeout(timeout);
   }, [outgoing, frozen]);
-  return <div className={`scene-backdrop${frozen ? " is-frozen" : ""}`} aria-hidden="true" data-media-key={visible.key}>
-    {outgoing && <div className={`scene-image is-outgoing${outgoing.portrait ? " is-portrait" : ""}`} key={`old:${outgoing.key}`}>
-      <Artwork src={outgoing.src} title={outgoing.title} eager className="feature-art" responsive={false} showFallback={false} />
-    </div>}
-    <div className={`scene-image${visible.portrait ? " is-portrait" : ""}${outgoing ? " is-incoming" : ""}`} key={visible.key}
-      onAnimationEnd={() => setOutgoing(null)}>
-      <Artwork src={visible.src} title={visible.title} eager className="feature-art" responsive={false} showFallback={false} />
+  return <>
+    <div className={`scene-backdrop${frozen ? " is-frozen" : ""}`} aria-hidden="true" data-media-key={visible.key}>
+      {outgoing && <div className={`scene-image is-outgoing${outgoing.portrait ? " is-portrait" : ""}`} key={`old:${outgoing.key}`}>
+        <Artwork src={outgoing.src} title={outgoing.title} eager className="feature-art" responsive={false} showFallback={false} />
+      </div>}
+      <div className={`scene-image${visible.portrait ? " is-portrait" : ""}${outgoing ? " is-incoming" : ""}`} key={visible.key}
+        onAnimationEnd={() => setOutgoing(null)}>
+        <Artwork src={visible.src} title={visible.title} eager className="feature-art" responsive={false} showFallback={false} />
+      </div>
     </div>
-  </div>;
+    {visible.src && <div className="scene-light" aria-hidden="true">
+      {outgoing?.src && <img key={outgoing.key} src={outgoing.src} alt="" />}
+      <img key={visible.key} src={visible.src} alt="" className={outgoing ? "is-incoming" : undefined} />
+    </div>}
+  </>;
 }
