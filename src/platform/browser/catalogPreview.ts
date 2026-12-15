@@ -7,6 +7,7 @@ import {
   type MediaKind,
   type LibraryEntry,
   type WatchProgress,
+  type HistoryCursor,
   type Episode,
   type StreamOptions,
   type MovieCollection,
@@ -134,7 +135,21 @@ async function allItems(): Promise<MediaItem[]> {
 }
 const entries = new Map<string, LibraryEntry>();
 const progress = new Map<string, WatchProgress>();
+const hiddenHistory = new Set<string>();
 const episodes = new Map<string, Episode>();
+const watched = new Set<string>();
+
+export async function previewWatchedEpisodes(id: string): Promise<[number, number][]> {
+  const result: [number, number][] = [];
+  for (const episode of episodes.values()) {
+    if (episode.mediaItemId === id && watched.has(episode.id) &&
+        episode.seasonNumber != null && episode.episodeNumber != null) {
+      result.push([episode.seasonNumber, episode.episodeNumber]);
+    }
+  }
+  return result;
+}
+
 const timestamp = () => new Date().toISOString();
 const key = (media: string, episode?: string | null) =>
   `${media}|${episode ?? ""}`;
@@ -375,16 +390,28 @@ export async function previewSaveProgress(params: {
     updatedAt: timestamp(),
   };
   progress.set(id, saved);
+  hiddenHistory.delete(id);
+  if (completed && saved.episodeId) watched.add(saved.episodeId);
   return saved;
 }
 export const previewGetProgress = async (
   id: string,
   episodeId?: string | null,
 ) => progress.get(key(id, episodeId)) ?? null;
-export async function previewContinueWatching(limit = 20) {
+export function removePreviewHistory(id: string, updatedAt: string) {
+  if (progress.get(id)?.updatedAt !== updatedAt) return false;
+  hiddenHistory.add(id);
+  return true;
+}
+
+export async function previewContinueWatching(limit = 20, history?: { before?: HistoryCursor }) {
+  if (!progress.size) return [];
   const items = await allItems();
+  const before = history?.before;
   return [...progress.values()]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .filter(p => !history || (!hiddenHistory.has(p.id) && (!before || p.updatedAt < before[0] ||
+      (p.updatedAt === before[0] && p.id < before[1]))))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || (a.id > b.id ? -1 : 1))
     .slice(0, limit)
     .flatMap((p) => {
       const item = items.find((item) => item.id === p.mediaItemId);
