@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import script from '../../../src-tauri/src/vidfast-controls.js?raw';
 
-afterEach(() => document.body.replaceChildren());
+afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 function movie(url = 'https://player.vidfast.vc/movie/771?server=Bravo', nested = false) {
   const iframe = document.createElement('iframe');
@@ -62,19 +62,29 @@ it('activates playback and settings once when pointer clicks are intercepted', (
 it.each(['movie/771', 'tv/1434/1/1'])('toggles fullscreen on the whole player for %s', path => {
   const { doc, get, click } = movie('https://player.vidfast.vc/' + path);
   const player = get('.vf-player');
-  Object.defineProperty(doc, 'fullscreenEnabled', { value: true });
-  player.requestFullscreen = vi.fn().mockResolvedValue(undefined);
-  doc.exitFullscreen = vi.fn().mockResolvedValue(undefined);
+  const message = vi.spyOn(doc.defaultView!.parent, 'postMessage').mockImplementation(() => {});
+  Object.defineProperty(doc, 'fullscreenEnabled', { value: false });
   const pip = vi.fn();
   get('.pip').onclick = pip;
   click('.pip');
   expect(pip).toHaveBeenCalledOnce();
-  expect(player.requestFullscreen).not.toHaveBeenCalled();
+  expect(message).not.toHaveBeenCalled();
   click('.fullscreen svg');
-  expect(player.requestFullscreen).toHaveBeenCalledOnce();
-  Object.defineProperty(doc, 'fullscreenElement', { value: player });
-  click('.fullscreen');
-  expect(doc.exitFullscreen).toHaveBeenCalledOnce();
+  expect(message).toHaveBeenCalledExactlyOnceWith('ruvie:toggle-fullscreen', '*');
+  const button = get('.fullscreen');
+  button.className = 'vf-button vf-fullscreen-button';
+  button.after(doc.createElement('div'));
+  button.click();
+  expect(message).toHaveBeenCalledTimes(2);
+  button.className = 'vf-button';
+  button.setAttribute('aria-label', 'Exit fullscreen');
+  button.after(doc.createElement('button'));
+  button.click();
+  expect(message).toHaveBeenCalledTimes(3);
+  player.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
+  expect(message).toHaveBeenCalledTimes(4);
+  player.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(message).toHaveBeenLastCalledWith('ruvie:exit-fullscreen', '*');
 });
 
 it('leaves the volume slider, picture, modified clicks and other frames alone', () => {
