@@ -44,6 +44,27 @@ it("checks keys without loading blobs and limits each cursor to the requested re
   expect(store.getAll).toHaveBeenCalledWith(["progress:a", "progress:c"]);
 });
 
+it("recovers covers from existing manga and novel downloads", async () => {
+  setup();
+  const rows = [
+    { meta: { kind: "manga", savedAt: "2026-12-02" }, details: { coverImage: "/manga.jpg" } },
+    { meta: { kind: "novel", key: "offline:book:0", savedAt: "2026-12-01" }, details: { cover: "/book.jpg", chapters: [{ id: "one" }] } },
+  ];
+  store.openCursor.mockImplementationOnce(() => {
+    const cursor = request(null);
+    function advance() {
+      const value = rows.shift();
+      cursor.result = value ? { value, continue: advance } : null;
+      queueMicrotask(() => cursor.onsuccess());
+    }
+    cursor.result = { value: rows.shift(), continue: advance };
+    return cursor;
+  });
+  expect(await listOfflineChapters()).toMatchObject([
+    { coverUrl: "/manga.jpg" }, { coverUrl: "/book.jpg", sourceChapterId: "one" },
+  ]);
+});
+
 it("reports an aborted deletion without announcing a nonexistent change", async () => {
   setup();
   const changed = vi.fn();
