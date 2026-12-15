@@ -300,6 +300,7 @@ export function AnimePlayer({ settings }: { settings: AppSettings }) {
   return (
     <section className="anime-watch content-watch watch-screen">
       <WatchHeading
+        item={item}
         title={item?.title ?? "Anime"}
         backTo={`/details/${encodeURIComponent(id)}`}
         subtitle={`Episode ${episode}${stream ? ` · ${stream.audio === "dub" ? "Dubbed" : "Subtitled"}` : ""}`}
