@@ -366,6 +366,7 @@ pub struct DownloadJob {
     pub chapter_id: Option<String>,
     pub source_id: Option<String>,
     pub title: String,
+    pub poster_url: Option<String>,
     pub job_kind: DownloadJobKind,
     pub state: DownloadState,
     pub received_bytes: u64,
@@ -463,6 +464,7 @@ pub struct AppSettings {
     pub max_concurrent_downloads: u32,
     /// Legacy backup preference; public AniList browsing does not require opt-in.
     pub anilist_enabled: bool,
+    pub ambient_light: bool,
     pub reduced_motion_override: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
@@ -515,6 +517,7 @@ impl Default for AppSettings {
             reader_mode: "paged".to_string(),
             max_concurrent_downloads: 2,
             anilist_enabled: false,
+            ambient_light: true,
             reduced_motion_override: false,
             auto_check_updates: true,
             auto_install_updates: true,
