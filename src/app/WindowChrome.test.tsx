@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WindowChrome } from "./WindowChrome";
 
@@ -18,9 +18,9 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => native.available }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => native.win }));
-afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); native.available = true; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); native.available = true; });
 
-it("uses native actions, tracks maximized/fullscreen state and releases its listener", async () => {
+it("uses native actions, tracks maximize state and releases its listener", async () => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
   const stop = vi.fn();
   native.win.onResized.mockImplementation(async (callback: () => void) => { native.resize = callback; return stop; });
@@ -39,13 +39,38 @@ it("uses native actions, tracks maximized/fullscreen state and releases its list
   native.win.isMaximized.mockResolvedValueOnce(true);
   await act(async () => native.resize?.());
   expect(await screen.findByRole("button", { name: "Restore window" })).toBeInTheDocument();
-  native.win.isFullscreen.mockResolvedValueOnce(true);
-  await act(async () => native.resize?.());
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Close window" })).not.toBeInTheDocument());
-  expect(screen.queryByRole("button", { name: "Quick menu" })).not.toBeInTheDocument();
   view.unmount();
   expect(stop).toHaveBeenCalledOnce();
   expect(native.win.setDecorations).toHaveBeenLastCalledWith(true);
+});
+
+it("keeps the window buttons after fullscreen exit even with out-of-order native resize reports", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+  native.win.onResized.mockImplementation(async (callback: () => void) => { native.resize = callback; return vi.fn(); });
+  render(<WindowChrome />);
+  const close = await screen.findByRole("button", { name: "Close window" });
+  let finish!: (value: boolean) => void;
+  native.win.isMaximized.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
+  native.win.isFullscreen.mockResolvedValueOnce(true);
+  await act(async () => native.resize?.());
+  native.win.isMaximized.mockResolvedValueOnce(true);
+  await act(async () => native.resize?.());
+  await act(async () => finish(false));
+  expect(screen.getByRole("button", { name: "Close window" })).toBe(close);
+  expect(screen.getByRole("button", { name: "Restore window" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Minimize window" })).toBeVisible();
+  fireEvent.click(close);
+  expect(native.win.close).toHaveBeenCalledOnce();
+});
+
+it("restores the system title bar if a native button action fails", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+  native.win.onResized.mockResolvedValue(() => {});
+  native.win.close.mockRejectedValueOnce(new Error("failed"));
+  render(<WindowChrome />);
+  fireEvent.click(await screen.findByRole("button", { name: "Close window" }));
+  await waitFor(() => expect(native.win.setDecorations).toHaveBeenLastCalledWith(true));
+  expect(document.documentElement).not.toHaveAttribute("data-custom-chrome");
 });
 
 it("hides native controls in browser preview", () => {
