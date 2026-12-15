@@ -9,7 +9,7 @@ export const settingsGroups = [
   ] },
   { label: "Connections", categories: [
     { id: "connected", label: "Title updates & Discord", icon: Radio, terms: "following anime notifications rich presence status activity application id test discord" },
-    { id: "catalogs", label: "Online catalogs", icon: Globe, terms: "TMDB The Movie Database AniList credentials access key provider save remove test" },
+    { id: "catalogs", label: "Online catalogs", icon: Globe, terms: "TMDB The Movie Database FlickLedger TVmaze AniList credentials access key token provider save remove test clear cache" },
   ] },
   { label: "App", categories: [
     { id: "storage", label: "Storage & downloads", icon: HardDrive, terms: "simultaneous downloads missing moved files locate relink disk storage folder cache" },
