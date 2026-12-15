@@ -8,13 +8,15 @@ import type {
   ContinueReadingItem,
 } from "../../platform";
 import { isIncognito } from "../../lib/privacy";
+import { chapterPrefix, storedReaderId } from "./openedChapters";
+import { sourceCache } from "./sources/detailsCache";
 import {
   mangaKatanaSource,
   type MangaKatanaDetails,
 } from "./sources/mangakatana";
 import { novelBinSource, type NovelBinDetails } from "./sources/novelbin";
 import { createLocalMediaProxyUrl } from "./transport";
-import { contentGet, contentPut, type OfflineChapter } from "./storage";
+import { contentGet, contentHas, contentKeyRange, contentKeys, contentPut, contentRange, type OfflineChapter } from "./storage";
 import { recordActivity } from "../statistics/activity";
 
 export interface MangaSession {
@@ -24,14 +26,27 @@ export interface MangaSession {
   chapterUrl: string;
 }
 const encode = (value: unknown) => encodeURIComponent(JSON.stringify(value));
+export function mangaSourceId(session: MangaSession) {
+  return "online:" + encode(session);
+}
 export function mangaReaderPath(session: MangaSession) {
-  return `/reader/${encodeURIComponent("online:" + encode(session))}`;
+  return `/reader/${encodeURIComponent(mangaSourceId(session))}`;
 }
 function parseMangaSource(id: string): MangaSession {
   const value = JSON.parse(decodeURIComponent(id.slice(7))) as MangaSession;
   if (!value.mediaId || !value.sourceId || !value.chapterUrl)
     throw new Error("Invalid chapter. Reopen this title.");
   return value;
+}
+// Read just the keys. Loading the chapter records would also load every page blob.
+export async function downloadedMangaIds() {
+  const ids = new Set<string>();
+  for (const key of await contentKeys("offline:online:")) {
+    if (typeof key !== "string") continue;
+    try { ids.add(parseMangaSource(key.slice("offline:".length)).mediaId); }
+    catch { /* Ignore an unreadable chapter without hiding the other titles. */ }
+  }
+  return ids;
 }
 export function novelReaderPath(
   book: NovelBook,
@@ -49,10 +64,30 @@ export function onlineNovelInfo(id: string): {
     sourceId: string;
   };
 }
-export async function mangaDetails(id: string): Promise<MangaKatanaDetails> {
+export function offlineChapterKey(chapter: OfflineChapter) {
+  const id = chapter.key.slice("offline:".length);
   try {
-    const value = await mangaKatanaSource.getDetails(id);
-    if (!isIncognito()) await contentPut("manga-details:" + id, value);
+    if (chapter.kind === "manga") {
+      return chapterPrefix("manga", parseMangaSource(id).mediaId) + storedReaderId(id);
+    }
+    const { book, sourceId } = onlineNovelInfo(id.slice(0, id.lastIndexOf(":")));
+    if (chapter.sourceChapterId) return chapterPrefix("novel", book.id, sourceId) + chapter.sourceChapterId;
+  } catch { /* Older or invalid links can still be deleted. */ }
+}
+// Provider caches return the same object until refreshed. Avoid serializing
+// the entire chapter list again on every chapter open or batch download.
+const savedDetails = new WeakMap<object, string>();
+function saveDetails(cache: ReturnType<typeof sourceCache>, key: string, value: MangaKatanaDetails | NovelBinDetails) {
+  if (isIncognito() || cache !== sourceCache() || savedDetails.get(value) === key) return;
+  savedDetails.set(value, key);
+  void contentPut(key, value).catch(() => savedDetails.delete(value));
+}
+
+export async function mangaDetails(id: string, refresh = false): Promise<MangaKatanaDetails> {
+  const cache = sourceCache();
+  try {
+    const value = await mangaKatanaSource.getDetails(id, refresh);
+    saveDetails(cache, "manga-details:" + id, value);
     return value;
   } catch (error) {
     const cached = await contentGet<MangaKatanaDetails>("manga-details:" + id);
@@ -60,10 +95,11 @@ export async function mangaDetails(id: string): Promise<MangaKatanaDetails> {
     throw error;
   }
 }
-export async function novelDetails(id: string): Promise<NovelBinDetails> {
+export async function novelDetails(id: string, refresh = false): Promise<NovelBinDetails> {
+  const cache = sourceCache();
   try {
-    const value = await novelBinSource.getDetails(id);
-    if (!isIncognito()) await contentPut("novel-details:" + id, value);
+    const value = await novelBinSource.getDetails(id, refresh);
+    saveDetails(cache, "novel-details:" + id, value);
     return value;
   } catch (error) {
     const cached = await contentGet<NovelBinDetails>("novel-details:" + id);
@@ -71,70 +107,97 @@ export async function novelDetails(id: string): Promise<NovelBinDetails> {
     throw error;
   }
 }
+// Chapter IDs for a series differ only in their encoded URL. IndexedDB orders
+// these string keys lexically. Use one bounded read, then join by exact ID.
+function progressBounds(ids: string[], current = ids[0]) {
+  let first = current;
+  let last = current;
+  for (const id of ids) {
+    if (id < first) first = id;
+    if (id > last) last = id;
+  }
+  return ["progress:" + first, "progress:" + last] as const;
+}
+export async function mangaProgressIds(ids: string[]) {
+  // Older positions may use the ID supplied by the router.
+  const routed = ids.map(id => id.replaceAll("%2F", "/"));
+  const keys = ids.length ? await contentKeyRange(...progressBounds(ids.concat(routed))) : [];
+  return new Set(keys.map(key => storedReaderId(String(key).slice("progress:".length))));
+}
+export async function mangaProgress(ids: string[], current = ids[0]) {
+  const progress = new Map<string, ReadProgress>();
+  if (!current) return progress;
+  const rows = await contentRange<ReadProgress>(...progressBounds(ids, current));
+  for (const row of rows) progress.set(row.chapterId, row);
+  return progress;
+}
+
+async function chapterList(info: MangaSession, id: string, saved?: MangaKatanaDetails) {
+  const details = saved ?? await mangaDetails(info.sourceId);
+  const list = [...details.chapters].reverse();
+  const index = list.findIndex(chapter => chapter.url === info.chapterUrl);
+  const ids = list.map(chapter => mangaSourceId({ ...info, chapterUrl: chapter.url }));
+  const progress = await mangaProgress(ids, id);
+  return {
+    chapterLabel: list[index]?.title ?? "Chapter",
+    resumePageIndex: progress.get(id)?.pageIndex ?? 0,
+    prevSourceId: ids[index - 1] ?? null,
+    nextSourceId: index >= 0 ? ids[index + 1] ?? null : null,
+    chapters: list.map((chapter, i) => {
+      const sourceId = ids[i];
+      const p = progress.get(sourceId);
+      return {
+        chapterId: sourceId,
+        sourceId,
+        chapterLabel: chapter.title,
+        title: null,
+        completed: p?.completed ?? false,
+        pageIndex: p?.pageIndex ?? 0,
+        totalPages: p?.totalPages ?? null,
+      };
+    }),
+  };
+}
+
+function checkPageCount(count: number) {
+  if (!count || count > 1000)
+    throw new Error("This source returned no readable pages. Try another chapter.");
+}
+async function onlinePages(url: string) {
+  const pages = await mangaKatanaSource.getContent(url);
+  checkPageCount(pages.length);
+  return Promise.all(pages.map(async (page, index) => ({
+    index,
+    name: `Page ${index + 1}`,
+    imageUrl: await createLocalMediaProxyUrl(page.imageUrl, "https://mangakatana.com/"),
+  })));
+}
+
 export async function openOnlineManga(id: string): Promise<MangaChapterView> {
   const info = parseMangaSource(id);
   const offline = await contentGet<{
     meta: OfflineChapter;
     blobs: Blob[];
     details: MangaKatanaDetails;
-  }>("offline:" + id);
-  const details = offline?.details ?? (await mangaDetails(info.sourceId));
-  const raw = offline
-    ? offline.blobs.map((blob, index) => ({
-        index,
-        name: `Page ${index + 1}`,
-        imageUrl: URL.createObjectURL(blob),
-      }))
-    : await Promise.all(
-        (await mangaKatanaSource.getContent(info.chapterUrl)).map(
-          async (page, index) => ({
-            index,
-            name: `Page ${index + 1}`,
-            imageUrl: await createLocalMediaProxyUrl(
-              page.imageUrl,
-              "https://mangakatana.com/",
-            ),
-          }),
-        ),
-      );
-  if (!raw.length || raw.length > 1000)
-    throw new Error(
-      "This source returned no readable pages. Try another chapter.",
-    );
-  const list = [...details.chapters].reverse();
-  const index = list.findIndex((chapter) => chapter.url === info.chapterUrl);
-  const source = (url: string) =>
-    "online:" + encode({ ...info, chapterUrl: url });
-  const progress = await contentGet<ReadProgress>("progress:" + id);
+  }>("offline:" + storedReaderId(id));
+  if (offline) checkPageCount(offline.blobs.length);
+  const [navigation, pages] = await Promise.all([
+    chapterList(info, id, offline?.details),
+    offline ? null : onlinePages(info.chapterUrl),
+  ]);
   return {
     sourceId: id,
+    readingSourceId: info.sourceId,
     mediaItemId: info.mediaId,
     chapterId: id,
     mediaTitle: info.title,
-    chapterLabel: list[index]?.title ?? "Chapter",
-    pages: raw,
-    resumePageIndex: progress?.pageIndex ?? 0,
+    ...navigation,
+    pages: pages ?? offline!.blobs.map((blob, index) => ({
+      index,
+      name: `Page ${index + 1}`,
+      imageUrl: URL.createObjectURL(blob),
+    })),
     isOffline: Boolean(offline),
-    prevSourceId: index > 0 ? source(list[index - 1].url) : null,
-    nextSourceId:
-      index >= 0 && index < list.length - 1
-        ? source(list[index + 1].url)
-        : null,
-    chapters: await Promise.all(
-      list.map(async (chapter) => {
-        const sourceId = source(chapter.url);
-        const p = await contentGet<ReadProgress>("progress:" + sourceId);
-        return {
-          chapterId: sourceId,
-          sourceId,
-          chapterLabel: chapter.title,
-          title: null,
-          completed: p?.completed ?? false,
-          pageIndex: p?.pageIndex ?? 0,
-          totalPages: p?.totalPages ?? null,
-        };
-      }),
-    ),
   };
 }
 let progressWrites: Promise<unknown> = Promise.resolve();
@@ -160,13 +223,14 @@ export async function saveOnlineReadProgress(
     updatedAt: new Date().toISOString(),
     completed: value.completed ?? value.pageIndex >= value.totalPages - 1,
   };
+  // Reject private positions before joining the queue as well as at write time.
+  if (isIncognito()) return result;
   return serializeProgress(async () => {
     if (!isIncognito()) {
       await contentPut("progress:" + value.chapterId, result);
       const info = parseMangaSource(value.chapterId);
-      const details = await contentGet<MangaKatanaDetails>(
-        "manga-details:" + info.sourceId,
-      );
+      const details = sourceCache().snapshot<MangaKatanaDetails>("mk:" + info.sourceId)
+        ?? await contentGet<MangaKatanaDetails>("manga-details:" + info.sourceId);
       const history =
         (await contentGet<ContinueReadingItem[]>("continue-manga")) ?? [];
       const entry: ContinueReadingItem = {
@@ -213,7 +277,7 @@ export async function toggleOnlineMangaBookmark(value: {
   const bookmarks = await onlineMangaBookmarks(value.mediaItemId);
   const existing = bookmarks.find(
     (bookmark) =>
-      bookmark.chapterId === value.chapterId &&
+      storedReaderId(bookmark.chapterId) === storedReaderId(value.chapterId) &&
       bookmark.pageIndex === value.pageIndex,
   );
   const bookmark: MangaBookmark = {
@@ -242,9 +306,9 @@ export async function downloadMangaChapter(
   session: MangaSession,
   report?: (done: number, total: number) => void,
 ) {
-  const id = "online:" + encode(session);
+  const id = mangaSourceId(session);
   const key = "offline:" + id;
-  if (await contentGet(key)) return;
+  if (await contentHas(key)) return;
   const details = await mangaDetails(session.sourceId);
   const pages = await mangaKatanaSource.getContent(session.chapterUrl);
   if (!pages.length || pages.length > 1000)
@@ -301,16 +365,23 @@ export function paragraphsFromHtml(html: string): string[] {
         .map((p) => p.trim())
         .filter(Boolean);
 }
+// Copies downloaded from the novel list use the encoded ID. Older copies
+// saved in the reader can have literal slashes from the route parameter.
+async function novelRecord<T>(prefix: string, id: string, suffix = "") {
+  const record = await contentGet<T>(prefix + id + suffix);
+  const alternate = id.includes("/") ? storedReaderId(id) : id.replaceAll("%2F", "/");
+  return record ?? (alternate !== id ? contentGet<T>(prefix + alternate + suffix) : undefined);
+}
 export async function loadOnlineNovel(
   id: string,
   index = 0,
 ): Promise<NovelDocument> {
   const info = onlineNovelInfo(id);
-  const offline = await contentGet<{
+  const offline = await novelRecord<{
     meta: OfflineChapter;
     paragraphs: string[];
     details: NovelBinDetails;
-  }>(`offline:${id}:${index}`);
+  }>("offline:", id, ":" + index);
   const details = offline?.details ?? (await novelDetails(info.sourceId));
   if (!details.chapters[index]) throw new Error("This chapter is unavailable.");
   const paragraphs =
@@ -327,6 +398,7 @@ export async function loadOnlineNovel(
       author: details.author,
     },
     chapters: details.chapters.map((chapter, i) => ({
+      sourceChapterId: chapter.id,
       title: chapter.title,
       paragraphs: i === index ? paragraphs : [],
     })),
@@ -334,7 +406,7 @@ export async function loadOnlineNovel(
 }
 export async function downloadNovelChapter(id: string, index: number) {
   const key = `offline:${id}:${index}`;
-  if (await contentGet(key)) return;
+  if (await contentHas(key)) return;
   const doc = await loadOnlineNovel(id, index);
   const info = onlineNovelInfo(id);
   const details = await novelDetails(info.sourceId);
@@ -351,8 +423,9 @@ export async function downloadNovelChapter(id: string, index: number) {
   await contentPut(key, { meta, paragraphs, details });
 }
 export const onlineNovelProgress = (id: string) =>
-  contentGet<NovelProgress>("novel-progress:" + id);
+  novelRecord<NovelProgress>("novel-progress:", id);
 export async function saveOnlineNovelProgress(value: NovelProgress) {
+  if (isIncognito()) return value;
   return serializeProgress(async () => {
     if (!isIncognito()) {
       await contentPut("novel-progress:" + value.bookId, value);

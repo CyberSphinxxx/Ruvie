@@ -1,4 +1,5 @@
 import {usePresence} from '../discovery/presence';
+import { chapterPrefix, storedReaderId, useMarkChapterOpened } from "../content/openedChapters";
 import {
   openOnlineManga,
   saveOnlineReadProgress,
@@ -7,9 +8,11 @@ import {
   deleteOnlineMangaBookmark,
 } from "../content/online";
 import { useActivity } from "../statistics/activity";
+import { isIncognito } from "../../lib/privacy";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,8 +28,6 @@ import {
   Columns,
   Copy,
   Download,
-  Eye,
-  EyeOff,
   Image as ImageIcon,
   List,
   Maximize,
@@ -50,6 +51,8 @@ import {
 } from "../../platform";
 import { ReaderChapterDrawer } from "./ReaderChapterDrawer";
 import { ReaderSettingsDrawer } from "./ReaderSettingsDrawer";
+import { ReadingToolbar } from "./ReadingToolbar";
+import { RuiToast, useRuiToast } from "../../components/RuiToast";
 import {
   buildSeriesCoverDataUrl,
   exportPageAsPngBytes,
@@ -91,6 +94,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const lastPersistedPageRef = useRef<number>(-1);
   const initialScrollSettledRef = useRef<boolean>(true);
   const clickTurnTimerRef = useRef<number | null>(null);
+  const toolbarBeforeClick = useRef<boolean | null>(null);
   const prevWebtoonRef = useRef<boolean>(false);
   const requestedInitialPageRef = useRef<number | undefined>(undefined);
   requestedInitialPageRef.current = (
@@ -98,24 +102,30 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   )?.initialPageIndex;
 
   const [chapter, setChapter] = useState<MangaChapterView | null>(null);
+  useMarkChapterOpened(chapter?.pages.length
+    ? chapterPrefix("manga", chapter.mediaItemId) + storedReaderId(chapter.chapterId) : undefined);
   const chapterMediaIdRef = useRef<string | null>(null);
   chapterMediaIdRef.current = chapter?.mediaItemId ?? null;
   const [seriesPrefs, setSeriesPrefs] = useState<ReaderSeriesPrefs | null>(
     null,
   );
   const [bookmarks, setBookmarks] = useState<MangaBookmark[]>([]);
+  const bookmarkPending = useRef(false);
+  const bookmarkVersion = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useRuiToast();
 
   const [pageIndex, setPageIndex] = useState(0);
   const [overrides, setOverrides] = useState<Partial<EffectiveReaderConfig>>(
     {},
   );
   const [zoom, setZoom] = useState<number>(100);
-  const [zoomFocus, setZoomFocus] = useState<{
-    xPct: number;
-    yPct: number;
+  const zoomAnchor = useRef<{
+    image: HTMLImageElement;
+    x: number | null;
+    y: number;
+    viewportY: number;
   } | null>(null);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -223,7 +233,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       setPageDims({});
       setEdgeColor(null);
       setZoom(100);
-      setZoomFocus(null);
+      zoomAnchor.current = null;
       setJumpOpen(false);
       setFailedPages({});
       setPageRetryCounts({});
@@ -246,13 +256,15 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
                 URL.revokeObjectURL(page.imageUrl);
           return;
         }
-        const [loadedPrefs, loadedBookmarks] = await Promise.all([
-          platform.getReaderSeriesPrefs(view.mediaItemId).catch(() => null),
-          (sourceId.startsWith("online:")
-            ? onlineMangaBookmarks(view.mediaItemId)
-            : platform.listMangaBookmarks(view.mediaItemId)
-          ).catch(() => []),
-        ]);
+        // Layout preferences affect the first page. Bookmarks can arrive later.
+        const version = ++bookmarkVersion.current;
+        void (sourceId.startsWith("online:")
+          ? onlineMangaBookmarks(view.mediaItemId)
+          : platform.listMangaBookmarks(view.mediaItemId)
+        ).then(items => {
+          if (!cancelled && version === bookmarkVersion.current) setBookmarks(items);
+        }).catch(() => {});
+        const loadedPrefs = await platform.getReaderSeriesPrefs(view.mediaItemId).catch(() => null);
         if (cancelled) {
           if (view.isOffline)
             for (const page of view.pages)
@@ -287,7 +299,6 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         }
         setChapter(view);
         setSeriesPrefs(loadedPrefs);
-        setBookmarks(loadedBookmarks);
         const requested =
           typeof requestedInitialPageRef.current === "number"
             ? requestedInitialPageRef.current
@@ -311,14 +322,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     return () => {
       cancelled = true;
     };
-  }, [sourceId, platform, revokeCreatedUrls]);
-
-  // Clear status notice cleanly
-  useEffect(() => {
-    if (!statusNotice) return;
-    const timer = window.setTimeout(() => setStatusNotice(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [statusNotice]);
+  }, [sourceId, platform, revokeCreatedUrls, setStatusNotice]);
 
   // Inspect page dimensions & auto edge background color (without cancelling sibling requests)
   useEffect(() => {
@@ -455,7 +459,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   const persistPage = useCallback(
     (nextIdx: number) => {
       if (
-        !chapter ||
+        !chapter || isIncognito() ||
         (!platform.supportsNativeFeatures &&
           !chapter.sourceId.startsWith("online:"))
       )
@@ -739,6 +743,10 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
+      if (rootRef.current?.closest("[inert]") || document.querySelector("dialog[open]")) {
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
       const delta = autoScrollSpeed * dt;
       const container = getScrollContainer();
       if (container) {
@@ -781,7 +789,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   }, []);
 
   const handleToggleBookmark = useCallback(async () => {
-    if (!chapter || !platform.supportsNativeFeatures) return;
+    if (!chapter || bookmarkPending.current) return;
+    bookmarkPending.current = true;
     const activeMediaId = chapter.mediaItemId;
     try {
       const res = await (
@@ -798,18 +807,20 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         ? onlineMangaBookmarks(activeMediaId)
         : platform.listMangaBookmarks(activeMediaId));
       if (chapterMediaIdRef.current !== activeMediaId) return;
+      bookmarkVersion.current++;
       setBookmarks(updated);
       setStatusNotice(
-        res
-          ? `Bookmarked page ${pageIndex + 1}`
-          : `Removed page ${pageIndex + 1} bookmark`,
+        res ? `I bookmarked page ${pageIndex + 1}.` : `I removed your bookmark on page ${pageIndex + 1}.`,
+        res ? "bookmark" : "unbookmark",
       );
     } catch (err) {
       if (chapterMediaIdRef.current === activeMediaId) {
-        setStatusNotice(humanizeError(err).message);
+        setStatusNotice(humanizeError(err).message, "error");
       }
+    } finally {
+      bookmarkPending.current = false;
     }
-  }, [chapter, pageIndex, platform]);
+  }, [chapter, pageIndex, platform, setStatusNotice]);
 
   const handleSaveSeriesPrefs = useCallback(async () => {
     if (!chapter || !platform.supportsNativeFeatures) return;
@@ -829,11 +840,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       });
       setSeriesPrefs(saved);
       setOverrides({});
-      setStatusNotice("Saved display settings for this title");
+      setStatusNotice("I’ll remember this layout for this title.", "settings");
     } catch (err) {
-      setStatusNotice(humanizeError(err).message);
+      setStatusNotice(humanizeError(err).message, "error");
     }
-  }, [chapter, config, platform]);
+  }, [chapter, config, platform, setStatusNotice]);
 
   const handleResetSeriesPrefs = useCallback(async () => {
     if (!chapter || !platform.supportsNativeFeatures) return;
@@ -841,11 +852,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       await platform.resetReaderSeriesPrefs(chapter.mediaItemId);
       setSeriesPrefs(null);
       setOverrides({});
-      setStatusNotice("Reset to global reader settings");
+      setStatusNotice("You’re back to your usual reader settings.", "settings");
     } catch (err) {
-      setStatusNotice(humanizeError(err).message);
+      setStatusNotice(humanizeError(err).message, "error");
     }
-  }, [chapter, platform]);
+  }, [chapter, platform, setStatusNotice]);
 
   const handleSavePagePng = useCallback(async () => {
     if (!chapter) return;
@@ -864,11 +875,11 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       if (!savePath) return;
       const bytes = await exportPageAsPngBytes(p.imageUrl);
       await platform.savePngExport(savePath, bytes);
-      setStatusNotice("Page saved as PNG");
+      setStatusNotice("I saved this page as a PNG.", "file");
     } catch (err) {
-      setStatusNotice(humanizeError(err).message);
+      setStatusNotice(humanizeError(err).message, "error");
     }
-  }, [chapter, pageIndex, platform]);
+  }, [chapter, pageIndex, platform, setStatusNotice]);
 
   const handleCopyPage = useCallback(async () => {
     if (!chapter) return;
@@ -883,14 +894,14 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         await navigator.clipboard.write([
           new ClipboardItem({ "image/png": blob }),
         ]);
-        setStatusNotice("Page copied to clipboard");
+        setStatusNotice("I copied this page to your clipboard.", "file");
       } else {
-        setStatusNotice("Clipboard image copy is unavailable here");
+        setStatusNotice("I can’t copy images to the clipboard here.", "error");
       }
     } catch {
-      setStatusNotice("Could not copy page image");
+      setStatusNotice("I couldn’t copy this page.", "error");
     }
-  }, [chapter, pageIndex]);
+  }, [chapter, pageIndex, setStatusNotice]);
 
   const handleSetCover = useCallback(async () => {
     if (!chapter || !platform.supportsNativeFeatures) return;
@@ -899,16 +910,70 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     try {
       const dataUrl = await buildSeriesCoverDataUrl(p.imageUrl);
       await platform.setMangaCover(chapter.mediaItemId, dataUrl);
-      setStatusNotice("Updated series cover image");
+      setStatusNotice("This page is now your series cover.");
     } catch (err) {
-      setStatusNotice(humanizeError(err).message);
+      setStatusNotice(humanizeError(err).message, "error");
     }
-  }, [chapter, pageIndex, platform]);
+  }, [chapter, pageIndex, platform, setStatusNotice]);
+
+  const changeZoom = useCallback((requested: number, click?: React.MouseEvent<HTMLImageElement>) => {
+    const next = Math.min(300, Math.max(25, requested));
+    const container = canvasRef.current ?? verticalStackRef.current;
+    if (!container || next === zoom) return;
+    // Use the actual slice in view, even halfway down a very long vertical chapter.
+    const bounds = container.getBoundingClientRect();
+    const viewportY = click?.clientY ?? window.innerHeight / 2;
+    const target = click?.currentTarget ?? document.elementFromPoint?.(bounds.left + bounds.width / 2, viewportY);
+    const image = target instanceof HTMLImageElement && container.contains(target)
+      ? target : container.querySelector<HTMLImageElement>(`img[data-page-index="${pageIndex}"]`);
+    const rect = image?.getBoundingClientRect();
+    if (image && rect?.height && rect.width && viewportY >= rect.top && viewportY <= rect.bottom) {
+      zoomAnchor.current = {
+        image, viewportY, y: (viewportY - rect.top) / rect.height,
+        x: click && next > 100 ? (click.clientX - rect.left) / rect.width : null,
+      };
+    }
+    setZoom(next);
+  }, [pageIndex, zoom]);
+
+  const isDoublePair = config.mode === "double" && spreads[activeSpreadIndex]?.pages.length === 2;
+  useLayoutEffect(() => {
+    const container = canvasRef.current ?? verticalStackRef.current;
+    if (!container) return;
+    const center = () => {
+      container.scrollLeft = (container.scrollWidth - container.clientWidth) / 2;
+    };
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = null;
+    const rect = anchor?.image.getBoundingClientRect();
+    if (anchor && rect && anchor.x !== null) {
+      const bounds = container.getBoundingClientRect();
+      container.scrollLeft += rect.left + rect.width * anchor.x - (bounds.left + bounds.width / 2);
+    } else {
+      center();
+    }
+    if (anchor && rect) {
+      const delta = rect.top + rect.height * anchor.y - anchor.viewportY;
+      if (rootRef.current && document.fullscreenElement === rootRef.current) rootRef.current.scrollTop += delta;
+      else if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+    // Sidebar and window changes alter the horizontal overflow. Ignore height
+    // changes as images load so they don't undo a deliberate zoom or pan.
+    if (typeof ResizeObserver === "undefined") return;
+    let width = container.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === container.clientWidth) return;
+      width = container.clientWidth;
+      center();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [zoom, chapter, config.mode, config.sidePadding, config.fitMode, isFullscreen, isDoublePair]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || rootRef.current?.closest("[inert]") || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape" && jumpOpen) {
         e.preventDefault();
         setJumpOpen(false);
@@ -994,11 +1059,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         e.preventDefault();
         navigate(`/reader/${encodeURIComponent(nextChapterSourceId)}`);
       } else if (e.key === "+" || e.key === "=") {
-        setZoom((z) => Math.min(300, z + 15));
+        changeZoom(zoom + 15);
       } else if (e.key === "-") {
-        const next = Math.max(25, zoom - 15);
-        setZoom(next);
-        if (next <= 100) setZoomFocus(null);
+        changeZoom(zoom - 15);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1018,26 +1081,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     nextChapterSourceId,
     navigate,
     zoom,
+    changeZoom,
   ]);
-
-  // Scroll canvas to focal point after double-click zoom-in
-  useEffect(() => {
-    if (!zoomFocus || zoom <= 100) return;
-    const container = canvasRef.current ?? verticalStackRef.current;
-    if (!container) return;
-    const raf = window.requestAnimationFrame(() => {
-      const maxScrollLeft = Math.max(
-        0,
-        container.scrollWidth - container.clientWidth,
-      );
-      if (maxScrollLeft > 0) {
-        container.scrollLeft = Math.round(
-          maxScrollLeft * (zoomFocus.xPct / 100),
-        );
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [zoom, zoomFocus]);
 
   if (loading) {
     return (
@@ -1085,7 +1130,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       : currentSpread.pages;
 
   const isCurrentBookmarked = bookmarks.some(
-    (b) => b.chapterId === chapter.chapterId && b.pageIndex === pageIndex,
+    (b) => storedReaderId(b.chapterId) === storedReaderId(chapter.chapterId) && b.pageIndex === pageIndex,
   );
   const filterCss = buildReaderFilterCss(config.colorFilter);
   const canvasBackground = resolveReaderCanvasBackground(
@@ -1093,8 +1138,6 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     edgeColor,
   );
 
-  const isDoublePair =
-    config.mode === "double" && displayedPagedPages.length === 2;
   const atFirstStep =
     config.mode === "double" ? activeSpreadIndex <= 0 : pageIndex <= 0;
   const atLastStep =
@@ -1102,17 +1145,13 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       ? activeSpreadIndex >= Math.max(0, spreads.length - 1)
       : pageIndex >= chapter.pages.length - 1;
 
-  const pageImageStyle = (overrideScale?: boolean): React.CSSProperties => {
+  const pageImageStyle = (): React.CSSProperties => {
     const base: React.CSSProperties = {
       filter: filterCss,
     };
-    if (overrideScale && zoom !== 100) {
-      base.width = isDoublePair ? `${zoom / 2}%` : `${zoom}%`;
-      base.maxWidth = isDoublePair
-        ? zoom > 100
-          ? `${zoom / 2}%`
-          : `${Math.min(49, zoom / 2)}%`
-        : `${zoom * 9}px`;
+    if (zoom !== 100) {
+      base.width = isDoublePair ? "calc(50% - 4px)" : `${zoom}%`;
+      base.maxWidth = isDoublePair ? "none" : `${zoom * 9}px`;
       return base;
     }
     switch (config.fitMode) {
@@ -1191,7 +1230,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         alt={alt}
         className="reader-page-img"
         style={{
-          ...pageImageStyle(true),
+          ...pageImageStyle(),
           borderRadius:
             isWebtoonItem && config.mode === "webtoon" ? 0 : undefined,
           boxShadow:
@@ -1213,34 +1252,13 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
             window.clearTimeout(clickTurnTimerRef.current);
             clickTurnTimerRef.current = null;
           }
-          if (zoom > 100) {
-            setZoom(100);
-            setZoomFocus(null);
-          } else {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const xPct = Math.max(
-              0,
-              Math.min(
-                100,
-                Math.round(
-                  ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100,
-                ),
-              ),
-            );
-            const yPct = Math.max(
-              0,
-              Math.min(
-                100,
-                Math.round(
-                  ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100,
-                ),
-              ),
-            );
-            setZoomFocus({ xPct, yPct });
-            setZoom(175);
-          }
+          // A slower double click can arrive after the single-click toggle.
+          if (toolbarBeforeClick.current !== null) setToolbarVisible(toolbarBeforeClick.current);
+          toolbarBeforeClick.current = null;
+          changeZoom(zoom > 100 ? 100 : 175, e);
         }}
         onClick={(e) => {
+          if (e.detail === 1) toolbarBeforeClick.current = toolbarVisible;
           if (isWebtoonItem && e.detail === 1) {
             if (clickTurnTimerRef.current !== null) {
               window.clearTimeout(clickTurnTimerRef.current);
@@ -1270,220 +1288,74 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           : undefined
       }
     >
-      {toolbarVisible ? (
-        <div
-          className="reader-toolbar"
-          role="region"
-          aria-label="Reading controls"
-        >
-          <div className="header-actions" style={{ gap: 12 }}>
-            <Link to={`/details/${chapter.mediaItemId}`} className="btn btn-sm">
-              <ArrowLeft
-                size={14}
-                strokeWidth={ICON_STROKE}
-                aria-hidden="true"
-              />
-              Back
-            </Link>
-            <div>
-              <strong style={{ fontWeight: 500 }}>{chapter.mediaTitle}</strong>
-              <span className="caption-copy" style={{ marginLeft: 10 }}>
-                {chapter.chapterLabel}
-              </span>
-            </div>
-          </div>
-
-          <div className="header-actions">
-            <div className="segmented" role="group" aria-label="Page layout">
-              <button
-                type="button"
-                className={`segmented-btn${config.mode === "paged" ? " active" : ""}`}
-                aria-pressed={config.mode === "paged"}
-                onClick={() => setOverrides((p) => ({ ...p, mode: "paged" }))}
-              >
-                <Columns
-                  size={14}
-                  strokeWidth={ICON_STROKE}
-                  aria-hidden="true"
-                />
-                Single page
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn${config.mode === "double" ? " active" : ""}`}
-                aria-pressed={config.mode === "double"}
-                onClick={() => setOverrides((p) => ({ ...p, mode: "double" }))}
-              >
-                <BookOpen
-                  size={14}
-                  strokeWidth={ICON_STROKE}
-                  aria-hidden="true"
-                />
-                Double
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn${webtoon ? " active" : ""}`}
-                aria-pressed={webtoon}
-                onClick={() => setOverrides((p) => ({ ...p, mode: "webtoon" }))}
-              >
-                <Rows size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Vertical
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label="Toggle reading direction"
-              onClick={() =>
-                setOverrides((p) => ({
-                  ...p,
-                  direction: config.direction === "rtl" ? "ltr" : "rtl",
-                }))
-              }
-            >
-              {config.direction === "rtl" ? "Right to left" : "Left to right"}
-            </button>
-
-            {webtoon && (
-              <button
-                type="button"
-                className={`btn btn-sm${autoScroll ? " btn-accent" : ""}`}
-                aria-pressed={autoScroll}
-                aria-label="Toggle auto-scroll"
-                onClick={() => setAutoScroll((a) => !a)}
-              >
-                {autoScroll ? (
-                  <Square
-                    size={13}
-                    strokeWidth={ICON_STROKE}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Play
-                    size={13}
-                    strokeWidth={ICON_STROKE}
-                    aria-hidden="true"
-                  />
-                )}
-                Auto-scroll
-              </button>
-            )}
-
-            <div className="header-actions" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                aria-label="Zoom out"
-                onClick={() => {
-                  const next = Math.max(25, zoom - 15);
-                  setZoom(next);
-                  if (next <= 100) setZoomFocus(null);
-                }}
-              >
-                <ZoomOut size={15} strokeWidth={ICON_STROKE} />
-              </button>
-              <span
-                className="mono caption-copy"
-                style={{ minWidth: 42, textAlign: "center" }}
-              >
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                aria-label="Zoom in"
-                onClick={() => setZoom((z) => Math.min(300, z + 15))}
-              >
-                <ZoomIn size={15} strokeWidth={ICON_STROKE} />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className={`btn btn-ghost btn-icon${isCurrentBookmarked ? " tone-accent" : ""}`}
-              aria-label="Bookmark current page"
-              aria-pressed={isCurrentBookmarked}
-              data-tooltip="Bookmark page (B)"
-              onClick={() => void handleToggleBookmark()}
-            >
-              <Bookmark
-                size={15}
-                strokeWidth={ICON_STROKE}
-                fill={isCurrentBookmarked ? "currentColor" : "none"}
-              />
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label="Chapters and page grid"
-              data-tooltip="Chapters, pages & bookmarks"
-              onClick={() => {
-                setSettingsOpen(false);
-                setChaptersOpen((o) => !o);
-              }}
-            >
-              <List size={15} strokeWidth={ICON_STROKE} />
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label="Reader display settings"
-              data-tooltip="Reader settings"
-              onClick={() => {
-                setChaptersOpen(false);
-                setSettingsOpen((o) => !o);
-              }}
-            >
-              <SlidersHorizontal size={15} strokeWidth={ICON_STROKE} />
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-              data-tooltip="Fullscreen (F)"
-              onClick={() => void toggleFullscreen()}
-            >
-              {isFullscreen ? (
-                <Minimize size={15} strokeWidth={ICON_STROKE} />
-              ) : (
-                <Maximize size={15} strokeWidth={ICON_STROKE} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label="Hide reading toolbar"
-              data-tooltip="Hide toolbar (H)"
-              onClick={() => setToolbarVisible(false)}
-            >
-              <EyeOff size={15} strokeWidth={ICON_STROKE} />
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div style={{ display: "flex", justifyContent: "flex-end" }}>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setToolbarVisible(true)}
-          >
-            <Eye size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-            Show controls
+      <ReadingToolbar visible={toolbarVisible} onToggle={() => setToolbarVisible(value => !value)}>
+        <Link to={`/details/${encodeURIComponent(chapter.mediaItemId)}`} aria-label="Back" data-tooltip="Back to details"
+          state={{ readingSourceId: chapter.readingSourceId }}>
+          <ArrowLeft size={18} />
+        </Link>
+        <button type="button" aria-label="Chapters and page grid" data-tooltip="Chapters, pages & bookmarks"
+          onClick={() => { setSettingsOpen(false); setChaptersOpen(true); }}>
+          <List size={18} />
+        </button>
+        <button type="button" aria-label="Bookmark current page" aria-pressed={isCurrentBookmarked}
+          aria-keyshortcuts="B" data-tooltip={isCurrentBookmarked ? "Remove bookmark (B)" : "Bookmark page (B)"}
+          onClick={() => void handleToggleBookmark()}>
+          <Bookmark size={18} fill={isCurrentBookmarked ? "currentColor" : "none"} />
+        </button>
+        <hr />
+        <div role="group" aria-label="Page layout">
+          <button type="button" aria-label="Single page" aria-pressed={config.mode === "paged"}
+            onClick={() => setOverrides(p => ({ ...p, mode: "paged" }))}>
+            <Columns size={18} />
+          </button>
+          <button type="button" aria-label="Double" data-tooltip="Double page" aria-pressed={config.mode === "double"}
+            onClick={() => setOverrides(p => ({ ...p, mode: "double" }))}>
+            <BookOpen size={18} />
+          </button>
+          <button type="button" aria-label="Vertical" aria-pressed={webtoon}
+            onClick={() => setOverrides(p => ({ ...p, mode: "webtoon" }))}>
+            <Rows size={18} />
           </button>
         </div>
-      )}
-
-      {statusNotice && (
-        <div className="notice-bar tone-positive" role="status">
-          <div className="notice-bar-body">{statusNotice}</div>
+        <button type="button" aria-label="Toggle reading direction"
+          data-tooltip={config.direction === "rtl" ? "Right to left" : "Left to right"}
+          onClick={() => setOverrides(p => ({ ...p, direction: config.direction === "rtl" ? "ltr" : "rtl" }))}>
+          {config.direction.toUpperCase()}
+          <span className="sr-only">{config.direction === "rtl" ? "Right to left" : "Left to right"}</span>
+        </button>
+        {webtoon && (
+          <button type="button" aria-label="Toggle auto-scroll" aria-pressed={autoScroll}
+            data-tooltip={autoScroll ? "Stop auto-scroll" : "Auto-scroll"} onClick={() => setAutoScroll(value => !value)}>
+            {autoScroll ? <Square size={16} /> : <Play size={17} />}
+          </button>
+        )}
+        <hr />
+        <div role="group" aria-label="Page zoom">
+          <button type="button" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => changeZoom(zoom + 15)}>
+            <ZoomIn size={18} />
+          </button>
+          <button type="button" className="reading-value" aria-label="Reset zoom" onClick={() => changeZoom(100)}>
+            {zoom}%
+          </button>
+          <button type="button" aria-label="Zoom out" disabled={zoom <= 25} onClick={() => changeZoom(zoom - 15)}>
+            <ZoomOut size={18} />
+          </button>
         </div>
-      )}
+        <hr />
+        <button type="button" aria-label="Reader display settings"
+          onClick={() => { setChaptersOpen(false); setSettingsOpen(true); }}>
+          <SlidersHorizontal size={18} />
+        </button>
+        <button type="button" aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          aria-keyshortcuts="F" onClick={() => void toggleFullscreen()}>
+          {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+        </button>
+      </ReadingToolbar>
+      <div className="reading-title">
+        <strong>{chapter.mediaTitle}</strong>
+        <span>{chapter.chapterLabel}</span>
+      </div>
+      <RuiToast toast={statusNotice} />
 
       {jumpOpen && (
         <form
@@ -1508,6 +1380,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           <div className="header-actions">
             <input
               type="number"
+              aria-label="Jump to page"
               min={1}
               max={chapter.pages.length}
               className="text-input"
@@ -1564,7 +1437,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           }}
         >
           {displayedPagedPages.length === 2 ? (
-            <div className="reader-spread-pair">
+            <div className="reader-spread-pair"
+              style={{ width: zoom === 100 && config.fitMode === "original" ? "max-content" : `${zoom}%` }}>
               {displayedPagedPages.map((p) =>
                 renderPageImg(
                   p.index,
@@ -1828,9 +1702,12 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               : platform.deleteMangaBookmark(id)
           ).catch(() => false);
           if (ok) {
+            if (chapterMediaIdRef.current !== chapter.mediaItemId) return;
+            bookmarkVersion.current++;
             setBookmarks((prev) => prev.filter((b) => b.id !== id));
+            setStatusNotice("I removed your bookmark.", "unbookmark");
           } else {
-            setStatusNotice("Could not delete bookmark");
+            setStatusNotice("I couldn’t remove that bookmark.", "error");
           }
         }}
       />

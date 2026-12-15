@@ -4,6 +4,7 @@ import { createLocalMediaProxyUrl } from "../transport";
 import { getJson, getText } from "../transport";
 
 const BASE_URL = "https://hianime.at";
+export type AnimeSource = 'auto' | 'zoko' | 'hianime';
 const EMBED_KEY = new TextEncoder().encode("otaku-embed-v1");
 
 const parseHtml = (html: string) =>
@@ -136,7 +137,7 @@ const normalizeSubtitleLanguage = (value: unknown) => {
   return aliases[raw] || raw || "und";
 };
 
-const detectSubtitleLanguage = (text: string) => {
+export const detectSubtitleLanguage = (text: string) => {
   if (/[\u0E00-\u0E7F]/u.test(text)) return "th";
   if (/[\u0600-\u06FF]/u.test(text)) return "ar";
   if (/[\uAC00-\uD7AF]/u.test(text)) return "ko";
@@ -144,31 +145,6 @@ const detectSubtitleLanguage = (text: string) => {
   if (/[\u0400-\u04FF]/u.test(text)) return "ru";
   if (/[\u4E00-\u9FFF]/u.test(text)) return "zh";
   return "und";
-};
-
-const resolveSubtitleLanguage = async (
-  subtitle: {
-    src?: string;
-    lang?: string;
-    label?: string;
-    language?: string;
-    name?: string;
-  },
-  referer: string,
-) => {
-  if (subtitle.src) {
-    try {
-      const detected = detectSubtitleLanguage(
-        await getText(subtitle.src, { Referer: referer }),
-      );
-      if (detected !== "und") return detected;
-    } catch {
-      // Retain provider metadata when a device cannot sample the subtitle URL.
-    }
-  }
-  return normalizeSubtitleLanguage(
-    subtitle.lang || subtitle.label || subtitle.language || subtitle.name,
-  );
 };
 
 const extractSlug = (href: string) => {
@@ -270,23 +246,19 @@ const getEmbeds = async (anime: AnimeMatch, episodeId: string) => {
     );
     const document = parseHtml(response.html || "");
     const pick = (type: "sub" | "dub") => {
-      const preferred = document.querySelector<HTMLElement>(
-        `.server-item[data-server-name*="Zoko"][data-type="${type}"]`,
-      );
-      const fallback = document.querySelector<HTMLElement>(
-        `.server-item[data-type="${type}"]`,
-      );
-      const target = preferred || fallback;
-      const hash = target?.getAttribute("data-hash") || target?.dataset?.hash;
-      try {
-        return hash ? decodeString(hash) : "";
-      } catch {
-        return "";
-      }
+      const targets = [...document.querySelectorAll<HTMLElement>(`.server-item[data-type="${type}"]`)];
+      targets.sort((a, b) => Number(/zoko/i.test(b.dataset.serverName ?? '')) - Number(/zoko/i.test(a.dataset.serverName ?? '')));
+      return [...new Set(targets.flatMap((target) => {
+        try {
+          const hash = target.dataset.hash;
+          const url = hash ? decodeString(hash) : '';
+          return url.startsWith('https://') ? [url] : [];
+        } catch { return []; }
+      }))];
     };
     return { sub: pick("sub"), dub: pick("dub") };
   } catch {
-    return { sub: "", dub: "" };
+    return { sub: [], dub: [] };
   }
 };
 
@@ -301,7 +273,7 @@ const resolveEmbed = async (
     const data = JSON.parse(decodePayload(payload));
     if (!data?.src) return null;
     const referer = `${new URL(embedUrl).origin}/`;
-    const subtitles = await Promise.all(
+    const subtitleResults = await Promise.allSettled(
       (Array.isArray(data.subtitles) ? data.subtitles : []).flatMap(
         (subtitle: {
           src?: string;
@@ -312,10 +284,10 @@ const resolveEmbed = async (
         }) =>
           subtitle?.src
             ? [
-                Promise.all([
-                  resolveSubtitleLanguage(subtitle, referer),
-                  createLocalMediaProxyUrl(subtitle.src, referer),
-                ]).then(([lang, url]) => ({ lang, url })),
+                createLocalMediaProxyUrl(subtitle.src, referer).then(url => ({
+                  lang: normalizeSubtitleLanguage(subtitle.lang || subtitle.label || subtitle.language || subtitle.name),
+                  url,
+                })),
               ]
             : [],
       ),
@@ -324,13 +296,11 @@ const resolveEmbed = async (
       m3u8: await createLocalMediaProxyUrl(data.src, referer),
       rawUrl: data.src,
       referer,
-      subtitles,
+      subtitles: subtitleResults.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []),
     };
-  } catch (error) {
-    console.error("[HiAnime Mobile] Failed to resolve embed stream.", {
-      embedUrl,
-      error,
-    });
+  } catch {
+    // A server can be unavailable for this audio track. Let the caller try
+    // the next option without writing the private embed URL to the console.
     return null;
   }
 };
@@ -422,15 +392,47 @@ const resolveMalIdFromAniList = async (
   return 0;
 };
 
+// Preserve sub-first selection. Return the same link object in the final
+// list so loading the alternate audio never restarts the active video.
+async function resolveAudioOptions(
+  sub: Promise<ResolvedEmbed | null>,
+  dub: Promise<ResolvedEmbed | null>,
+  onDefaultReady?: (link: StreamLink) => void,
+): Promise<StreamLink[]> {
+  const toLink = (audio: string, embed: ResolvedEmbed): StreamLink => ({
+    quality: "auto",
+    audio,
+    provider: "frieren",
+    server: "Frieren",
+    url: embed.m3u8,
+    directUrl: embed.rawUrl,
+    referer: embed.referer,
+    isHls: true,
+    isEmbed: false,
+    subtitles: embed.subtitles,
+  });
+  const links: StreamLink[] = [];
+  const preferred = await sub;
+  if (preferred) {
+    links.push(toLink("sub", preferred));
+    onDefaultReady?.(links[0]);
+  }
+  const alternate = await dub;
+  if (alternate) links.push(toLink("dub", alternate));
+  return links;
+}
+
 export const getLocalHiAnimeStreams = async (
   title: string,
   episodeNumber: number,
   alternateTitles: string[] = [],
   malId?: number,
   anilistId?: number,
+  source: AnimeSource = 'auto',
+  onDefaultReady?: (link: StreamLink) => void,
 ): Promise<StreamLink[]> => {
   // 1. Direct MAL ID shortcut (fastest path when MAL ID is known or resolvable from AniList)
-  const effectiveMalId =
+  const effectiveMalId = source === 'hianime' ? 0 :
     malId && malId > 0
       ? malId
       : await resolveMalIdFromAniList(anilistId, title);
@@ -438,50 +440,18 @@ export const getLocalHiAnimeStreams = async (
     try {
       const directSub = `https://zokoanime.video/stream/mal/${effectiveMalId}/${episodeNumber}/sub`;
       const directDub = `https://zokoanime.video/stream/mal/${effectiveMalId}/${episodeNumber}/dub`;
-      const [subDirect, dubDirect] = await Promise.all([
-        resolveEmbed(directSub).catch(() => null),
-        resolveEmbed(directDub).catch(() => null),
-      ]);
-      if (subDirect || dubDirect) {
-        return [
-          ...(subDirect
-            ? [
-                {
-                  quality: "auto",
-                  audio: "sub",
-                  provider: "frieren",
-                  server: "Frieren",
-                  url: subDirect.m3u8,
-                  directUrl: subDirect.rawUrl,
-                  referer: subDirect.referer,
-                  isHls: true,
-                  isEmbed: false,
-                  subtitles: subDirect.subtitles,
-                },
-              ]
-            : []),
-          ...(dubDirect
-            ? [
-                {
-                  quality: "auto",
-                  audio: "dub",
-                  provider: "frieren",
-                  server: "Frieren",
-                  url: dubDirect.m3u8,
-                  directUrl: dubDirect.rawUrl,
-                  referer: dubDirect.referer,
-                  isHls: true,
-                  isEmbed: false,
-                  subtitles: dubDirect.subtitles,
-                },
-              ]
-            : []),
-        ];
-      }
+      const links = await resolveAudioOptions(
+        resolveEmbed(directSub),
+        resolveEmbed(directDub),
+        onDefaultReady,
+      );
+      if (links.length) return links;
     } catch {
       // ignore direct MAL shortcut errors and fallback to search
     }
   }
+
+  if (source === 'zoko') return [];
 
   // 2. Search HiAnime
   let anime: AnimeMatch | null = null;
@@ -504,54 +474,20 @@ export const getLocalHiAnimeStreams = async (
   if (!episode) return [];
 
   const embeds = await getEmbeds(anime, episode.epId);
-  const [sub, dub] = await Promise.all([
-    embeds.sub
-      ? resolveEmbed(embeds.sub).catch(() => null)
-      : Promise.resolve(null),
-    embeds.dub
-      ? resolveEmbed(embeds.dub).catch(() => null)
-      : Promise.resolve(null),
-  ]);
-
-  return [
-    ...(sub
-      ? [
-          {
-            quality: "auto",
-            audio: "sub",
-            provider: "frieren",
-            server: "Frieren",
-            url: sub.m3u8,
-            directUrl: sub.rawUrl,
-            referer: sub.referer,
-            isHls: true,
-            isEmbed: false,
-            subtitles: sub.subtitles,
-          },
-        ]
-      : []),
-    ...(dub
-      ? [
-          {
-            quality: "auto",
-            audio: "dub",
-            provider: "frieren",
-            server: "Frieren",
-            url: dub.m3u8,
-            directUrl: dub.rawUrl,
-            referer: dub.referer,
-            isHls: true,
-            isEmbed: false,
-            subtitles: dub.subtitles,
-          },
-        ]
-      : []),
-  ];
+  const resolveFirst = async (urls: string[]) => {
+    for (const url of urls) {
+      const stream = await resolveEmbed(url);
+      if (stream) return stream;
+    }
+    return null;
+  };
+  return resolveAudioOptions(resolveFirst(embeds.sub), resolveFirst(embeds.dub), onDefaultReady);
 };
 
 export const getLocalHiAnimeEpisodes = async (
   title: string,
   alternateTitles: string[] = [],
+  background?: () => boolean,
 ): Promise<EpisodeMatch[]> => {
   let anime: AnimeMatch | null = null;
   const candidates = [title, ...alternateTitles]
@@ -561,9 +497,10 @@ export const getLocalHiAnimeEpisodes = async (
     })
     .filter((value, index, list) => list.indexOf(value) === index);
   for (const candidate of candidates) {
+    if (background && (candidate !== candidates[0] || !background())) return [];
     anime = await search(candidate);
     if (anime) break;
   }
-  if (!anime) return [];
+  if (!anime || (background && !background())) return [];
   return await getEpisodes(anime);
 };

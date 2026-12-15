@@ -1,5 +1,8 @@
 // Durable per-chapter storage, shared by the desktop WebView and browser preview.
 // Downloads commit only after all page blobs have been verified.
+import { resources } from "../../lib/resources";
+import { getPlatform } from "../../platform";
+
 let opening: Promise<IDBDatabase> | undefined;
 function open() {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -13,14 +16,39 @@ function open() {
   });
   return opening;
 }
-export async function contentGet<T>(key: string): Promise<T | undefined> {
+async function read<T>(select: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction("entries");
-    const request = tx.objectStore("entries").get(key);
-    request.onsuccess = () => resolve(request.result as T | undefined);
+    const request = select(db.transaction("entries").objectStore("entries"));
+    request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+export function contentGet<T>(key: string): Promise<T | undefined> {
+  return read(store => store.get(key));
+}
+export async function contentHas(key: string) {
+  return (await read(store => store.getKey(key))) !== undefined;
+}
+export function contentRange<T>(first: string, last: string): Promise<T[]> {
+  return read(store => store.getAll(IDBKeyRange.bound(first, last)));
+}
+export function contentKeyRange(first: string, last: string) {
+  return read(store => store.getAllKeys(IDBKeyRange.bound(first, last)));
+}
+// These key suffixes are URL-encoded IDs or numeric chapter indexes.
+const prefixRange = (prefix: string) => IDBKeyRange.bound(prefix, prefix + "\uffff");
+export async function contentKeys(prefix: string) {
+  const keys = await read(store => store.getAllKeys(prefixRange(prefix)));
+  return new Set(keys);
+}
+function notifyChange(key: string) {
+  if (key.startsWith("offline:")) {
+    window.dispatchEvent(new Event("ruvie:offline-changed"));
+  } else if (key === "continue-manga" || key === "continue-novels") {
+    resources(getPlatform()).invalidate("home-result");
+    window.dispatchEvent(new Event("ruvie:reading-changed"));
+  }
 }
 export async function contentPut<T>(key: string, value: T) {
   const db = await open();
@@ -35,7 +63,7 @@ export async function contentPut<T>(key: string, value: T) {
     tx.onerror = () =>
       reject(new Error("Offline storage is full or unavailable."));
   });
-  window.dispatchEvent(new Event("ruvie:offline-changed"));
+  notifyChange(key);
 }
 export async function contentDelete(key: string) {
   const db = await open();
@@ -43,12 +71,14 @@ export async function contentDelete(key: string) {
     const tx = db.transaction("entries", "readwrite");
     tx.objectStore("entries").delete(key);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onabort = tx.onerror = () =>
+      reject(tx.error ?? new Error("The chapter could not be deleted. Try again."));
   });
-  window.dispatchEvent(new Event("ruvie:offline-changed"));
+  notifyChange(key);
 }
 export interface OfflineChapter {
   key: string;
+  sourceChapterId?: string;
   title: string;
   chapter: string;
   kind: "manga" | "novel";
@@ -62,14 +92,19 @@ export async function listOfflineChapters(): Promise<OfflineChapter[]> {
     const tx = db.transaction("entries");
     const store = tx.objectStore("entries");
     const values: OfflineChapter[] = [];
-    const cursor = store.openCursor();
+    const cursor = store.openCursor(prefixRange("offline:"));
     cursor.onsuccess = () => {
       const row = cursor.result;
       if (!row) {
         resolve(values.sort((a, b) => b.savedAt.localeCompare(a.savedAt)));
         return;
       }
-      if (String(row.key).startsWith("offline:")) values.push(row.value.meta);
+      const { meta, details } = row.value;
+      if (meta.kind === "novel") {
+        const index = Number(meta.key.slice(meta.key.lastIndexOf(":") + 1));
+        meta.sourceChapterId = details?.chapters?.[index]?.id;
+      }
+      values.push(meta);
       row.continue();
     };
     cursor.onerror = () => reject(cursor.error);

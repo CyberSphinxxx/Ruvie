@@ -1,6 +1,7 @@
 // Adapted from Yorumi (MIT), copyright 2026 Daven Austhine Sumagang. See THIRD_PARTY_NOTICES.md.
 import type { MangaChapter, MangaPage } from "../types";
 import { getText } from "../transport";
+import { sourceCache } from "./detailsCache";
 import type { LocalSourceAdapter, SourceSearchResult } from "../types";
 
 const BASE_URL = "https://mangakatana.com";
@@ -66,10 +67,6 @@ const parseHtml = (html: string) =>
 const text = (element: Element | null) => element?.textContent?.trim() || "";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const detailsCache = new Map<
-  string,
-  { data: MangaKatanaDetails; timestamp: number }
->();
 const DETAILS_CACHE_TTL = 15 * 60 * 1000;
 
 let searchRequestQueue: Promise<void> = Promise.resolve();
@@ -141,7 +138,7 @@ const parseDetailsFromDocument = (
   };
 };
 
-const parseSearchResults = (html: string): MangaKatanaResult[] => {
+const parseSearchResults = (html: string, cache = sourceCache()): MangaKatanaResult[] => {
   const document = parseHtml(html);
   const canonical =
     document
@@ -162,7 +159,7 @@ const parseSearchResults = (html: string): MangaKatanaResult[] => {
       const id = normalizeId(url.href);
       const details = parseDetailsFromDocument(id, url.href, document);
       if (details.chapters.length > 0) {
-        detailsCache.set(id, { data: details, timestamp: Date.now() });
+        cache.seed("mk:" + id, details);
       }
       const thumbnail = details.coverImage;
       return [
@@ -342,7 +339,8 @@ export const mangaKatanaSource: LocalSourceAdapter<
   kind: "manga",
   name: "MangaKatana",
 
-  async search(query) {
+  async search(query, _page, background) {
+    const cache = sourceCache();
     const normalized = query.trim();
     if (!/[A-Za-z0-9]/.test(normalized)) return [];
     const cleaned = normalized
@@ -367,17 +365,20 @@ export const mangaKatanaSource: LocalSourceAdapter<
     ].slice(0, 3);
 
     for (const search of queries) {
+      // Never queue speculative retries ahead of a reader's lookup.
+      if (background && (search !== normalized || !background() || Date.now() - lastSearchRequestAt < 1200)) break;
       try {
         const url = `${BASE_URL}/?search=${encodeURIComponent(search)}&search_by=book_name`;
         await waitForMangaKatanaSearchSlot();
+        if (background && !background()) return [];
         let html = await getText(url, { Referer: BASE_URL });
-        if (!html.trim()) {
+        if (!html.trim() && !background) {
           await sleep(1_300);
           lastSearchRequestAt = Date.now();
           html = await getText(url, { Referer: BASE_URL });
         }
         if (!html.trim()) continue;
-        const results = parseSearchResults(html);
+        const results = parseSearchResults(html, cache);
         const matches = results
           .map((item) => ({
             item,
@@ -396,18 +397,17 @@ export const mangaKatanaSource: LocalSourceAdapter<
           .map(({ item }) => item);
         if (matches.length) return matches;
       } catch (error) {
-        console.warn(`[MangaKatana] Search failed for "${search}"`, error);
+        if (!background) console.warn(`[MangaKatana] Search failed for "${search}"`, error);
       }
     }
     return [];
   },
 
-  async getDetails(input) {
+  async getDetails(input, refresh) {
     const id = normalizeId(input);
-    const cached = detailsCache.get(id);
-    if (cached && Date.now() - cached.timestamp < DETAILS_CACHE_TTL) {
-      return cached.data;
-    }
+    const cache = sourceCache();
+    const cached = cache.snapshot<MangaKatanaDetails>("mk:" + id, DETAILS_CACHE_TTL);
+    if (!refresh && cached) return cached;
     const url = `${BASE_URL}/manga/${id}`;
     const html = await getText(url, { Referer: BASE_URL });
     if (!html.trim())
@@ -415,7 +415,7 @@ export const mangaKatanaSource: LocalSourceAdapter<
     const document = parseHtml(html);
     const details = parseDetailsFromDocument(id, url, document);
     if (details.chapters.length > 0) {
-      detailsCache.set(id, { data: details, timestamp: Date.now() });
+      cache.seed("mk:" + id, details);
     }
     return details;
   },

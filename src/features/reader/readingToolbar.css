@@ -1,0 +1,169 @@
+/* The dock and its edge handle never participate in the page layout. */
+.reading-dock {
+  --tool-height: clamp(30px, calc((100dvh - var(--desktop-header, 0px) - 96px) / 13), 39px);
+  position: fixed;
+  z-index: 60;
+  inset: var(--desktop-header, 0px) 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding-right: 41px;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.reading-handle {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 112px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.reading-handle-peak {
+  position: absolute;
+  inset: 0;
+  fill: var(--bg-raised);
+  stroke: color-mix(in srgb, var(--accent) 28%, var(--border-hairline));
+  filter: drop-shadow(-3px 0 8px rgb(0 0 0 / 18%));
+  transform-origin: right center;
+  transition: transform 280ms var(--ease-out), fill 160ms;
+}
+
+.reading-handle .lucide {
+  position: relative;
+  transition: transform 320ms var(--ease-out);
+}
+
+.reading-dock[data-open="true"] .reading-handle .lucide { transform: rotate(180deg); }
+.reading-handle:is(:hover, :focus-visible) .reading-handle-peak {
+  transform: scale(1.1, 1.08);
+  fill: color-mix(in srgb, var(--bg-raised) 88%, var(--accent));
+}
+
+.reading-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px;
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 6px 28px rgb(0 0 0 / 20%), var(--highlight-top);
+  pointer-events: auto;
+  transform-origin: right center;
+  transition: transform 340ms var(--ease-out), opacity 190ms, visibility 0s;
+}
+
+.reading-tools[aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(64px) scale(.58, .2);
+  opacity: 0;
+  transition: transform 240ms ease-in, opacity 180ms 50ms, visibility 0s 240ms;
+}
+
+.reading-tools [role="group"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.reading-tools hr {
+  width: 24px;
+  margin: 4px auto;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 15%, transparent);
+}
+
+.reading-tools .ruvie-select { min-width: 0; }
+.reading-dock .reading-tools :is(button, a, .reading-value) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: var(--tool-height);
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font: 600 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  transition: background-color 160ms, color 160ms;
+}
+
+.reading-dock .reading-tools :is(a, button):not(:disabled) { cursor: pointer; }
+.reading-dock .reading-tools :is(a, button):not(:disabled):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+.reading-dock .reading-tools :is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.reading-dock .reading-tools :disabled { opacity: .4; }
+.reading-dock .reading-tools .reading-value { height: 22px; color: var(--text-primary); }
+
+.reading-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 4px 12px;
+  font: 500 13px/1.5 var(--font-sans);
+  color: var(--text-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.reading-title strong { font-weight: 600; color: var(--text-primary); }
+.novel-reader .reading-title { margin-bottom: 14px; }
+/* Keep the lines clear of the dock without reflowing text when it closes. */
+.novel-reader .novel-prose {
+  --text-gutter: max(0px, 108px - var(--layout-gutter) - clamp(22px, 4vw, 64px));
+  width: calc(100% - 2 * var(--text-gutter));
+  margin-inline: auto;
+}
+.novel-reader .novel-prose p { scroll-margin-top: 176px; }
+
+.reader-root form.reader-toolbar {
+  position: fixed;
+  z-index: 61;
+  top: calc(16px + var(--desktop-header, 0px));
+  right: 110px;
+  max-width: calc(100vw - 130px);
+  box-shadow: var(--shadow-float);
+}
+
+/* Short landscape windows still leave the handle reachable. */
+@media (max-height: 530px) {
+  .reading-tools {
+    max-height: calc(100dvh - var(--desktop-header, 0px) - 24px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .reading-tools > * { flex-shrink: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reading-dock * { transition: none !important; animation: none !important; }
+}
+:root[data-reduced-motion="true"] .reading-dock * {
+  transition: none !important;
+  animation: none !important;
+}

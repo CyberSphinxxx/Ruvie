@@ -9,8 +9,8 @@ export interface LocalSourceAdapter<TDetails, TContent> {
   readonly id: string;
   readonly kind: SourceKind;
   readonly name: string;
-  search(query: string, page?: number): Promise<SourceSearchResult[]>;
-  getDetails(id: string): Promise<TDetails>;
+  search(query: string, page?: number, background?: () => boolean): Promise<SourceSearchResult[]>;
+  getDetails(id: string, refresh?: boolean): Promise<TDetails>;
   getContent(id: string): Promise<TContent>;
 }
 export interface MangaChapter {

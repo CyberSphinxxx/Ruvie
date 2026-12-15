@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bookmark, Check, Trash2, X } from 'lucide-react';
 import { ICON_STROKE } from '../../components/Icons';
 import type { MangaBookmark, MangaChapterView } from '../../platform';
+import { chapterPrefix, storedReaderId, useOpenedChapters } from '../content/openedChapters';
 
 interface ReaderChapterDrawerProps {
   open: boolean;
@@ -25,6 +26,8 @@ export const ReaderChapterDrawer: React.FC<ReaderChapterDrawerProps> = ({
   onDeleteBookmark,
 }) => {
   const [tab, setTab] = useState<'chapters' | 'pages' | 'bookmarks'>('chapters');
+  const prefix = chapterPrefix('manga', chapter.mediaItemId);
+  const opened = useOpenedChapters(open ? prefix : undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -41,6 +44,7 @@ export const ReaderChapterDrawer: React.FC<ReaderChapterDrawerProps> = ({
   if (!open) return null;
 
   const chapters = chapter.chapters ?? [];
+  const currentId = storedReaderId(chapter.chapterId);
 
   return (
     <aside
@@ -91,12 +95,14 @@ export const ReaderChapterDrawer: React.FC<ReaderChapterDrawerProps> = ({
         {tab === 'chapters' && (
           <ul className="hairline-list">
             {chapters.map((ch) => {
-              const active = ch.chapterId === chapter.chapterId;
+              const active = ch.chapterId === currentId;
+              const previous = !active && (ch.completed || ch.pageIndex > 0 || opened.has(prefix + ch.chapterId));
               return (
                 <li key={ch.chapterId} className="hairline-row">
-                  <div className="hairline-row-main">
+                  <div className="hairline-row-main" data-opened={previous || undefined}>
                     <div className="hairline-row-title">
                       <span>{ch.chapterLabel}</span>
+                      {previous && !ch.completed && <span className="sr-only">Previously opened</span>}
                       {ch.completed && (
                         <Check size={13} strokeWidth={ICON_STROKE} aria-label="Finished" />
                       )}
@@ -157,11 +163,11 @@ export const ReaderChapterDrawer: React.FC<ReaderChapterDrawerProps> = ({
                   type="button"
                   className="playlist-select-btn"
                   onClick={() => {
-                    if (bm.chapterId === chapter.chapterId) {
+                    if (storedReaderId(bm.chapterId) === currentId) {
                       onSelectPage(bm.pageIndex);
                       onClose();
                     } else {
-                      const target = chapters.find((c) => c.chapterId === bm.chapterId)?.sourceId;
+                      const target = chapters.find((c) => c.chapterId === storedReaderId(bm.chapterId))?.sourceId;
                       if (target) {
                         onSelectChapter(target, bm.pageIndex);
                         onClose();

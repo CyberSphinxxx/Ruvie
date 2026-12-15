@@ -17,6 +17,30 @@ afterEach(() => {
 });
 
 describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page progress (T05.1–Phase 13)', () => {
+  it('ignores page turns and bookmark shortcuts behind Settings and resumes them on close', async () => {
+    const saveReadProgress = vi.fn().mockResolvedValue({});
+    const toggleMangaBookmark = vi.fn().mockResolvedValue(null);
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true,
+      openMangaChapter: vi.fn().mockResolvedValue({
+        sourceId: 'source', mediaItemId: 'background', chapterId: 'chapter', mediaTitle: 'Behind Settings',
+        chapterLabel: 'One', resumePageIndex: 0, pages: [0, 1].map(index => ({ index, name: String(index), imageUrl: 'page' + index })),
+      }), listMangaBookmarks: vi.fn().mockResolvedValue([]), saveReadProgress, toggleMangaBookmark });
+    const reader = (open: boolean) => <MemoryRouter initialEntries={['/reader/source']}>
+      <main inert={open}><Routes>
+        <Route path="/reader/:sourceId" element={<ReaderPage settings={DEFAULT_APP_SETTINGS} />} />
+      </Routes></main>
+    </MemoryRouter>;
+    const view = render(reader(true));
+    await screen.findByText('Behind Settings');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.keyDown(window, { key: 'b' });
+    expect(saveReadProgress).not.toHaveBeenCalled();
+    expect(toggleMangaBookmark).not.toHaveBeenCalled();
+    view.rerender(reader(false));
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(saveReadProgress).toHaveBeenCalledWith(expect.objectContaining({ pageIndex: 1 }));
+  });
+
   it('computes single/double spreads with cover offset and wide-page solo rules', () => {
     const pages: MangaPage[] = [
       { index: 0, name: '01.png', imageUrl: 'u1' },
@@ -56,6 +80,10 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
       createdAt: '2026-12-04T00:00:00Z',
     });
 
+    let finishInitialBookmarks!: (items: []) => void;
+    const listMangaBookmarks = vi.fn()
+      .mockImplementationOnce(() => new Promise<[]>(resolve => { finishInitialBookmarks = resolve; }))
+      .mockResolvedValue([{ id: 'bm-1', chapterId: 'ch-1', pageIndex: 1 }]);
     const mockAdapter: PlatformAdapter = {
       ...browserPlatformAdapter,
       runtime: 'tauri',
@@ -98,6 +126,7 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
       }),
       saveReadProgress,
       toggleMangaBookmark,
+      listMangaBookmarks,
     };
     setPlatformAdapterForTesting(mockAdapter);
 
@@ -118,6 +147,11 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
     // Bookmark page via toolbar button
     fireEvent.click(screen.getByRole('button', { name: 'Bookmark current page' }));
     await waitFor(() => expect(toggleMangaBookmark).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Bookmark current page' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByRole('status')).toHaveTextContent('I bookmarked page 2.');
+    expect(screen.getByRole('status')).toHaveTextContent('Rui');
+    await act(async () => finishInitialBookmarks([]));
+    expect(screen.getByRole('button', { name: 'Bookmark current page' })).toHaveAttribute('aria-pressed', 'true');
 
     // Open reader display settings drawer and enable color filter
     fireEvent.click(screen.getByRole('button', { name: 'Reader display settings' }));
@@ -171,6 +205,46 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
     fireEvent.click(screen.getByRole('button', { name: /Vertical/i }));
     expect(screen.getAllByRole('img')).toHaveLength(3);
     expect(screen.getByRole('button', { name: 'Toggle auto-scroll' })).toBeInTheDocument();
+  });
+
+  it('keeps zoom centered and the edge tab reachable in single, spread and vertical layouts', async () => {
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      openMangaChapter: vi.fn().mockResolvedValue({
+        sourceId: 'zoom', mediaItemId: 'zoom', chapterId: '1', mediaTitle: 'Zoom test', chapterLabel: 'One',
+        resumePageIndex: 0, pages: [0, 1].map(index => ({ index, name: String(index), imageUrl: 'page' + index })),
+      }),
+    });
+    const { container } = render(<MemoryRouter initialEntries={['/reader/zoom']}>
+      <Routes><Route path="/reader/:sourceId" element={<ReaderPage settings={DEFAULT_APP_SETTINGS} />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText('Zoom test');
+    for (const mode of ['Single page', 'Double', 'Vertical']) {
+      fireEvent.click(screen.getByRole('button', { name: mode }));
+      const canvas = container.querySelector<HTMLElement>('.reader-canvas, .reader-vertical-stack')!;
+      Object.defineProperties(canvas, {
+        scrollWidth: { value: 1300, configurable: true },
+        clientWidth: { value: 800, configurable: true },
+      });
+      canvas.scrollLeft = 0;
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(canvas.scrollLeft).toBe(250);
+      fireEvent.keyDown(window, { key: 'h' });
+      expect(screen.queryByRole('region', { name: 'Reading controls' })).toBeNull();
+      expect(container.querySelector('.reading-tools')).toHaveAttribute('inert');
+      fireEvent.click(screen.getByRole('button', { name: 'Show reading toolbar' }));
+      expect(screen.getByRole('region', { name: 'Reading controls' })).toBeVisible();
+      canvas.scrollLeft = 19;
+      fireEvent.keyDown(window, { key: '-' });
+      expect(canvas.scrollLeft).toBe(250);
+      expect(screen.getByText('100%')).toBeVisible();
+    }
+    const page = screen.getAllByRole('img')[0];
+    fireEvent.click(page, { detail: 1 });
+    await screen.findByRole('button', { name: 'Show reading toolbar' });
+    fireEvent.doubleClick(page);
+    expect(screen.getByText('175%')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Hide reading toolbar' })).toBeVisible();
   });
 
   it('jumps to bookmarked page index when selecting a bookmark in another chapter', async () => {

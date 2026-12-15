@@ -1,6 +1,7 @@
 // Adapted from Yorumi (MIT), copyright 2026 Daven Austhine Sumagang. See THIRD_PARTY_NOTICES.md.
 import type { LNChapter, LNChapterContent } from "../types";
 import { getJson, getText } from "../transport";
+import { sourceCache } from "./detailsCache";
 import type { LocalSourceAdapter, SourceSearchResult } from "../types";
 
 const ANF_BASE_URL = "https://allnovelfull.com";
@@ -23,14 +24,6 @@ export type NovelBinDetails = {
   chapters: LNChapter[];
 };
 
-const chapterListCache = new Map<
-  string,
-  { chapters: LNChapter[]; timestamp: number }
->();
-const detailsCache = new Map<
-  string,
-  { data: NovelBinDetails; timestamp: number }
->();
 const CACHE_TTL = 20 * 60 * 1000;
 
 const parseHtml = (html: string) =>
@@ -244,20 +237,16 @@ const cleanChapterContent = (container: Element | null) => {
   return paragraphs.length > 0 ? paragraphs.join("") : clone.innerHTML;
 };
 
-const getAnfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
+const getAnfDetails = async (rawInput: string, refresh = false, background?: () => boolean): Promise<NovelBinDetails> => {
   const slug = normalizeSlug(rawInput).split("/")[0];
   const cacheKey = `anf:${slug}`;
-  const cached = detailsCache.get(cacheKey);
-  if (
-    cached &&
-    Date.now() - cached.timestamp < CACHE_TTL &&
-    cached.data.chapters.length > 0
-  ) {
-    return cached.data;
-  }
+  const cache = sourceCache();
+  const cached = cache.snapshot<NovelBinDetails>(cacheKey, CACHE_TTL);
+  if (!refresh && cached) return cached;
 
   const url = `${ANF_BASE_URL}/${slug}.html`;
   const html = await getText(url, { Referer: ANF_BASE_URL });
+  if (background && !background()) throw new Error("Prefetch cancelled");
   const document = parseHtml(html);
   const title =
     text(document.querySelector("h1, .books .title, .title")) ||
@@ -316,6 +305,7 @@ const getAnfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
         `${ANF_BASE_URL}/ajax-chapter-option?novelId=${encodeURIComponent(novelId)}`,
         { Referer: url },
       );
+      if (background && !background()) throw new Error("Prefetch cancelled");
       const optionDoc = parseHtml(optionHtml);
       optionDoc
         .querySelectorAll<HTMLOptionElement>("option[value]")
@@ -327,6 +317,7 @@ const getAnfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
     }
   }
 
+  if (background && chapters.length === 0) throw new Error("Full chapter lookup required");
   if (chapters.length === 0 && novelId) {
     try {
       const page1 = await getJson<{ html?: string; totalPage?: number }>(
@@ -388,28 +379,23 @@ const getAnfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
     chapters,
   };
   if (chapters.length > 0) {
-    detailsCache.set(cacheKey, { data: details, timestamp: Date.now() });
-    chapterListCache.set(cacheKey, { chapters, timestamp: Date.now() });
+    cache.seed(cacheKey, details);
   }
   return details;
 };
 
-const getNfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
+const getNfDetails = async (rawInput: string, refresh = false, background?: () => boolean): Promise<NovelBinDetails> => {
   const slug = normalizeSlug(rawInput).split("/")[0];
   const cacheKey = `nf:${slug}`;
-  const cached = detailsCache.get(cacheKey);
-  if (
-    cached &&
-    Date.now() - cached.timestamp < CACHE_TTL &&
-    cached.data.chapters.length > 0
-  ) {
-    return cached.data;
-  }
+  const cache = sourceCache();
+  const cached = cache.snapshot<NovelBinDetails>(cacheKey, CACHE_TTL);
+  if (!refresh && cached) return cached;
 
   const chaptersUrl = `${NF_BASE_URL}/book/${slug}/chapters`;
   const page1Html = await getText(chaptersUrl, {
     Referer: `${NF_BASE_URL}/book/${slug}`,
   });
+  if (background && !background()) throw new Error("Prefetch cancelled");
   const page1Doc = parseHtml(page1Html);
 
   const chapters: LNChapter[] = [];
@@ -456,6 +442,7 @@ const getNfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
   );
 
   if (maxPage > 1) {
+    if (background) throw new Error("Full chapter lookup required");
     // Fetch remaining pages in small parallel batches of 5 to keep mobile fast & polite
     for (let start = 2; start <= maxPage; start += 5) {
       const batchPages = Array.from(
@@ -501,8 +488,7 @@ const getNfDetails = async (rawInput: string): Promise<NovelBinDetails> => {
     chapters,
   };
   if (chapters.length > 0) {
-    detailsCache.set(cacheKey, { data: details, timestamp: Date.now() });
-    chapterListCache.set(cacheKey, { chapters, timestamp: Date.now() });
+    cache.seed(cacheKey, details);
   }
   return details;
 };
@@ -609,7 +595,7 @@ export const novelBinSource: LocalSourceAdapter<
   ): Promise<string | null>;
   getDetailsFast(
     input: string,
-    chaptersOnly?: boolean,
+    background: () => boolean,
   ): Promise<NovelBinDetails>;
 } = {
   id: "novelbin",
@@ -648,7 +634,7 @@ export const novelBinSource: LocalSourceAdapter<
     return null;
   },
 
-  async search(query) {
+  async search(query, _page, background) {
     const trimmed = query.trim();
     if (!/[A-Za-z0-9]/.test(trimmed)) return [];
     const [anfResults, nfResults] = await Promise.all([
@@ -657,7 +643,7 @@ export const novelBinSource: LocalSourceAdapter<
       })
         .then(parseAnfSearch)
         .catch((error) => {
-          console.warn(`[AllNovelFull] Search failed for "${trimmed}":`, error);
+          if (!background) console.warn(`[AllNovelFull] Search failed for "${trimmed}":`, error);
           return [] as NovelBinResult[];
         }),
       getText(`${NF_BASE_URL}/search?keyword=${encodeURIComponent(trimmed)}`, {
@@ -665,7 +651,7 @@ export const novelBinSource: LocalSourceAdapter<
       })
         .then(parseNfSearch)
         .catch((error) => {
-          console.warn(`[NovelFire] Search failed for "${trimmed}":`, error);
+          if (!background) console.warn(`[NovelFire] Search failed for "${trimmed}":`, error);
           return [] as NovelBinResult[];
         }),
     ]);
@@ -676,27 +662,29 @@ export const novelBinSource: LocalSourceAdapter<
     );
   },
 
-  async getDetailsFast(input) {
-    return this.getDetails(input);
+  async getDetailsFast(input, background) {
+    if (input.startsWith("nf:")) return getNfDetails(input, false, background);
+    if (input.startsWith("anf:")) return getAnfDetails(input, false, background);
+    throw new Error("Full chapter lookup required");
   },
 
-  async getDetails(input) {
+  async getDetails(input, refresh) {
     const raw = String(input || "").trim();
     if (raw.startsWith("nf:")) {
-      return getNfDetails(raw);
+      return getNfDetails(raw, refresh);
     }
     if (raw.startsWith("anf:")) {
-      return getAnfDetails(raw);
+      return getAnfDetails(raw, refresh);
     }
     // Legacy `nb:` IDs automatically re-route to AllNovelFull, then NovelFire
     const slug = normalizeSlug(raw).split("/chapter-")[0];
     try {
-      const anf = await getAnfDetails(`anf:${slug}`);
+      const anf = await getAnfDetails(`anf:${slug}`, refresh);
       if (anf.chapters.length > 0) return anf;
     } catch {
       // Fall through to NovelFire
     }
-    return getNfDetails(`nf:${slug}`);
+    return getNfDetails(`nf:${slug}`, refresh);
   },
 
   async getContent(input) {
