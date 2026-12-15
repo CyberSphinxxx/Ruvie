@@ -1,13 +1,13 @@
 //! Plain-text fiction library. Content is always rendered as text, never HTML.
 use crate::{
-    credentials::build_credential_safe_http_client,
     db::Database,
     domain::now_utc_iso,
     error::{CoreError, CoreResult},
-    providers::url_guard::read_bounded_bytes,
+    providers::AniListMetadataProvider,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub const MAX_NOVEL_BYTES: usize = 5 * 1024 * 1024;
@@ -137,14 +137,51 @@ pub fn parse_chapters(text: &str) -> CoreResult<Vec<NovelChapter>> {
 
 pub struct NovelService {
     db: Arc<Database>,
-    http: reqwest::Client,
+    anilist: Arc<AniListMetadataProvider>,
+    generation: std::sync::RwLock<u64>,
+    // Imported books are immutable. Keep just the last open book's paragraph
+    // counts, so a progress update does not reparse megabytes of chapter text.
+    chapter_sizes: std::sync::Mutex<Option<(String, Vec<usize>)>>,
 }
 impl NovelService {
     pub fn new(db: Arc<Database>) -> Self {
+        Self::with_provider(db.clone(), Arc::new(AniListMetadataProvider::new(db)))
+    }
+    pub(crate) fn with_provider(db: Arc<Database>, anilist: Arc<AniListMetadataProvider>) -> Self {
         Self {
             db,
-            http: build_credential_safe_http_client(),
+            anilist,
+            generation: Default::default(),
+            chapter_sizes: Default::default(),
         }
+    }
+    pub fn clear_catalog_cache(&self) -> CoreResult<()> {
+        let mut generation = self.generation.write().unwrap_or_else(|e| e.into_inner());
+        *generation += 1;
+        self.db
+            .conn()
+            .execute("DELETE FROM provider_cache WHERE provider='anilist'", [])?;
+        Ok(())
+    }
+    // Reading search results should never deserialize entire imported novels.
+    fn refresh_imports(&self, books: &mut [NovelBook]) -> CoreResult<()> {
+        let conn = self.db.conn();
+        let mut stmt = conn.prepare_cached("SELECT metadata_json, json_array_length(chapters_json), imported_at FROM novel_books WHERE id=?1 AND chapters_json IS NOT NULL")?;
+        for book in books {
+            if let Some((data, count, imported)) = stmt
+                .query_row([&book.id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?
+            {
+                if let Ok(mut local) = serde_json::from_str::<NovelBook>(&data) {
+                    local.chapter_count = count;
+                    local.imported_at = imported;
+                    *book = local;
+                }
+            }
+        }
+        Ok(())
     }
     pub fn get(&self, id: &str) -> CoreResult<NovelDocument> {
         let row: Option<(String, Option<String>, Option<String>)> = self
@@ -168,6 +205,14 @@ impl NovelService {
             .unwrap_or_default();
         book.chapter_count = chapters.len();
         book.imported_at = imported_at;
+        if !chapters.is_empty() {
+            let sizes = chapters
+                .iter()
+                .map(|chapter| chapter.paragraphs.len())
+                .collect();
+            *self.chapter_sizes.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((id.to_string(), sizes));
+        }
         Ok(NovelDocument { book, chapters })
     }
     pub fn list(&self) -> CoreResult<Vec<NovelBook>> {
@@ -260,9 +305,22 @@ impl NovelService {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
     pub fn save_progress(&self, mut value: NovelProgress) -> CoreResult<NovelProgress> {
-        let doc = self.get(&value.book_id)?;
-        if value.chapter_index >= doc.chapters.len()
-            || value.paragraph_index >= doc.chapters[value.chapter_index].paragraphs.len()
+        let cached = self
+            .chapter_sizes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(id, _)| id == &value.book_id)
+            .map(|(_, sizes)| sizes.get(value.chapter_index).copied().unwrap_or(0));
+        let size = match cached {
+            Some(size) => size,
+            None => self
+                .get(&value.book_id)?
+                .chapters
+                .get(value.chapter_index)
+                .map_or(0, |chapter| chapter.paragraphs.len()),
+        };
+        if value.paragraph_index >= size
             || !(16..=32).contains(&value.font_size)
             || !value.line_height.is_finite()
             || !(1.4..=2.4).contains(&value.line_height)
@@ -286,30 +344,20 @@ impl NovelService {
                 "Search is limited to 160 characters and 500 pages.".into(),
             ));
         }
-        let cache_key = format!("novels:v2:{}:{}", query.unwrap_or(""), page);
+        let generation = *self.generation.read().unwrap_or_else(|e| e.into_inner());
+        let persist = self.db.get_settings().is_ok_and(|s| !s.incognito_mode);
+        let cache_key = format!(
+            "novels:v3:{}:{page}",
+            hex::encode(Sha256::digest(query.unwrap_or("").as_bytes()))
+        );
         if let Some(cached) = self.db.get_cache_entry(&cache_key)? {
             if let Ok(mut result) = serde_json::from_str::<NovelCatalogPage>(&cached) {
-                for book in &mut result.books {
-                    if let Ok(local) = self.get(&book.id) {
-                        *book = local.book;
-                    }
-                }
+                self.refresh_imports(&mut result.books)?;
                 return Ok(result);
             }
         }
-        let response=self.http.post("https://graphql.anilist.co").json(&serde_json::json!({"query":"query($search:String,$page:Int){Page(page:$page,perPage:20){pageInfo{hasNextPage total} media(search:$search,type:MANGA,format:NOVEL,isAdult:false,sort:POPULARITY_DESC){id title{english romaji} description(asHtml:false) coverImage{extraLarge} bannerImage genres startDate{year}}}}","variables":{"search":query,"page":page}})).send().await.map_err(|_| CoreError::Offline("The novel catalog could not be reached. Imported books still work offline.".into()))?;
-        if response.status().as_u16() == 429 {
-            return Err(CoreError::RateLimit(
-                "The novel catalog is busy. Try again shortly.".into(),
-            ));
-        }
-        if !response.status().is_success() {
-            return Err(CoreError::SourceUnavailable(
-                "The novel catalog is unavailable. Try again later.".into(),
-            ));
-        }
-        let bytes = read_bounded_bytes(response, 4 * 1024 * 1024, "Novel metadata").await?;
-        let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        let response = self.anilist.graphql(serde_json::json!({"query":"query($search:String,$page:Int){Page(page:$page,perPage:20){pageInfo{hasNextPage total} media(search:$search,type:MANGA,format:NOVEL,isAdult:false,sort:POPULARITY_DESC){id title{english romaji} description(asHtml:false) coverImage{extraLarge} bannerImage genres startDate{year}}}}","variables":{"search":query,"page":page}})).await?;
+        let raw: serde_json::Value = serde_json::from_str(&response).map_err(|_| {
             CoreError::SourceUnavailable("The novel catalog returned an invalid response.".into())
         })?;
         let data = raw.pointer("/data/Page").ok_or_else(|| {
@@ -350,10 +398,24 @@ impl NovelService {
                 chapter_count: 0,
                 imported_at: None,
             };
-            self.db.conn().execute("INSERT INTO novel_books(id,metadata_json) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json",params![book.id,serde_json::to_string(&book).unwrap_or_default()])?;
-            books.push(self.get(&book.id)?.book);
+            books.push(book);
         }
-        let result = NovelCatalogPage {
+        {
+            let mut conn = self.db.conn();
+            let tx = conn.transaction()?;
+            let mut save = tx.prepare_cached("INSERT INTO novel_books(id,metadata_json) VALUES (?1,?2)
+              ON CONFLICT(id) DO UPDATE SET metadata_json=excluded.metadata_json
+              WHERE novel_books.chapters_json IS NULL AND novel_books.metadata_json IS NOT excluded.metadata_json")?;
+            for book in &books {
+                save.execute(params![
+                    book.id,
+                    serde_json::to_string(book).unwrap_or_default()
+                ])?;
+            }
+            drop(save);
+            tx.commit()?;
+        }
+        let mut result = NovelCatalogPage {
             books,
             page,
             total_pages: catalog_page_limit(page, &data["pageInfo"]),
@@ -362,13 +424,18 @@ impl NovelService {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32,
         };
-        self.db.set_cache_entry(
-            &cache_key,
-            "anilist",
-            &serde_json::to_string(&result)
-                .map_err(|_| CoreError::Internal("Could not cache novel metadata.".into()))?,
-            3600,
-        )?;
+        {
+            let current = self.generation.read().unwrap_or_else(|e| e.into_inner());
+            if persist
+                && *current == generation
+                && self.db.get_settings().is_ok_and(|s| !s.incognito_mode)
+            {
+                if let Ok(json) = serde_json::to_string(&result) {
+                    let _ = self.db.set_cache_entry(&cache_key, "anilist", &json, 3600);
+                }
+            }
+        }
+        self.refresh_imports(&mut result.books)?;
         Ok(result)
     }
 }
@@ -429,6 +496,12 @@ mod tests {
         let positions = reopened.list_progress().unwrap();
         assert_eq!(positions[0].book_id, book.id);
         assert_eq!(positions[0].chapter_index, 1);
+        let mut reading = positions[0].clone();
+        reading.paragraph_index = 1;
+        assert!(reopened.save_progress(reading.clone()).is_err());
+        reading.chapter_index = 0;
+        reopened.save_progress(reading).unwrap();
+        reopened.save_progress(positions[0].clone()).unwrap();
         assert_eq!(
             reopened.progress(&book.id).unwrap().unwrap().chapter_index,
             1
