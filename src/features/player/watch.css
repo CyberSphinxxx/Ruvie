@@ -193,7 +193,7 @@
 .has-title-card .watch-meta { margin: 0; }
 .has-title-card .watch-actions { flex-shrink: 0; }
 .ruvie-shell .watch-heading.has-title-card .watch-actions {
-  & > .btn-icon, & .watch-options-trigger, & .header-actions .btn:not(.btn-primary) {
+  & > .btn-icon, & .stream-subtitle-trigger, & .watch-options-trigger, & .header-actions .btn:not(.btn-primary) {
     background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
     border: 1px solid var(--border-control);
     backdrop-filter: blur(12px);
