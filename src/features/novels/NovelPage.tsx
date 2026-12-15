@@ -1,22 +1,22 @@
 import { bookSnapshot, novelCatalog, recordNovelImport } from "../../lib/catalogCache";
 import { useTitleIntent } from "../../lib/useTitleIntent";
+import { showClippedTitle } from "../../lib/showClippedTitle";
 import { publicResources, resources } from "../../lib/resources";
 import { contentGet } from "../content/storage";
 import type { OnlineNovelSession } from "../content/online";
 import { NovelDetails } from "./NovelDetails";
+import { CatalogFeed } from "../discover/CatalogFeed";
 import { MediaBrowseLayout } from "../../components/MediaBrowseLayout";
 import { DisplayPicker, type DisplayMode } from "../../components/DisplayPicker";
 import { usePageState } from "../../lib/usePageState";
 import { plainSynopsis } from "../../lib/text";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   BookOpen,
   Upload,
   Search,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
 import {
   getPlatform,
@@ -28,12 +28,18 @@ import { Dialog } from "../../components/Dialog";
 import { SpotlightCarousel } from "../../components/SpotlightCarousel";
 import { Rui } from "../../components/Rui";
 import { SAMPLE_TEXT, SAMPLE_TITLE } from "./sample";
+
+function novelFeedPage({ books, page, totalPages }: NovelCatalogPage) {
+  return { items: books, page, totalPages };
+}
+
 function NovelCard({ book, path, selectBook }: { book: NovelBook; path: string; selectBook: (book: NovelBook) => void }) {
   const intent = useTitleIntent(book);
   return (
     <article className="novel-card" {...intent}>
       <button
         className="novel-cover"
+        data-tooltip=""
         aria-label={`View ${book.title}`}
         onClick={() => selectBook(book)}
       >
@@ -47,7 +53,7 @@ function NovelCard({ book, path, selectBook }: { book: NovelBook; path: string; 
         {book.genres[0] ?? "Fiction"}
       </span>
       <h3>
-        <button title={book.title} onClick={() => selectBook(book)}>
+        <button onPointerEnter={showClippedTitle} onClick={() => selectBook(book)}>
           {book.title}
         </button>
       </h3>
@@ -74,18 +80,22 @@ export function NovelPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const catalogQuery = params.get("q") ?? "";
-  const [tab, setTab] = useState(
-    params.get("view") === "library" ? "library" : "catalog",
-  );
-  const [query, setQuery] = useState(params.get("q") ?? "");
-  const [page, setPage] = useState(1);
+  const tab = params.get("view") === "library" ? "library" : "catalog";
+  const submittedQuery = params.get("q") ?? "";
+  const catalogQuery = tab === "catalog" ? submittedQuery : "";
+  const [query, setQuery] = useState(submittedQuery);
+  const feedKey = `novels:${location.state?.novelDetailsOrigin ?? location.key}:${catalogQuery}`;
+  const loadPage = useCallback((page: number) =>
+    novelCatalog(platform, catalogQuery, page).then(novelFeedPage), [platform, catalogQuery]);
   const [catalog, setCatalog] = useState<NovelCatalogPage | null>(() => publicResources(platform).snapshot<NovelCatalogPage>(`novel:${catalogQuery}:1`) ?? null);
   const [books, setBooks] = useState<NovelBook[]>(() => resources(platform).snapshot<NovelBook[]>("novel-books") ?? []);
   const [onlineBooks, setOnlineBooks] = useState<OnlineNovelSession[]>([]);
   const [loading, setLoading] = useState(() => tab === "library" ? !resources(platform).snapshot("novel-books") : !catalog);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [featured, setFeatured] = useState<NovelBook[] | undefined>(
+    () => publicResources(platform).snapshot<NovelCatalogPage>("novel::1")?.books,
+  );
   const [selected, setSelected] = useState<NovelBook | null>(null);
   const [importing, setImporting] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -97,7 +107,7 @@ export function NovelPage() {
   useEffect(() => {
     const requests = version;
     const load = ++requests.current;
-    const cached = tab === "library" ? resources(platform).snapshot("novel-books") : publicResources(platform).snapshot<NovelCatalogPage>(`novel:${catalogQuery}:${page}`);
+    const cached = tab === "library" ? resources(platform).snapshot("novel-books") : publicResources(platform).snapshot<NovelCatalogPage>(`novel:${catalogQuery}:1`);
     setLoading(!cached);
     if (tab !== "library") setCatalog(cached as NovelCatalogPage ?? null);
     setError("");
@@ -117,9 +127,11 @@ export function NovelPage() {
                 all.set(session.book.id, session.book);
             setBooks([...all.values()]);
           })
-        : novelCatalog(platform, catalogQuery, page)
+        : novelCatalog(platform, catalogQuery, 1)
             .then((value) => {
-              if (load === version.current) setCatalog(value);
+              if (load !== version.current) return;
+              setCatalog(value);
+              if (!catalogQuery) setFeatured(value.books);
             })
     )
       .catch((err) => {
@@ -136,12 +148,22 @@ export function NovelPage() {
     return () => {
       requests.current++;
     };
-  }, [platform, tab, catalogQuery, page, retry]);
+  }, [platform, tab, catalogQuery, retry]);
   useEffect(() => {
-    setTab(params.get("view") === "library" ? "library" : "catalog");
     setQuery(params.get("q") ?? "");
   }, [params]);
-  const items = tab === "library" ? books : (catalog?.books ?? []);
+  const shelfQuery = tab === "library" ? submittedQuery.trim().toLowerCase() : "";
+  const shelf = shelfQuery
+    ? books.filter(book => book.title.toLowerCase().includes(shelfQuery) || book.author?.toLowerCase().includes(shelfQuery))
+    : books;
+  const items = tab === "library" ? shelf : (catalog?.books ?? []);
+  const emptyShelf = tab === "library" && !books.length && !shelfQuery;
+  const searchBooks = (value: string) => {
+    const next = new URLSearchParams();
+    if (tab === "library") next.set("view", "library");
+    if (value.trim()) next.set("q", value.trim());
+    setParams(next);
+  };
   const bookId = params.get("book");
   const bookTrigger = useRef<HTMLElement | null>(null);
   const wasBookOpen = useRef(Boolean(bookId));
@@ -154,7 +176,7 @@ export function NovelPage() {
   const selectBook = (book: NovelBook) => {
     bookTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSelected(book);
-    setParams(previous => { const next = new URLSearchParams(previous); next.set("book", book.id); return next; }, { state: { novelDetailsOrigin: true } });
+    setParams(previous => { const next = new URLSearchParams(previous); next.set("book", book.id); return next; }, { state: { novelDetailsOrigin: location.key } });
     window.scrollTo({ top: 0, behavior: "instant" });
   };
   const closeDetails = () => {
@@ -180,7 +202,16 @@ export function NovelPage() {
   </div>;
   // Preserve a mounted grid's focus and scroll position. A direct link from
   // search or Home doesn't need a second, hidden carousel and grid.
-  if (detailScene && !location.state?.novelDetailsOrigin) {
+  const directDetails = Boolean(detailScene) && !location.state?.novelDetailsOrigin;
+  useEffect(() => {
+    if (directDetails) return;
+    let active = true;
+    void novelCatalog(platform, "", 1)
+      .then(page => { if (active) setFeatured(page.books); })
+      .catch(() => { if (active) setFeatured(previous => previous ?? []); });
+    return () => { active = false; };
+  }, [platform, retry, directDetails]);
+  if (directDetails) {
     return <MediaBrowseLayout title="Light novels" className="novel-page">{detailScene}</MediaBrowseLayout>;
   }
   const startImport = (book: NovelBook | null) => {
@@ -261,8 +292,6 @@ export function NovelPage() {
                 : tab === "catalog"
                   ? "library"
                   : "catalog";
-          setTab(next);
-          setPage(1);
           setParams(next === "library" ? { view: "library" } : {});
           event.currentTarget
             .querySelector<HTMLButtonElement>(`#novel-tab-${next}`)
@@ -278,8 +307,6 @@ export function NovelPage() {
             tabIndex={tab === value ? 0 : -1}
             aria-selected={tab === value}
             onClick={() => {
-              setTab(value);
-              setPage(1);
               setParams(value === "library" ? { view: "library" } : {});
               setQuery("");
             }}
@@ -288,60 +315,66 @@ export function NovelPage() {
           </button>
         ))}
       </div>
-      {tab === "catalog" && (
-        <form
-          className="novel-search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setPage(1);
-            setParams(query.trim() ? { q: query.trim() } : {});
-          }}
-        >
-          <Search size={17} />
-          <input
-            aria-label="Search light novels"
-            maxLength={160}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search novels…"
-          />
-          <button className="btn btn-sm" type="submit">
-            Search
-          </button>
-        </form>
-      )}
+      <form
+        className="novel-search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          searchBooks(query);
+        }}
+      >
+        <Search size={17} />
+        <input
+          aria-label="Search light novels"
+          maxLength={160}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search novels…"
+        />
+        <button className="btn btn-sm" type="submit">
+          Search
+        </button>
+      </form>
       <DisplayPicker label="Book display" value={display} onChange={setDisplay} />
     </>);
-  const spotlight = tab === "catalog" ? (
-          <SpotlightCarousel
-            compact
-            label="Light novels"
-            stateKey="novels"
-            loading={loading && !items.length}
-            renderDetails={(slide, target) => { const book = items.find(book => book.id === slide.id); return book && <NovelDetails book={book} readingPath={readingPath(book)} stageTarget={target} />; }}
-            slides={items.slice(0, 5).map((book) => ({
-              id: book.id,
-              book,
-              title: book.title,
-              description: plainSynopsis(book.description),
-              image: book.backdropUrl ?? book.coverUrl,
-              portrait: !book.backdropUrl,
-              poster: book.coverUrl,
-              genres: book.genres,
-              meta: [
-                String(book.releaseYear ?? ""),
-                book.chapterCount ? `${book.chapterCount} ${book.chapterCount === 1 ? "chapter" : "chapters"}` : "",
-              ],
-              href: book.chapterCount
-                ? `/novels/read/${encodeURIComponent(book.id)}`
-                : `/novels?q=${encodeURIComponent(book.title)}`,
-              action: book.chapterCount ? "Read now" : "Explore novel",
-              icon: <BookOpen size={18} aria-hidden="true" />,
-              opensDetails: !book.chapterCount,
-              infoHref: `/novels?book=${encodeURIComponent(book.id)}`,
-            }))}
-          />
-        ) : undefined;
+  const renderBooks = (titles: NovelBook[]) => (
+    <div className="title-grid novel-grid" data-display={display}>
+      {titles.map((book) => (
+        <NovelCard key={book.id} book={book} path={readingPath(book)} selectBook={selectBook} />
+      ))}
+    </div>
+  );
+  const spotlight = (
+    <SpotlightCarousel
+      compact
+      label="Light novels"
+      stateKey="novels"
+      loading={!featured}
+      renderDetails={({ book }, target) => book && (
+        <NovelDetails book={book} readingPath={readingPath(book)} stageTarget={target} />
+      )}
+      slides={(featured ?? []).slice(0, 5).map((book) => ({
+        id: book.id,
+        book,
+        title: book.title,
+        description: plainSynopsis(book.description),
+        image: book.backdropUrl ?? book.coverUrl,
+        portrait: !book.backdropUrl,
+        poster: book.coverUrl,
+        genres: book.genres,
+        meta: [
+          String(book.releaseYear ?? ""),
+          book.chapterCount ? `${book.chapterCount} ${book.chapterCount === 1 ? "chapter" : "chapters"}` : "",
+        ],
+        href: book.chapterCount
+          ? `/novels/read/${encodeURIComponent(book.id)}`
+          : `/novels?q=${encodeURIComponent(book.title)}`,
+        action: book.chapterCount ? "Read now" : "Explore novel",
+        icon: <BookOpen size={18} aria-hidden="true" />,
+        opensDetails: !book.chapterCount,
+        infoHref: `/novels?book=${encodeURIComponent(book.id)}`,
+      }))}
+    />
+  );
   return (
     <MediaBrowseLayout title="Light novels" navigation={navigation} spotlight={spotlight} className="novel-page">
       <div
@@ -371,10 +404,7 @@ export function NovelPage() {
             {tab === "catalog" && (
               <button
                 className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setTab("library");
-                  setParams({ view: "library" });
-                }}
+                onClick={() => setParams({ view: "library" })}
               >
                 Open my books
               </button>
@@ -387,57 +417,27 @@ export function NovelPage() {
           <div className="empty-state">
             <Rui pose="reading" />
             <h2>
-              {tab === "library"
+              {emptyShelf
                 ? "Your next chapter starts here"
                 : "No novels found"}
             </h2>
             <p>
-              {tab === "library"
+              {emptyShelf
                 ? "Import a text or Markdown book, or try our original short story."
                 : "Try a different title."}
             </p>
             <button
               className="btn btn-primary"
-              onClick={() =>
-                tab === "library"
-                  ? startImport(null)
-                  : (setQuery(""), setParams({}))
-              }
+              onClick={() => emptyShelf ? startImport(null) : searchBooks("")}
             >
-              {tab === "library" ? "Import your first book" : "Clear search"}
+              {emptyShelf ? "Import your first book" : "Clear search"}
             </button>
           </div>
-        ) : (
-          <div className="title-grid novel-grid" data-display={display}>
-            {items.map((book) => (
-              <NovelCard key={book.id} book={book} path={readingPath(book)} selectBook={selectBook} />
-            ))}
-          </div>
-        )}
-        {tab === "catalog" && catalog && catalog.totalPages > 1 && !loading && (
-          <div className="novel-pagination">
-            <button
-              className="btn btn-sm"
-              disabled={page === 1}
-              onClick={() => setPage((p) => p - 1)}
-            >
-              <ChevronLeft size={16} />
-              Previous
-            </button>
-            <span>
-              Page {page} of {catalog.totalPages}
-            </span>
-            <button
-              className="btn btn-sm"
-              disabled={page >= catalog.totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        )}
-        {tab === "catalog" && <p className="attribution-footer">Catalog by AniList</p>}
+        ) : tab === "catalog" && catalog ? (
+          <CatalogFeed key={feedKey} feedKey={feedKey} first={novelFeedPage(catalog)} loadPage={loadPage}>
+            {renderBooks}
+          </CatalogFeed>
+        ) : renderBooks(items)}
       </div>
       {detailScene}
       {importing && (
