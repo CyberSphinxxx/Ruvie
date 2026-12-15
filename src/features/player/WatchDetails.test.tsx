@@ -1,3 +1,4 @@
+import { browserPlatformAdapter } from "../../platform/browser/adapter";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MediaItem } from "../../platform";
@@ -12,14 +13,15 @@ const item = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   clearTitlePresentations();
 });
 
 it("displays catalog facts and a late title logo, with an expandable synopsis", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(
-    url.includes("/images") ? { logos: [{ file_path: "/art.png", iso_639_1: "en" }] } : { vote_average: 8.2 },
-  )));
+  vi.spyOn(browserPlatformAdapter, "catalogMetadata").mockImplementation(async request =>
+    request.op === "title" && request.panel === "images" ? { logos: [{ file_path: "/art.png", iso_639_1: "en" }] } : { vote_average: 8.2 },
+  );
   vi.stubGlobal("Image", class { async decode() {} });
   const { container } = render(<WatchDetails item={item} title={item.title} />);
   expect(screen.getByText("A film")).toBeVisible();
@@ -37,12 +39,14 @@ it("displays catalog facts and a late title logo, with an expandable synopsis", 
 });
 
 it("keeps imported file titles local and omits empty details", () => {
+  const metadata = vi.spyOn(browserPlatformAdapter, "catalogMetadata");
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const local = { ...item, origin: "local" as const, id: "private" };
   const view = render(<WatchDetails item={local} title={local.title} />);
   expect(screen.getByText("2024")).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
+  expect(metadata).not.toHaveBeenCalled();
   view.rerender(<WatchDetails title={local.title} item={{ ...local, releaseYear: null, genres: [], overview: null, runtimeMinutes: null }} />);
   expect(screen.getByRole("heading", { name: local.title })).toBeVisible();
   expect(view.container.querySelector(".watch-facts")).toBeNull();
