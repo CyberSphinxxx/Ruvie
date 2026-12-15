@@ -8,6 +8,8 @@ import {
   getBrowserNovelProgress,
   listBrowserNovelProgress,
   saveBrowserNovelProgress,
+  browserNovelHistory,
+  removeBrowserNovelHistory,
 } from "./novels";
 import {
   type AppInfo,
@@ -36,8 +38,10 @@ import {
   previewStreamOptions,
   previewMovieCollection,
   previewSaveProgress,
+  previewWatchedEpisodes,
   previewGetProgress,
   previewContinueWatching,
+  removePreviewHistory,
 } from "./catalogPreview";
 
 function unsupported(feature: string): never {
@@ -113,6 +117,16 @@ let browserSettings: AppSettings = {
 };
 
 export const browserPlatformAdapter: PlatformAdapter = {
+  async historyPage(filter, before, limit) {
+    const [watch, novel] = await Promise.all([
+      filter === "reading" ? [] : previewContinueWatching(limit, { before: before.watch }),
+      filter === "watching" ? [] : browserNovelHistory(before.novel, limit),
+    ]);
+    return { watch, manga: [], novel };
+  },
+  async removeHistory(kind, id, updatedAt) {
+    return kind === "novel" ? removeBrowserNovelHistory([updatedAt, id]) : removePreviewHistory(id, updatedAt);
+  },
   searchNovels: searchBrowserNovels,
   listNovels: listBrowserNovels,
   getNovel: getBrowserNovel,
@@ -250,6 +264,7 @@ export const browserPlatformAdapter: PlatformAdapter = {
       return previewGetProgress(id, episodeId);
     return null;
   },
+  watchedEpisodes: previewWatchedEpisodes,
   async listContinueWatching(limit) {
     if (hasLivePreview() || (await getPreviewCatalog()))
       return previewContinueWatching(limit);
