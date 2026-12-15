@@ -28,6 +28,7 @@ impl Database {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
+        catalog::register_functions(&conn)?;
         let schema_version = migrations::run_migrations(&mut conn)?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -39,6 +40,7 @@ impl Database {
 
     pub fn open_in_memory() -> CoreResult<Self> {
         let mut conn = Connection::open_in_memory()?;
+        catalog::register_functions(&conn)?;
         let schema_version = migrations::run_migrations(&mut conn)?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -165,7 +167,7 @@ mod tests {
 
         {
             let db = Database::open(&db_path).unwrap();
-            assert_eq!(db.schema_version(), 7);
+            assert_eq!(db.schema_version(), 8);
 
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
@@ -201,7 +203,7 @@ mod tests {
 
         // Reopen database to simulate app restart
         let db2 = Database::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version(), 7);
+        assert_eq!(db2.schema_version(), 8);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
         assert_eq!(loaded.sidebar_design, SidebarDesign::Rail);
