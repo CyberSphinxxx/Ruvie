@@ -1,3 +1,4 @@
+mod adblock;
 pub mod commands;
 pub mod media;
 mod player_extraction;
@@ -32,7 +33,7 @@ fn is_allowed_navigation(url: &url::Url, dev_origins: &[String], top_level_only:
         && url.port().is_none()
         && matches!(
             url.host_str(),
-            Some("vidsrc.sh" | "vidsrc.to" | "www.youtube-nocookie.com")
+            Some("vidsrc.sh" | "vidlink.pro" | "player.vidfast.vc" | "www.youtube-nocookie.com")
         )
     {
         return true;
@@ -241,13 +242,16 @@ pub fn run() {
             } else {
                 window_builder
             };
-            window_builder
+            let window = window_builder
                 .initialization_script_for_all_frames(player_extraction::OBSERVE_MEDIA)
+                .initialization_script_for_all_frames(include_str!("vidfast-controls.js"))
+                .initialization_script_for_all_frames(include_str!("trailer-quality.js"))
                 .on_navigation(move |url| {
                     is_allowed_navigation(url, &dev_origins, cfg!(target_os = "windows"))
                 })
                 .on_download(|_webview, _event| false)
                 .build()?;
+            adblock::install(&window)?;
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("ruvie-proxy", |ctx, request, responder| {
@@ -312,6 +316,16 @@ mod navigation_tests {
             &dev
         ));
 
+        let movie = "https://player.vidfast.vc/movie/771".parse().unwrap();
+        assert!(is_allowed_navigation(&movie, &dev, false));
+        assert!(!is_allowed_navigation(&movie, &dev, true));
+        assert!(!is_allowed_navigation(
+            &"https://player.vidfast.vc.example/movie/771"
+                .parse()
+                .unwrap(),
+            &dev,
+            false
+        ));
         // On macOS/Linux (top_level_only = false), allowlisted HTTPS embed origins are allowed,
         // while arbitrary hosts and plain HTTP embed hosts remain blocked.
         assert!(is_allowed_navigation(
@@ -320,7 +334,7 @@ mod navigation_tests {
             false
         ));
         assert!(is_allowed_navigation(
-            &"https://vidsrc.to/embed/tv/1399/1/1".parse().unwrap(),
+            &"https://vidlink.pro/tv/1399/1/1".parse().unwrap(),
             &dev,
             false
         ));

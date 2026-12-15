@@ -215,11 +215,16 @@ pub async fn player_picture_in_picture(
         .map_err(|_| CoreError::InvalidInput("Invalid player".into()))?;
     if window.label() != "main"
         || embed.scheme() != "https"
-        || !matches!(embed.host_str(), Some("vidsrc.sh" | "vidsrc.to"))
         || embed.port().is_some()
         || !embed.username().is_empty()
         || embed.password().is_some()
-        || !embed.path().starts_with("/embed/")
+        || !match embed.host_str() {
+            Some("vidsrc.sh") => embed.path().starts_with("/embed/"),
+            Some("vidlink.pro" | "player.vidfast.vc") => {
+                embed.path().starts_with("/movie/") || embed.path().starts_with("/tv/")
+            }
+            _ => false,
+        }
     {
         return Err(CoreError::InvalidInput("Invalid player".into()).into());
     }

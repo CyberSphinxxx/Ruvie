@@ -1,0 +1,94 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import script from '../../../src-tauri/src/vidfast-controls.js?raw';
+
+afterEach(() => document.body.replaceChildren());
+
+function movie(url = 'https://player.vidfast.vc/movie/771?server=Bravo', nested = false) {
+  const iframe = document.createElement('iframe');
+  document.body.append(iframe);
+  const frame = iframe.contentWindow!;
+  const doc = frame.document;
+  doc.body.innerHTML = `
+    <div class="vf-player">
+      <video></video>
+      <div class="vf-controls">
+        <button class="vf-play-button"><svg><path /></svg></button>
+        <button class="vf-settings-button"><svg></svg><span class="quality">Quality</span></button>
+        <button class="sound"><input type="range"></button>
+        <button class="vf-button pip"><svg></svg></button>
+        <button class="fullscreen"><svg></svg></button>
+      </div>
+    </div>`;
+  const run = new Function('window', 'document', 'location', 'Element', script);
+  const realm = frame as Window & typeof globalThis;
+  run(nested ? { top: window, parent: frame } : frame, doc, new URL(url), realm.Element);
+  const get = (selector: string) => doc.querySelector<HTMLElement>(selector)!;
+  const click = (selector: string, init: MouseEventInit = {}) => {
+    get(selector).dispatchEvent(new realm.MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1, ...init,
+    }));
+  };
+  return { doc, get, click };
+}
+
+it('activates playback and settings once when pointer clicks are intercepted', () => {
+  const { doc, get, click } = movie();
+  doc.addEventListener('click', event => {
+    if (event.detail > 0) event.stopImmediatePropagation();
+  }, true);
+  const video = get('video') as HTMLVideoElement;
+  video.pause = vi.fn();
+  video.play = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(video, 'paused', { configurable: true, value: false });
+  click('.vf-play-button svg');
+  expect(video.pause).toHaveBeenCalledOnce();
+  Object.defineProperty(video, 'paused', { value: true });
+  click('.vf-play-button');
+  expect(video.play).toHaveBeenCalledOnce();
+  for (const selector of ['.vf-settings-button', '.pip']) {
+    const action = vi.fn();
+    get(selector).onclick = action;
+    click(selector + ' svg');
+    expect(action).toHaveBeenCalledTimes(1);
+    get(selector).click();
+    expect(action).toHaveBeenCalledTimes(2);
+  }
+  const choose = vi.fn();
+  get('.quality').onclick = choose;
+  click('.quality', { clientY: 40 });
+  expect(choose).toHaveBeenCalledOnce();
+});
+
+it.each(['movie/771', 'tv/1434/1/1'])('toggles fullscreen on the whole player for %s', path => {
+  const { doc, get, click } = movie('https://player.vidfast.vc/' + path);
+  const player = get('.vf-player');
+  Object.defineProperty(doc, 'fullscreenEnabled', { value: true });
+  player.requestFullscreen = vi.fn().mockResolvedValue(undefined);
+  doc.exitFullscreen = vi.fn().mockResolvedValue(undefined);
+  const pip = vi.fn();
+  get('.pip').onclick = pip;
+  click('.pip');
+  expect(pip).toHaveBeenCalledOnce();
+  expect(player.requestFullscreen).not.toHaveBeenCalled();
+  click('.fullscreen svg');
+  expect(player.requestFullscreen).toHaveBeenCalledOnce();
+  Object.defineProperty(doc, 'fullscreenElement', { value: player });
+  click('.fullscreen');
+  expect(doc.exitFullscreen).toHaveBeenCalledOnce();
+});
+
+it('leaves the volume slider, picture, modified clicks and other frames alone', () => {
+  const { get, click } = movie();
+  for (const selector of ['input', 'video', '.vf-play-button']) {
+    const received = vi.fn();
+    get(selector).addEventListener('click', received);
+    click(selector, { ctrlKey: selector === '.vf-play-button' });
+    expect(received).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: 1 }));
+  }
+  for (const other of [movie('https://example.org/movie/771'), movie('https://player.vidfast.vc/'), movie(undefined, true)]) {
+    const received = vi.fn();
+    other.get('button').onclick = received;
+    other.click('button');
+    expect(received).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: 1 }));
+  }
+});

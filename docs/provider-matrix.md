@@ -20,7 +20,7 @@
 
 ## 3. Online playback and reading adapters
 
-VidSrc is supported as a user-initiated movie/TV embed at `https://vidsrc.sh`, with `https://vidsrc.to` as a manual alternate. The active player may queue its exposed direct video or clear HLS source. Main-server progress is accepted only after exact sender/origin/title/episode validation. See [streaming research](streaming-research.md) and [player downloads](player-downloads.md).
+Catalog movies and series open on VidFast at `https://player.vidfast.vc`. Numeric movie and TV IDs support automatic startup recovery across five VidFast servers, VidLink at `https://vidlink.pro` and VidSrc at `https://vidsrc.sh`. Manually entered IDs start on VidSrc. Progress is accepted only after exact sender/origin/title/episode validation. The active player may queue its exposed direct video or clear HLS source. See [player recovery](player-recovery.md), [streaming research](streaming-research.md), and [player downloads](player-downloads.md).
 
 | Adapter | Online content | Offline behavior |
 | --- | --- | --- |
