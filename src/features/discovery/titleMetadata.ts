@@ -1,25 +1,25 @@
 import { loadTitle } from "../../lib/titleCache";
 import { canPersist, readPublic, savePublic } from "../../lib/launchCache";
 import { isIncognito } from "../../lib/privacy";
-import { getPlatform, type MediaItem } from "../../platform";
+import { getPlatform, type MediaItem, type MetadataRequest } from "../../platform";
 import { animeQuery } from "./anilist";
 
-export const CATALOG_URL = "https://ruvie-catalog.vercel.app/3";
+let requestCount = 0;
+export function titleRequestCount() { return requestCount; }
 const cache = new Map<string, { at: number; request: Promise<unknown> }>();
-export function publicMetadata<T>(path: string): Promise<T> {
+export function publicMetadata<T>(input: MetadataRequest): Promise<T> {
+  const path = JSON.stringify(input);
   const saved = cache.get(path);
   if (saved && Date.now() - saved.at < 300000) return saved.request as Promise<T>;
-  const request = fetch(CATALOG_URL + path, { signal: AbortSignal.timeout(15000) }).then(async (response) => {
-    if (!response.ok) throw new Error("Title information is temporarily unavailable. Try again.");
-    return response.json() as Promise<T>;
-  });
+  requestCount++;
+  const request = getPlatform().catalogMetadata(input) as Promise<T>;
   cache.set(path, { at: Date.now(), request });
   if (cache.size > 200) cache.delete(cache.keys().next().value!);
   void request.catch(() => { if (cache.get(path)?.request === request) cache.delete(path); });
   return request;
 }
 interface Match { id: number; name?: string; title?: string; first_air_date?: string; release_date?: string; }
-export async function metadataIdentity(item: MediaItem) {
+export async function metadataIdentity(item: MediaItem): Promise<{ type: "movie" | "tv"; id: string } | null> {
   const type = item.kind === "movie" ? "movie" : "tv";
   const publicId = /^tmdb:(?:movie|series|anime):(\d+)$/.exec(item.id)?.[1];
   if (publicId) return { type, id: publicId };
@@ -32,7 +32,8 @@ export async function metadataIdentity(item: MediaItem) {
     if (id && /^\d+$/.test(id)) return { type, id };
   }
   // Decoration may match a title; playback and season identity always stay in the native catalog.
-  const results = await publicMetadata<{ results: Match[] }>(`/search/${type}?query=${encodeURIComponent(item.title)}&include_adult=false`);
+  if (item.origin !== "anilist" && item.origin !== "tmdb") return null;
+  const results = await publicMetadata<{ results: Match[] }>({ op: "search", kind: type, query: item.title });
   const normalize = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const match = results.results.find((result) =>
     [item.title, item.originalTitle].filter(Boolean).some((title) => normalize(title!) === normalize(result.title ?? result.name ?? "")) &&
@@ -42,7 +43,17 @@ export async function metadataIdentity(item: MediaItem) {
 export interface TitlePresentation { logo: string | null; backdrop: string | null; score?: number; seasons?: number; episodes?: number; }
 const day = 86400000;
 const publicLogo = /^https:\/\/image\.tmdb\.org\/t\/p\/w500\/[\w.-]+\.(?:png|webp|jpg)$/i;
+const publicBackdrop = /^https:\/\/image\.tmdb\.org\/t\/p\/original\/[\w.-]+\.(?:png|webp|jpg)$/i;
 const storedLogo = /^data:image\/(?:png|jpeg|webp);base64,/;
+
+// The public feed has no logo field. Keep its verified backdrop or score
+// for one day so a fresh launch can still render the same title offline.
+function reusableFacts(item: MediaItem, value: TitlePresentation) {
+  return item.origin === "tmdb" && (item.kind === "movie" || item.kind === "series") &&
+    value.logo === null && (value.backdrop === null || publicBackdrop.test(value.backdrop)) &&
+    (value.score == null || (Number.isFinite(value.score) && value.score >= 0 && value.score <= 10)) &&
+    Boolean(value.backdrop || value.score != null);
+}
 
 // Keep a small logo's bytes with its facts. Posters and large backdrops use
 // the WebView HTTP cache, without a second copy in IndexedDB.
@@ -75,11 +86,13 @@ async function resolvePresentation(item: MediaItem, generation: number): Promise
   const identity = await metadataIdentity(item);
   if (generation !== epoch) throw new Error("Presentation scope changed");
   if (!identity) return { logo: null, backdrop: null, ...animeFacts };
-  const images = await publicMetadata<{ logos?: { file_path: string; iso_639_1: string | null; vote_average?: number }[]; backdrops?: { file_path: string }[] }>(`/${identity.type}/${identity.id}/images?include_image_language=en,ja,null`);
+  const title = { op: "title", kind: identity.type, id: identity.id } as const;
+  type Facts = { vote_average?: number; number_of_seasons?: number; number_of_episodes?: number };
+  const images = await publicMetadata<{ logos?: { file_path: string; iso_639_1: string | null; vote_average?: number }[]; backdrops?: { file_path: string }[]; facts?: Facts }>({ ...title, panel: "images" });
   const logo = [...(images.logos ?? [])].sort((a, b) =>
     Number(b.iso_639_1 === "en") - Number(a.iso_639_1 === "en") || (b.vote_average ?? 0) - (a.vote_average ?? 0))[0];
   if (generation !== epoch) throw new Error("Presentation scope changed");
-  const facts = item.kind === "anime" ? null : await publicMetadata<{ vote_average?: number; number_of_seasons?: number; number_of_episodes?: number }>(`/${identity.type}/${identity.id}?language=en-US`).catch(() => null);
+  const facts = item.kind === "anime" ? null : images.facts ?? await publicMetadata<Facts>({ ...title, panel: "facts" }).catch(() => null);
   return { score: item.kind === "anime" ? animeFacts.score : facts?.vote_average, seasons: item.kind === "series" ? facts?.number_of_seasons : undefined, episodes: item.kind === "anime" ? animeFacts.episodes : undefined, logo: logo ? `https://image.tmdb.org/t/p/w500${logo.file_path}` : null,
     backdrop: images.backdrops?.[0] ? `https://image.tmdb.org/t/p/original${images.backdrops[0].file_path}` : null };
 }
@@ -115,7 +128,9 @@ export function titlePresentation(item: MediaItem): Promise<TitlePresentation> {
     if (persist && !known) {
       const saved = await readPublic<TitlePresentation>("titles", key, 7 * day);
       if (generation !== epoch) throw new Error("Presentation scope changed");
-      if (saved?.value?.logo && (publicLogo.test(saved.value.logo) || storedLogo.test(saved.value.logo))) {
+      if (saved?.value && (saved.value.logo
+        ? publicLogo.test(saved.value.logo) || storedLogo.test(saved.value.logo)
+        : Date.now() - saved.saved < day && reusableFacts(item, saved.value))) {
         restoredAt = saved.saved;
         return saved.value;
       }
@@ -138,7 +153,9 @@ export function titlePresentation(item: MediaItem): Promise<TitlePresentation> {
     if (presentations.get(key) === record) {
       record.value = value;
       record.expires = decodeFailed ? Date.now() + 60000 : (restoredAt || Date.now()) + (value.logo ? 7 * day : day);
-      if (persist && !restoredAt && value.logo) void savePublic("titles", key, value);
+      if (persist && !restoredAt && !decodeFailed && (value.logo || reusableFacts(item, value))) {
+        void savePublic("titles", key, value);
+      }
     }
     return value;
   }).catch(error => { record.expires = Date.now() + 60000; record.error = error; throw error; }).finally(() => { record.request = undefined; });
