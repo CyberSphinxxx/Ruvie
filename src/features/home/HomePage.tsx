@@ -1,16 +1,18 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { homeReady } from "../../app/launch";
 import { Link } from "react-router-dom";
-import { Bookmark, SlidersHorizontal } from "lucide-react";
-import { getPlatform } from "../../platform";
+import { Bookmark, Compass, SlidersHorizontal } from "lucide-react";
+import { getPlatform, type MediaItem } from "../../platform";
 import { useIncognito } from "../../lib/privacy";
 import { saveOnlineReadProgress } from "../content/online";
 import { HomeCustomizer } from "./HomeCustomizer";
 import {
-  HomeActivityActions, HomeContinue, HomeEmpty, HomeFeature, HomeStart,
+  HomeContinue, HomeContinueFilters, HomeDiscoveryFeature, HomeEmpty, HomeFeature, HomeStart,
   HomeNext, HomeOffline, HomeTitleShelf, type HomeNextItem,
 } from "./HomeSections";
 import {
-  byRecency, chooseFeature, kindLabel, mangaActivity, matchesContinue, mediaTitle, novelActivity,
+  byRecency, chooseFeature, continuingTitles, HIDDEN_PROGRESS_KEY, readHiddenProgress,
+  kindLabel, mangaActivity, matchesContinue, mediaTitle, novelActivity,
   novelTitle, offlineTitles, progressMode, uniqueTitles, watchActivity,
   type HomeActivity, type HomeTitle,
 } from "./homeActivity";
@@ -19,23 +21,13 @@ import {
   isReadingKind, readHomePreferences,
   type ContinueFilter, type HomePreferences, type HomeSectionId,
 } from "./homePreferences";
+import { PopularCatalogs } from "../discovery/PopularCatalogs";
 import { useHomeData } from "./useHomeData";
-
-const HIDDEN_PROGRESS_KEY = "ruvie.home.hidden-progress";
-type HiddenProgress = Record<string, string>;
-function readHiddenProgress(): HiddenProgress {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(HIDDEN_PROGRESS_KEY) ?? "{}");
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      return Object.fromEntries(Object.entries(saved).filter(([, updated]) => typeof updated === "string"));
-    }
-  } catch { /* Continue is usable when local storage is unavailable. */ }
-  return {};
-}
+import { usePageToast } from "../../components/RuiToast";
 
 const shelfLinks = { favorites: "/library", recent: "/library", watchlist: "/library", reading: "/novels?view=library", completed: "/library" } as const;
 const emptyText = {
-  featured: "Start watching or reading to feature an unfinished title.",
+  featured: "Save a title or start watching or reading to feature it here.",
   next: "New episodes, chapters, and saved titles can appear here.",
   continue: "Start watching or reading to pick up where you left off.",
   offline: "Downloaded and local titles will appear here.",
@@ -59,8 +51,8 @@ export function HomePage() {
   const [draftFailed, setDraftFailed] = useState(false);
   const [filter, setFilter] = useState<ContinueFilter | null>(null);
   const [hidden, setHidden] = useState(readHiddenProgress);
-  const [actionItem, setActionItem] = useState<HomeActivity | null>(null);
-  const [notice, setNotice] = useState("");
+  const [popularMovies, setPopularMovies] = useState<MediaItem[]>();
+  const [notice, setNotice] = usePageToast();
   const config = draft ?? savedConfig;
   const activeFilter = draft ? config.continueFilter : (filter ?? config.continueFilter);
   const localMedia = useMemo(() => new Map([
@@ -72,14 +64,11 @@ export function HomePage() {
 
   const activity = useMemo(() => {
     const cachedPaths = new Set(chapters.map(({ path }) => path));
-    const all = byRecency([
+    return continuingTitles([
       ...local.watch.map((item) => watchActivity(item, localMedia.get(item.progress.mediaItemId))),
       ...local.manga.map((item) => mangaActivity(item, cachedPaths, localMedia.get(item.progress.mediaItemId))),
       ...local.novels.map((session) => novelActivity(session, cachedPaths)),
-    ], (entry) => entry.updatedAt);
-    const established = new Set(all.filter((entry) => entry.meaningful || entry.completed).map(({ id }) => id));
-    return uniqueTitles(all.filter((entry) => entry.meaningful || entry.completed || !established.has(entry.id)))
-      .filter((entry) => !entry.completed && !(hidden[entry.unitId] && Date.parse(hidden[entry.unitId]) >= Date.parse(entry.updatedAt)));
+    ], hidden);
   }, [chapters, hidden, local.manga, local.novels, local.watch, localMedia]);
 
   const accessibleActivity = activity.filter((item) => !offline || item.offline).map((item) =>
@@ -191,17 +180,16 @@ export function HomePage() {
       setDraftFailed(true);
     }
   };
-  const hideProgress = (item: HomeActivity, message: string) => {
+  const hideProgress = (item: HomeActivity, message: string, kind: "hidden" | "complete") => {
     const next = Object.fromEntries(Object.entries({ ...hidden, [item.unitId]: item.updatedAt })
       .sort((a, b) => Date.parse(b[1]) - Date.parse(a[1])).slice(0, 200));
     setHidden(next);
     try {
       localStorage.setItem(HIDDEN_PROGRESS_KEY, JSON.stringify(next));
-      setNotice(message);
+      setNotice(message, kind);
     } catch {
-      setNotice(message + " Home could not save this change for the next session.");
+      setNotice(message + " I couldn’t save this change for next time.", "error");
     }
-    setActionItem(null);
   };
   const completeProgress = async (entry: HomeActivity) => {
     const { source } = entry;
@@ -214,26 +202,60 @@ export function HomePage() {
       if (source.item.preferredSourceId?.startsWith("online:")) await saveOnlineReadProgress(params);
       else await platform.saveReadProgress(params);
     }
-    hideProgress(entry, source.type === "watch" ? "Marked as watched." : "Marked as read.");
+    hideProgress(entry, source.type === "watch" ? "I marked it as watched." : "I marked it as read.", "complete");
     refresh();
   };
 
+  const progressActions = {
+    onHide: (item: HomeActivity) => hideProgress(item, "I hid it from Continue.", "hidden"),
+    onComplete: incognito ? undefined : completeProgress,
+  };
+  const pageActions = (
+    <div className="home-page-actions">
+      <Link to="/library" className="btn" aria-label="Library" title="Library"><Bookmark size={16} aria-hidden="true" /><span>Library</span></Link>
+      <button type="button" className="btn" aria-label="Customize Home" title="Customize Home" onClick={() => { setDraftFailed(false); setDraft(savedConfig); }}>
+        <SlidersHorizontal size={16} aria-hidden="true" /><span>Customize</span>
+      </button>
+    </div>
+  );
+
+  const hasPersonalData = Boolean(activity.length || savedIds.size || recent.length || availableOffline.length);
+  const discovery = !loading && !offline && !error && !hasPersonalData;
+  const featureItems = featured
+    ? [featured, ...available].slice(0, 5)
+    : uniqueTitles(recent).filter(item => !activeIds.has(item.id)).slice(0, 5).map(keepOfflineArt);
+  const firstTitle = discovery ? popularMovies?.[0]?.id : featureItems[0]?.id;
+  const waiting = loading || (discovery && !popularMovies);
+  useEffect(() => {
+    if (!waiting) return homeReady();
+  }, [waiting, firstTitle]);
   const sections: { id: HomeSectionId; content: ReactNode }[] = [];
+  const continueHeading = <>
+    <h2>Continue</h2>
+    <HomeContinueFilters filter={activeFilter} onFilter={next => draft ? setDraft({ ...draft, continueFilter: next }) : setFilter(next)} />
+  </>;
+  let actionsInContinue = false;
   for (const id of order) {
     if (!enabled(id)) continue;
     let content: ReactNode;
     switch (id) {
       case "featured":
-        content = featured && <HomeFeature item={featured} platform={platform} offline={offline} onActions={() => setActionItem(featured)} />;
+        if (discovery) content = <HomeDiscoveryFeature items={popularMovies} />;
+        else if (loading || featureItems.length) {
+          content = <HomeFeature key={featured ? "resume" : "library"} items={featureItems} platform={platform} offline={offline} actions={progressActions} loading={loading} />;
+        }
         break;
       case "next":
         content = nextItems.length > 0 && <HomeNext items={nextItems} />;
         break;
       case "continue":
+        actionsInContinue = inContinue.length > 0 && sections.every(section => section.id === "featured");
         content = inContinue.length > 0 && <HomeContinue
           items={inContinue.filter((item) => matchesContinue(item, activeFilter))}
-          filter={activeFilter} onFilter={(next) => draft ? setDraft({ ...draft, continueFilter: next }) : setFilter(next)} onActions={setActionItem}
-        />;
+          filter={activeFilter} actions={progressActions}
+        >
+          {!actionsInContinue && <div className="home-browse-toolbar home-section-heading">{continueHeading}</div>}
+        </HomeContinue>;
         break;
       case "offline": {
         const items = availableOffline.slice(0, 9).map((item) => offline ? { ...item, cover: cachedArtwork(item.cover) } : item);
@@ -256,40 +278,31 @@ export function HomePage() {
     else if (!config.hideEmpty && !loading && emptyText[id]) sections.push({ id, content: <HomeEmpty title={HOME_SECTIONS[id].label}>{emptyText[id]}</HomeEmpty> });
   }
 
-  const hasPersonalData = Boolean(activity.length || savedIds.size || recent.length || availableOffline.length);
-  const pairedAt = featured && nextItems.length ? sections.findIndex(({ id }, index) =>
-    id === "featured" && sections[index + 1]?.id === "next",
-  ) : -1;
+  const topFeature = sections[0]?.id === "featured" ? sections.shift() : undefined;
+  const renderSection = ({ id, content }: (typeof sections)[number]) => (
+    <div className={`home-section-slot${id === "featured" ? " home-feature-slot" : ""}`} key={id}>{content}</div>
+  );
 
   return (
-    <div className="home-dashboard" data-density={config.density}>
-      <header className="home-page-header">
-        <h1>Home</h1>
-        <div className="home-page-actions">
-          <Link to="/library" className="home-quiet-action"><Bookmark size={16} aria-hidden="true" />Library</Link>
-          <button type="button" className="home-quiet-action" onClick={() => { setDraftFailed(false); setDraft(savedConfig); }}>
-            <SlidersHorizontal size={16} aria-hidden="true" />Customize <span className="sr-only">Home</span>
-          </button>
-        </div>
-      </header>
-      {notice && <p className="sr-only" role="status">{notice}</p>}
+    <div className="home-dashboard media-browse-layout" data-density={config.density}>
+      <h1 className="sr-only">Home</h1>
+      {notice}
       {error && <div className="home-load-error" role="status">
         <span>Some of your library or progress couldn’t load.</span>
         <button className="home-quiet-action" type="button" onClick={refresh}>Retry</button>
       </div>}
-      {loading ? <div className="home-loading" role="status" aria-label="Loading Home"><span /><span /></div> :
-        sections.length ? sections.map(({ id, content }, index) => {
-          if (pairedAt >= 0 && index === pairedAt + 1) return null;
-          return index === pairedAt
-            ? <div className="home-feature-row" key={id}>{content}{sections[index + 1].content}</div>
-            : <div className="home-section-slot" key={id}>{content}</div>;
-        }) : !error && <HomeStart offline={offline} hasPersonalData={hasPersonalData} />}
+      {topFeature && renderSection(topFeature)}
+      <div className={actionsInContinue ? "home-browse-toolbar home-continue-toolbar" : "home-browse-toolbar"}>
+        {actionsInContinue ? continueHeading : !offline && <Link to="/explore" className="btn"><Compass size={16} aria-hidden="true" />Explore</Link>}
+        {pageActions}
+      </div>
+      {sections.map(renderSection)}
+      {!topFeature && !sections.length && (loading
+        ? <div className="home-loading" role="status" aria-label="Loading Home"><span /><span /></div>
+        : !error && hasPersonalData && <HomeStart offline={offline} hasPersonalData />)}
+      {!loading && !error && !hasPersonalData && (!discovery || !enabled("featured")) && <HomeStart offline={offline} hasPersonalData={false} />}
+      {discovery && <div className="home-section-slot"><PopularCatalogs onMovies={setPopularMovies} /></div>}
       {draft && <HomeCustomizer config={draft} order={order} onChange={setDraft} onSave={saveConfig} onDismiss={() => setDraft(null)} storageError={draftFailed} />}
-      {actionItem && <HomeActivityActions item={actionItem} platform={platform} offline={offline}
-        saved={savedIds.has(actionItem.id)} onClose={() => setActionItem(null)}
-        onHide={() => hideProgress(actionItem, "Hidden from Continue.")}
-        onComplete={!incognito && actionItem.source.type !== "novel" ? () => completeProgress(actionItem) : undefined}
-      />}
     </div>
   );
 }

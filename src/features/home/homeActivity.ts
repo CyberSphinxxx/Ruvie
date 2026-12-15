@@ -112,6 +112,27 @@ export function uniqueTitles<T extends { id: string }>(items: T[]): T[] {
   return items.filter(({ id }) => !seen.has(id) && seen.add(id));
 }
 
+export const HIDDEN_PROGRESS_KEY = "ruvie.home.hidden-progress";
+type HiddenProgress = Record<string, string>;
+export function readHiddenProgress(): HiddenProgress {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(HIDDEN_PROGRESS_KEY) ?? "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      return Object.fromEntries(Object.entries(saved).filter(([, updated]) => typeof updated === "string"));
+    }
+  } catch { /* Continue is usable when local storage is unavailable. */ }
+  return {};
+}
+
+// Choose the current episode before filtering. Finishing or hiding it must
+// not bring back an older episode of the same title.
+export function continuingTitles(items: HomeActivity[], hidden: HiddenProgress) {
+  const recent = byRecency(items, item => item.updatedAt);
+  const established = new Set(recent.filter(item => item.meaningful || item.completed).map(item => item.id));
+  return uniqueTitles(recent.filter(item => item.meaningful || item.completed || !established.has(item.id)))
+    .filter(item => !item.completed && !(hidden[item.unitId] && Date.parse(hidden[item.unitId]) >= Date.parse(item.updatedAt)));
+}
+
 export function progressMode(items: HomeActivity[]) {
   if (!items.length) return "new";
   const latest = Date.parse(items[0].updatedAt);

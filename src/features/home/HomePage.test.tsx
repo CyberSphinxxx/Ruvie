@@ -144,14 +144,111 @@ function openHome(overrides: Partial<PlatformAdapter> = {}) {
 }
 
 describe('adaptive Home', () => {
-  it('shows a personal empty state and only queries the local catalog', async () => {
+  it('keeps only progress actions in the spotlight menu and returns focus on Escape', async () => {
+    const user = userEvent.setup();
+    const saveWatchProgress = vi.fn().mockResolvedValue({});
+    openHome({ listContinueWatching: vi.fn().mockResolvedValue([movie]), saveWatchProgress });
+    const stage = await screen.findByRole('region', { name: 'Continue your story' });
+    const options = within(stage).getByRole('button', { name: 'Progress options for Midnight Train' });
+    await user.click(options);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Mark as watched', 'Hide from Continue']);
+    expect(screen.getByRole('menuitem', { name: 'Mark as watched' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: 'Hide from Continue' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(options).toHaveFocus();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await user.click(options);
+    await user.click(screen.getByRole('menuitem', { name: 'Mark as watched' }));
+    expect(saveWatchProgress).toHaveBeenCalledWith(expect.objectContaining({ mediaItemId: title.id, completed: true }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it('keeps Details available on Continue cards and hides a title without marking it watched', async () => {
+    const user = userEvent.setup();
+    const saveWatchProgress = vi.fn();
+    openHome({ listContinueWatching: vi.fn().mockResolvedValue([movie]), saveWatchProgress,
+      listNovels: vi.fn().mockResolvedValue([book]), listNovelProgress: vi.fn().mockResolvedValue([position]) });
+    await user.click(await screen.findByRole('button', { name: 'Progress options for Midnight Train' }));
+    expect(screen.getByRole('menuitem', { name: 'Details' })).toBeVisible();
+    await user.click(screen.getByRole('menuitem', { name: 'Hide from Continue' }));
+    expect(screen.queryByRole('link', { name: 'Resume Midnight Train' })).not.toBeInTheDocument();
+    expect(saveWatchProgress).not.toHaveBeenCalled();
+  });
+
+  it('places the controls once with Continue before Up next as activity loads', async () => {
+    let finish!: (items: ContinueWatchingItem[]) => void;
+    const pending = new Promise<ContinueWatchingItem[]>(resolve => { finish = resolve; });
+    openHome({
+      listContinueWatching: vi.fn().mockReturnValue(pending),
+      listNovels: vi.fn().mockResolvedValue([book]),
+      listNovelProgress: vi.fn().mockResolvedValue([position]),
+      listLibraryEntries: vi.fn().mockResolvedValue([{
+        entry: { mediaItemId: 'saved', status: 'planned', addedAt: updatedAt, updatedAt },
+        item: { ...title, id: 'saved', title: 'Tomorrow', hasOfflineCopy: false },
+      }]),
+    });
+    const customize = screen.getByRole('button', { name: 'Customize Home' });
+    customize.focus();
+    finish([movie]);
+    const heading = await screen.findByRole('heading', { name: 'Continue' });
+    expect(customize).toHaveFocus();
+    expect(heading.parentElement).toContainElement(customize);
+    expect(heading).toAppearBefore(screen.getByRole('heading', { name: 'Up next' }));
+  });
+
+  it('features a saved title without inventing progress or showing empty filters', async () => {
+    openHome({
+      listLibraryEntries: vi.fn().mockResolvedValue([{
+        entry: { mediaItemId: title.id, status: 'planned', addedAt: updatedAt, updatedAt },
+        item: title,
+      }]),
+    });
+    const stage = await screen.findByRole('region', { name: 'From your library' });
+    expect(within(stage).getByRole('heading', { name: title.title })).toBeVisible();
+    expect(within(stage).getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/details/movie');
+    expect(within(stage).queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Continue filter' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Customize Home' })).toHaveLength(1);
+  });
+
+  it('shares the Popular movies request with the spotlight for a new online library', async () => {
+    const browseCatalog = vi.fn().mockImplementation(async ({ kind }, provider) =>
+      result(provider === 'tmdb' && kind === 'movie' ? [title] : []));
+    openHome({ browseCatalog });
+    const heading = await screen.findByRole('heading', { level: 2, name: title.title });
+    expect(heading.closest('.spotlight')).toHaveAttribute('aria-label', 'Featured movies');
+    expect(screen.queryByRole('heading', { name: 'Your Home is empty' })).not.toBeInTheDocument();
+    expect(browseCatalog.mock.calls.filter(([query, provider]) => query.kind === 'movie' && provider === 'tmdb')).toHaveLength(1);
+  });
+
+  it('restores the movie spotlight when the popular shelf succeeds on retry', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    openHome({
+      browseCatalog: vi.fn().mockImplementation(async ({ kind }, provider) => {
+        if (provider !== 'tmdb' || kind !== 'movie') return result();
+        if (++attempts === 1) throw new Error('Unavailable');
+        return result([title]);
+      }),
+    });
+    expect(await screen.findByRole('heading', { name: 'Your Home is empty' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('region', { name: 'Featured movies' })).toBeVisible();
+    expect(attempts).toBe(2);
+  });
+
+  it('shows a personal empty state with library and discovery actions', async () => {
     const browseCatalog = vi.fn().mockResolvedValue(result());
     openHome({ browseCatalog });
     expect(await screen.findByRole('heading', { name: 'Your Home is empty' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Open Library' })).toHaveAttribute('href', '/library');
-    expect(screen.queryByRole('heading', { name: /popular|browse categories/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Explore stories' })).toHaveAttribute('href', '/explore');
+    expect(screen.getByRole('heading', { name: 'Popular movies' })).toBeInTheDocument();
     expect(browseCatalog).toHaveBeenCalled();
-    expect(browseCatalog.mock.calls.every(([, provider]) => provider === 'local')).toBe(true);
+    expect(browseCatalog.mock.calls.some(([, provider]) => provider === 'local')).toBe(true);
     expect(screen.queryByRole('heading', { name: 'Continue' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Resume' })).not.toBeInTheDocument();
   });
@@ -173,6 +270,28 @@ describe('adaptive Home', () => {
     expect(screen.queryByRole('link', { name: 'Resume Midnight Train' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Watching' }));
     expect(screen.getByRole('link', { name: 'Resume Midnight Train' })).toBeVisible();
+  });
+
+  it('cycles personal resume targets without mixing titles and keeps shared controls outside the stage', async () => {
+    const user = userEvent.setup();
+    openHome({
+      listContinueWatching: vi.fn().mockResolvedValue([movie]),
+      listNovels: vi.fn().mockResolvedValue([book]),
+      listNovelProgress: vi.fn().mockResolvedValue([position]),
+      browseCatalog: vi.fn().mockImplementation(async (_, provider) => result(provider === 'local' ? [title] : [])),
+    });
+    const heading = await screen.findByRole('heading', { name: book.title });
+    const stage = heading.closest('.spotlight')!;
+    expect(within(stage as HTMLElement).getByRole('link', { name: 'Continue reading' })).toHaveAttribute('href', '/novels/read/book');
+    const filters = screen.getByRole('group', { name: 'Continue filter' });
+    expect(stage.contains(filters)).toBe(false);
+    expect(filters.parentElement).toContainElement(screen.getByRole('button', { name: 'Customize Home' }));
+    await user.click(screen.getByRole('button', { name: 'Next featured title' }));
+    expect(within(stage as HTMLElement).getByRole('heading', { name: title.title })).toBeVisible();
+    expect(within(stage as HTMLElement).getByRole('link', { name: 'Resume' })).toHaveAttribute('href', '/player/local-movie');
+    expect(within(stage as HTMLElement).queryByRole('link', { name: 'Continue reading' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Previous featured title' }));
+    expect(within(stage as HTMLElement).getByRole('link', { name: 'Continue reading' })).toHaveAttribute('href', '/novels/read/book');
   });
 
   it('shows a novel on its own and offers its real reader route', async () => {

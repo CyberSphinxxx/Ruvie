@@ -1,3 +1,9 @@
+import { usePageState } from "../../lib/usePageState";
+import { downloadedMangaIds } from "../content/online";
+import { DisplayPicker, type DisplayMode } from "../../components/DisplayPicker";
+import { resources } from "../../lib/resources";
+import { useDetailOrigin } from "../../lib/useDetailOrigin";
+import { libraryTitles, useLibraryWatching } from "./useLibraryWatching";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -7,18 +13,18 @@ import {
   Edit3,
   Heart,
   ListPlus,
+  Play,
   Trash2,
   Search,
-  LayoutGrid,
-  List,
+  Bell,
+  FolderDown,
   X,
 } from "lucide-react";
 import { ICON_STROKE } from "../../components/Icons";
 import { MediaCard } from "../../components/MediaCard";
 import { Select } from "../../components/Select";
 import { Rui } from "../../components/Rui";
-import { Artwork } from "../../components/Artwork";
-import { LIBRARY_CHANGE, type LibraryChange } from "../../lib/libraryEvents";
+import { LIBRARY_CHANGE, useLibraryRestoreVersion, type LibraryChange } from "../../lib/libraryEvents";
 import {
   formatLibraryStatus,
   formatMediaKind,
@@ -47,15 +53,22 @@ const TABS: Array<{ id: LibraryTab; label: string }> = [
   { id: "playlists", label: "Playlists" },
 ];
 
-export const LibraryPage: React.FC = () => {
+export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
+  downloadedOnly?: boolean;
+  onClearDownloadFilter?: () => void;
+}) {
   const platform = getPlatform();
-  const [activeTab, setActiveTab] = useState<LibraryTab>("all");
-  const [entries, setEntries] = useState<LibraryEntryWithMedia[]>([]);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
-    null,
+  const restoreVersion = useLibraryRestoreVersion();
+  const { watching, failed: progressFailed, retry: retryProgress } = useLibraryWatching(platform, restoreVersion);
+  const origin = useDetailOrigin();
+  const [activeTab, setActiveTab] = usePageState<LibraryTab>(platform, "library-tab", "all");
+  const [entries, setEntries] = useState<LibraryEntryWithMedia[]>(() => resources(platform).snapshot<LibraryEntryWithMedia[]>("library") ?? []);
+  const [playlists, setPlaylists] = useState<Playlist[]>(() => resources(platform).snapshot<Playlist[]>("playlists") ?? []);
+  const [selectedPlaylistId, setSelectedPlaylistId] = usePageState<string | null>(
+    platform, "library-playlist", null,
   );
   const [playlistItems, setPlaylistItems] = useState<PlaylistItem[]>([]);
+  const [offlineManga, setOfflineManga] = useState<Set<string>>(new Set());
 
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -66,20 +79,23 @@ export const LibraryPage: React.FC = () => {
   const playlistMutatingRef = useRef(false);
   const selectedPlaylistIdRef = useRef<string | null>(selectedPlaylistId);
   selectedPlaylistIdRef.current = selectedPlaylistId;
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [format, setFormat] = useState<MediaKind | "all">("all");
-  const [sort, setSort] = useState("recent");
-  const [display, setDisplay] = useState<"grid" | "list">("grid");
+  const [loading, setLoading] = useState(!resources(platform).snapshot("library"));
+  const [query, setQuery] = usePageState(platform, "library-query", "");
+  const [format, setFormat] = usePageState<MediaKind | "all">(platform, "library-format", "all");
+  const [sort, setSort] = usePageState(platform, "library-sort", "recent");
+  const [display, setDisplay] = usePageState<DisplayMode>(platform, "library-display", "grid");
 
+  const libraryVersion = useRef(0);
   const loadLibrary = useCallback(
     async (preferredPlaylistId?: string) => {
+      const version = ++libraryVersion.current;
       setError(null);
       try {
         const [allEntries, pls] = await Promise.all([
-          platform.listLibraryEntries(),
-          platform.listPlaylists(),
+          resources(platform).load("library", () => platform.listLibraryEntries()),
+          resources(platform).load("playlists", () => platform.listPlaylists()),
         ]);
+        if (version !== libraryVersion.current) return;
         setEntries(allEntries);
         setPlaylists(pls);
         if (pls.length === 0) {
@@ -100,7 +116,7 @@ export const LibraryPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [platform],
+    [platform, setSelectedPlaylistId],
   );
 
   const loadSelectedPlaylist = useCallback(async () => {
@@ -127,22 +143,53 @@ export const LibraryPage: React.FC = () => {
   }, [platform, selectedPlaylistId]);
 
   useEffect(() => {
+    const requests = libraryVersion;
     void loadLibrary();
     const refresh = (event: Event) => {
       const change = (event as CustomEvent<LibraryChange>).detail;
       if (!change.entry) {
+        libraryVersion.current++;
         setEntries((previous) =>
           previous.filter((value) => value.item.id !== change.mediaItemId),
         );
       } else void loadLibrary();
     };
     window.addEventListener(LIBRARY_CHANGE, refresh);
-    return () => window.removeEventListener(LIBRARY_CHANGE, refresh);
-  }, [loadLibrary]);
+    return () => { requests.current++; window.removeEventListener(LIBRARY_CHANGE, refresh); };
+  }, [loadLibrary, restoreVersion]);
 
   useEffect(() => {
     void loadSelectedPlaylist();
-  }, [loadSelectedPlaylist]);
+  }, [loadSelectedPlaylist, restoreVersion]);
+
+  useEffect(() => {
+    if (!downloadedOnly) return;
+    let version = 0;
+    const loadChapters = async () => {
+      const request = ++version;
+      try {
+        const ids = await downloadedMangaIds();
+        if (request === version) setOfflineManga(ids);
+      } catch {
+        if (request === version) setError("Couldn’t check downloaded manga chapters.");
+      }
+    };
+    void loadChapters();
+    window.addEventListener("ruvie:offline-changed", loadChapters);
+    return () => {
+      version++;
+      window.removeEventListener("ruvie:offline-changed", loadChapters);
+    };
+  }, [downloadedOnly]);
+
+  useEffect(() => {
+    const refresh = () => {
+      void loadLibrary();
+      void loadSelectedPlaylist();
+    };
+    window.addEventListener("ruvie:download-completed", refresh);
+    return () => window.removeEventListener("ruvie:download-completed", refresh);
+  }, [loadLibrary, loadSelectedPlaylist]);
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,6 +199,7 @@ export const LibraryPage: React.FC = () => {
     try {
       const created = await platform.createPlaylist(name, null);
       setNewPlaylistName("");
+      resources(platform).invalidate("playlists");
       await loadLibrary(created.id);
     } catch (err) {
       setError(humanizeError(err).message);
@@ -165,6 +213,7 @@ export const LibraryPage: React.FC = () => {
     try {
       await platform.renamePlaylist(playlistId, trimmed, null);
       setRenamingId(null);
+      resources(platform).invalidate("playlists");
       await loadLibrary();
     } catch (err) {
       setError(humanizeError(err).message);
@@ -175,23 +224,28 @@ export const LibraryPage: React.FC = () => {
     setError(null);
     try {
       await platform.deletePlaylist(playlistId);
+      resources(platform).invalidate("playlists");
       await loadLibrary();
     } catch (err) {
       setError(humanizeError(err).message);
     }
   };
 
+  const visiblePlaylist = downloadedOnly
+    ? playlistItems.filter(item => item.hasOfflineCopy || offlineManga.has(item.mediaItemId))
+    : playlistItems;
   const handleMoveItem = async (index: number, delta: -1 | 1) => {
     if (!selectedPlaylistId || playlistMutatingRef.current) return;
-    const target = index + delta;
-    if (target < 0 || target >= playlistItems.length) return;
+    // Swap the visible neighbors in the full order so hidden titles stay put.
+    const source = playlistItems.indexOf(visiblePlaylist[index]);
+    const target = playlistItems.indexOf(visiblePlaylist[index + delta]);
+    if (source < 0 || target < 0) return;
     const playlistId = selectedPlaylistId;
     playlistMutatingRef.current = true;
     setPlaylistBusy(true);
     const moveVersion = ++playlistLoadVersionRef.current;
     const copy = [...playlistItems];
-    const [moved] = copy.splice(index, 1);
-    copy.splice(target, 0, moved);
+    [copy[source], copy[target]] = [copy[target], copy[source]];
     setPlaylistItems(copy);
     setError(null);
     try {
@@ -223,6 +277,7 @@ export const LibraryPage: React.FC = () => {
     try {
       await platform.removePlaylistItem(playlistId, playlistItemId);
       await loadSelectedPlaylist();
+      resources(platform).invalidate("playlists");
       await loadLibrary();
     } catch (err) {
       setError(humanizeError(err).message);
@@ -232,8 +287,14 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const filteredEntries = entries
-    .filter(({ entry, item }) => {
+  const titles = React.useMemo(() => libraryTitles(platform, entries, watching ?? [], downloadedOnly),
+    [platform, entries, watching, downloadedOnly]);
+  const visibleEntries = downloadedOnly
+    ? titles.filter(({ item, activity }) => activity?.offline || item.hasOfflineCopy || offlineManga.has(item.id))
+    : titles;
+  const savedCount = visibleEntries.filter(({ entry }) => entry).length;
+  const filteredEntries = visibleEntries
+    .filter(({ entry, item, activity }) => {
       if (format !== "all" && item.kind !== format) return false;
       if (
         query.trim() &&
@@ -243,16 +304,17 @@ export const LibraryPage: React.FC = () => {
       )
         return false;
       if (activeTab === "all") return true;
-      if (activeTab === "favorites") return entry.isFavorite;
+      if (activeTab === "watching" && activity) return true;
+      if (activeTab === "favorites") return entry?.isFavorite;
       if (activeTab === "playlists") return false;
-      return entry.status === activeTab;
+      return entry?.status === activeTab;
     })
     .sort((a, b) =>
       sort === "title"
         ? a.item.title.localeCompare(b.item.title)
         : sort === "year"
           ? (b.item.releaseYear ?? 0) - (a.item.releaseYear ?? 0)
-          : b.entry.addedAt.localeCompare(a.entry.addedAt),
+          : (b.activity?.updatedAt ?? b.entry?.addedAt ?? "").localeCompare(a.activity?.updatedAt ?? a.entry?.addedAt ?? ""),
     );
 
   const selectedPlaylist =
@@ -262,35 +324,34 @@ export const LibraryPage: React.FC = () => {
     <section className="collection-page">
       <div className="page-header collection-header">
         <div>
-          <p className="eyebrow">PERSONAL, BY DESIGN</p>
           <h1 className="page-title">Library</h1>
           <p className="page-subtitle">
-            All the stories you’ve kept close. Ready for whenever.
+            Saved titles, playlists, and your progress.
           </p>
         </div>
-        {entries.length > 0 && (
-          <div className="collection-covers" aria-hidden="true">
-            {entries.slice(0, 3).map(({ item }) => (
-              <Artwork key={item.id} src={item.posterUrl} title={item.title} />
-            ))}
-          </div>
-        )}
+        <div className="header-actions">
+          {downloadedOnly && <button className="btn btn-sm" type="button" onClick={onClearDownloadFilter}
+            aria-label="Clear Downloaded only filter">
+            <FolderDown size={16} color="var(--accent)" />Downloaded only<X size={14} />
+          </button>}
+          <Link to="/following" className="btn btn-sm"><Bell size={16} aria-hidden="true" />Title updates</Link>
+        </div>
       </div>
-      {entries.length > 0 && (
+      {visibleEntries.length > 0 && (
         <div
           className="collection-insights"
           aria-label="Your collection at a glance"
         >
           <span>
-            <strong>{entries.length}</strong> saved{" "}
-            {entries.length === 1 ? "story" : "stories"}
+            <strong>{savedCount}</strong> saved{" "}
+            {savedCount === 1 ? "story" : "stories"}
           </span>
           <span>
             <strong>
               {
-                entries.filter(
-                  ({ entry }) =>
-                    entry.status === "watching" || entry.status === "reading",
+                visibleEntries.filter(
+                  ({ entry, activity }) =>
+                    activity || entry?.status === "watching" || entry?.status === "reading",
                 ).length
               }
             </strong>{" "}
@@ -299,7 +360,7 @@ export const LibraryPage: React.FC = () => {
           <span>
             <strong>
               {
-                entries.filter(({ entry }) => entry.status === "completed")
+                visibleEntries.filter(({ entry }) => entry?.status === "completed")
                   .length
               }
             </strong>{" "}
@@ -308,6 +369,12 @@ export const LibraryPage: React.FC = () => {
         </div>
       )}
 
+      {progressFailed && activeTab !== "playlists" && (
+        <div className="notice-bar" role="alert">
+          <div className="notice-bar-body">Couldn’t load your watching progress.</div>
+          <button type="button" className="btn btn-sm" onClick={retryProgress}>Retry</button>
+        </div>
+      )}
       {error && (
         <div className="notice-bar tone-danger" role="alert">
           <AlertTriangle
@@ -358,14 +425,14 @@ export const LibraryPage: React.FC = () => {
         role="tabpanel"
         aria-labelledby={`library-tab-${activeTab}`}
       >
-        {activeTab !== "playlists" && entries.length > 0 && (
+        {activeTab !== "playlists" && titles.length > 0 && (
           <div className="collection-tools">
             <label className="collection-search">
               <Search size={17} aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Search your library"
-                placeholder="Find a saved story…"
+                placeholder="Find a title…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -386,38 +453,17 @@ export const LibraryPage: React.FC = () => {
               ariaLabel="Sort library"
               value={sort}
               options={[
-                { value: "recent", label: "Recently saved" },
+                { value: "recent", label: "Recent activity" },
                 { value: "title", label: "Title A–Z" },
                 { value: "year", label: "Release year" },
               ]}
               onChange={setSort}
             />
-            <div
-              className="collection-display"
-              role="group"
-              aria-label="Library display"
-            >
-              <button
-                type="button"
-                aria-label="Poster grid"
-                aria-pressed={display === "grid"}
-                onClick={() => setDisplay("grid")}
-              >
-                <LayoutGrid size={17} />
-              </button>
-              <button
-                type="button"
-                aria-label="Compact list"
-                aria-pressed={display === "list"}
-                onClick={() => setDisplay("list")}
-              >
-                <List size={19} />
-              </button>
-            </div>
+            <DisplayPicker label="Library display" value={display} onChange={setDisplay} />
             <p className="collection-result-count" role="status">
               {filteredEntries.length}{" "}
               {filteredEntries.length === 1 ? "title" : "titles"}
-              {query || format !== "all" ? " found" : ""}
+              {query || format !== "all" || downloadedOnly ? " found" : ""}
             </p>
             {(query || format !== "all") && (
               <button
@@ -547,7 +593,7 @@ export const LibraryPage: React.FC = () => {
               )}
             </div>
 
-            <div>
+            {playlists.length > 0 && <div>
               <div className="section-header" style={{ marginBottom: 12 }}>
                 <h2 className="section-title">
                   {selectedPlaylist
@@ -556,12 +602,14 @@ export const LibraryPage: React.FC = () => {
                 </h2>
                 {selectedPlaylist && (
                   <span className="section-meta tabular">
-                    {playlistItems.length} titles
+                    {visiblePlaylist.length} titles
                   </span>
                 )}
               </div>
 
-              {selectedPlaylist && playlistItems.length === 0 ? (
+              {selectedPlaylist && downloadedOnly && visiblePlaylist.length === 0 ? (
+                <p className="muted-copy">No downloaded titles in this playlist.</p>
+              ) : selectedPlaylist && playlistItems.length === 0 ? (
                 <div className="empty-block">
                   <h2>This playlist is empty</h2>
                   <p>
@@ -569,10 +617,10 @@ export const LibraryPage: React.FC = () => {
                     this playlist.
                   </p>
                 </div>
-              ) : playlistItems.length > 0 ? (
+              ) : visiblePlaylist.length > 0 ? (
                 <ol className="hairline-list">
-                  {playlistItems.map((pi, idx) => (
-                    <li key={pi.id} className="hairline-row">
+                  {visiblePlaylist.map((pi, idx) => (
+                    <li key={pi.id} className="hairline-row" data-media-id={pi.mediaItemId}>
                       <div className="hairline-row-main">
                         <div className="hairline-row-title">
                           <span
@@ -581,7 +629,7 @@ export const LibraryPage: React.FC = () => {
                           >
                             {idx + 1}
                           </span>
-                          <Link to={`/details/${pi.mediaItemId}`}>
+                          <Link to={`/details/${pi.mediaItemId}`} state={{ ...origin, returnFocus: pi.mediaItemId, mediaKind: pi.mediaKind }}>
                             {pi.mediaTitle}
                           </Link>
                           <span className="caption-copy">
@@ -603,7 +651,7 @@ export const LibraryPage: React.FC = () => {
                           type="button"
                           className="btn btn-ghost btn-icon"
                           aria-label={`Move ${pi.mediaTitle} down`}
-                          disabled={playlistBusy || idx === playlistItems.length - 1}
+                          disabled={playlistBusy || idx === visiblePlaylist.length - 1}
                           onClick={() => void handleMoveItem(idx, 1)}
                         >
                           <ArrowDown size={14} strokeWidth={ICON_STROKE} />
@@ -622,12 +670,19 @@ export const LibraryPage: React.FC = () => {
                   ))}
                 </ol>
               ) : null}
-            </div>
+            </div>}
           </div>
-        ) : loading ? (
+        ) : loading || (!watching && !progressFailed && !filteredEntries.length) ? (
           <p className="muted-copy" aria-busy="true">
             Opening your collection…
           </p>
+        ) : downloadedOnly && filteredEntries.length === 0 ? (
+          <div className="empty-block">
+            <FolderDown size={24} aria-hidden="true" />
+            <h2>No downloaded titles here</h2>
+            <p>Only titles with a local copy or a saved chapter are showing.</p>
+            <button type="button" className="btn btn-sm" onClick={onClearDownloadFilter}>Turn off Downloaded only</button>
+          </div>
         ) : filteredEntries.length === 0 ? (
           <div className="empty-block">
             <Rui pose="resting" className="empty-rui" />
@@ -647,13 +702,14 @@ export const LibraryPage: React.FC = () => {
           </div>
         ) : (
           <div
-            className={`media-grid collection-grid${display === "list" ? " library-list-mode" : ""}`}
+            className="media-grid collection-grid" data-display={display}
           >
-            {filteredEntries.map(({ entry, item }) => (
+            {filteredEntries.map(({ entry, item, activity }) => (
               <div key={item.id} className="library-card-wrap">
                 <MediaCard
                   item={item}
-                  savedOverride={true}
+                  activity={activity}
+                  savedOverride={Boolean(entry)}
                   onSavedChange={(_id, saved) => {
                     if (!saved)
                       setEntries((previous) =>
@@ -662,8 +718,15 @@ export const LibraryPage: React.FC = () => {
                   }}
                 />
                 <div className="library-card-sub">
-                  <span>{formatLibraryStatus(entry.status)}</span>
-                  {entry.isFavorite && (
+                  {activity && activity.resumePath !== activity.detailsPath ? (
+                    <Link className="library-resume" to={activity.resumePath}
+                      state={{ ...origin, mediaItemId: item.id, returnFocus: item.id }}
+                      aria-label={`Resume ${item.title}`}>
+                      <Play size={12} fill="currentColor" aria-hidden="true" />
+                      {activity.progressLabel}
+                    </Link>
+                  ) : <span>{activity?.progressLabel ?? (entry && formatLibraryStatus(entry.status))}</span>}
+                  {entry?.isFavorite && (
                     <span
                       style={{
                         color: "var(--accent)",
@@ -679,7 +742,7 @@ export const LibraryPage: React.FC = () => {
                         fill="currentColor"
                         aria-hidden="true"
                       />
-                      Favorite
+                      {!activity && "Favorite"}
                     </span>
                   )}
                 </div>
@@ -690,4 +753,4 @@ export const LibraryPage: React.FC = () => {
       </div>
     </section>
   );
-};
+}

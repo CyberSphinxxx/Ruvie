@@ -1,13 +1,19 @@
+import { loadTitle } from "../../lib/titleCache";
+import { useTitleIntent } from "../../lib/useTitleIntent";
+import { DetailsPage } from "../details/DetailsPage";
+import { NovelDetails } from "../novels/NovelDetails";
+import { resources } from "../../lib/resources";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, ArrowUpRight, BookOpen, BookText, Bookmark, ChevronRight, Download, Film, MoreHorizontal, Play, Tv } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, BookText, Bookmark, ChevronRight, Download, Film, Info, Play, Tv } from "lucide-react";
 import { Artwork, wideArtwork } from "../../components/Artwork";
-import { Dialog } from "../../components/Dialog";
+import { FeaturedHero } from "../../components/FeaturedHero";
+import { ProgressMenu, type ProgressActions } from "./ProgressMenu";
 import { AnimeCelIcon } from "../../components/Icons";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
 import { TitleLogo } from "../../components/TitleLogo";
-import { WatchlistButton } from "../../components/WatchlistButton";
+import { SpotlightCarousel } from "../../components/SpotlightCarousel";
 import { plainSynopsis } from "../../lib/text";
 import type { MediaItem, PlatformAdapter } from "../../platform";
 import { offlinePlaybackPath } from "../downloads/offlinePlayback";
@@ -43,6 +49,7 @@ export function HomeStart({ offline, hasPersonalData }: { offline: boolean; hasP
           : hasPersonalData ? "Use Customize to choose what appears here."
           : "Titles you save, watch, or read will appear here."}</p>
       </div>
+      {!offline && !hasPersonalData && <Link className="btn btn-primary btn-sm" to="/explore">Explore stories</Link>}
       <Link className="btn btn-sm" to={offline ? "/downloads" : "/library"}>{offline ? "Open Downloads" : "Open Library"}</Link>
     </section>
   );
@@ -52,69 +59,72 @@ function Progress({ item }: { item: HomeActivity }) {
   return item.progress !== null && <progress className="home-progress" aria-label={`Progress for ${item.title}`} max={1} value={item.progress} />;
 }
 
-const detailRequests = new WeakMap<PlatformAdapter, Map<string, Promise<MediaItem | undefined>>>();
 function titleDetails(platform: PlatformAdapter, id: string) {
-  const cache = detailRequests.get(platform) ?? new Map<string, Promise<MediaItem | undefined>>();
-  detailRequests.set(platform, cache);
-  const previous = cache.get(id);
-  if (previous) return previous;
-  const pending = platform.getMediaDetails(id).then(({ item }) => item).catch(() => {
-    cache.delete(id);
-    return undefined;
-  });
-  cache.set(id, pending);
-  if (cache.size > 30) cache.delete(cache.keys().next().value!);
-  return pending;
+  return resources(platform).load(`title:${id}`, () => loadTitle(platform, id).then(({ item }) => item), 300_000).catch(() => undefined);
 }
 
-function useTitleDetails(item: HomeActivity, platform: PlatformAdapter) {
-  const [details, setDetails] = useState<MediaItem>();
-  const id = item.id;
-  const lookup = !item.media && item.kind !== "novel";
+export function HomeDiscoveryFeature({ items }: { items?: MediaItem[] }) {
+  if (!items) return <SpotlightCarousel slides={[]} loading />;
+  if (!items.length) return <HomeStart offline={false} hasPersonalData={false} />;
+  return <FeaturedHero inlineDetails items={items} label="Featured movies" sceneKey="home-discovery" />;
+}
+
+export function HomeFeature({ items, platform, offline, actions, loading }: { items: (HomeActivity | HomeTitle)[]; platform: PlatformAdapter; offline: boolean; actions: ProgressActions; loading: boolean }) {
+  const [resolved, setResolved] = useState<Map<string, MediaItem>>(() => new Map());
   useEffect(() => {
-    if (!lookup) return;
+    if (offline || !items.some(item => !item.media && item.kind !== "novel")) return;
     let active = true;
-    void titleDetails(platform, id).then((value) => { if (active && value) setDetails(value); });
+    void Promise.all(items.filter(item => !item.media && item.kind !== "novel").map(async item => [item.id, await titleDetails(platform, item.id)] as const)).then(values => {
+      if (active) setResolved(new Map(values.filter((entry): entry is readonly [string, MediaItem] => Boolean(entry[1]))));
+    });
     return () => { active = false; };
-  }, [lookup, id, platform]);
-  return item.media ?? (details?.id === id ? details : undefined);
-}
-
-export function HomeFeature({ item, platform, offline, onActions }: { item: HomeActivity; platform: PlatformAdapter; offline: boolean; onActions: () => void }) {
-  const media = useTitleDetails(item, platform);
-  const reading = isReadingKind(item.kind);
-  const Icon = reading ? BookOpen : Play;
-  const backdrop = !reading ? (item.backdrop ?? media?.backdropUrl) : null;
-  const cover = item.cover ?? media?.posterUrl ?? null;
-  const portrait = reading || (!backdrop && Boolean(cover));
-  const art = offline && !/^data:|^blob:|^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(cover ?? "") ? null : cover;
-  const metadata = [kindLabel(item.kind), media?.releaseYear ?? item.book?.releaseYear, reading ? item.book?.author : media?.genres[0]].filter(Boolean);
-  const synopsis = plainSynopsis(media?.overview ?? item.book?.description ?? "");
-  const resume = item.resumePath !== item.detailsPath;
-  return (
-    <section className={`home-feature${backdrop && !offline ? " has-backdrop" : ""}${portrait && (reading || art) ? " has-cover" : ""}`} data-kind={item.kind} aria-labelledby="home-feature-title">
-      {backdrop && !offline && <Artwork className="home-feature-backdrop" src={wideArtwork(backdrop) ?? null} title={item.title} eager />}
-      <div className="home-feature-copy">
-        <p className="home-feature-kind"><Icon size={15} aria-hidden="true" />{reading ? "Continue reading" : "Continue watching"}</p>
-        <h2 id="home-feature-title">
-          {!offline && backdrop && media && /^tmdb:/.test(media.id) ? <TitleLogo item={media} /> : item.title}
-        </h2>
-        <p className="home-feature-meta">{metadata.join(" · ")}</p>
-        {item.unit ? <p className="home-feature-unit">{item.unit}</p> : synopsis && <p className="home-feature-synopsis">{synopsis}</p>}
-        <div className="home-feature-actions">
-          {resume && <Link to={item.resumePath} className="btn btn-primary"><Icon size={16} aria-hidden="true" />{reading ? "Continue reading" : "Resume"}</Link>}
-          <Link to={item.detailsPath} aria-label={`More info about ${item.title}`} className={`btn${resume ? "" : " btn-primary"}`}>More info</Link>
-        </div>
-        {(item.progress !== null || item.progressLabel || item.offline) && <div className="home-feature-progress">
-          <Progress item={item} />
-          {item.progressLabel && <span>{item.progressLabel}</span>}
-          {item.offline && <span className="home-offline-mark"><Download size={13} aria-hidden="true" /> Available offline</span>}
-        </div>}
-      </div>
-      {portrait && (reading || art) && <Artwork className="home-feature-cover" src={art} title={item.title} fallbackIcon={<Icon size={30} />} eager />}
-      <button type="button" className="home-card-menu" aria-label={`Actions for ${item.title}`} data-tooltip="More actions" onClick={onActions}><MoreHorizontal size={19} aria-hidden="true" /></button>
-    </section>
-  );
+  }, [items, platform, offline]);
+  const fromLibrary = items.length > 0 && !("source" in items[0]);
+  return <SpotlightCarousel detailsAsLinks label={fromLibrary ? "From your library" : "Continue your story"} stateKey={fromLibrary ? "home-library" : "home-featured"} loading={loading}
+    renderDetails={(slide, stageTarget) => {
+      const item = items.find(entry => entry.id === slide.id);
+      if (item?.book) {
+        const path = "source" in item ? item.resumePath : novelPath(item.id);
+        return <NovelDetails key={item.id} book={item.book} readingPath={path} stageTarget={stageTarget} />;
+      }
+      return <DetailsPage key={slide.id} mediaId={slide.id} initialItem={item?.media ?? resolved.get(slide.id)} stageTarget={stageTarget} />;
+    }}
+    slides={items.map(item => {
+      const media = item.media ?? resolved.get(item.id);
+      const reading = isReadingKind(item.kind);
+      const activity = "source" in item ? item : undefined;
+      const destination = activity?.resumePath ?? (item.book?.importedAt ? novelPath(item.id) : item.detailsPath);
+      const opensDetails = destination === item.detailsPath;
+      const cover = item.cover ?? media?.posterUrl ?? null;
+      const art = offline && !/^(data:|blob:|ruvie-media:|\/(?!\/)|https?:\/\/(localhost|127\.0\.0\.1)([:/]|$))/.test(cover ?? "") ? null : cover;
+      const backdrop = offline ? null : (item.backdrop ?? media?.backdropUrl ?? item.book?.backdropUrl);
+      const Icon = opensDetails ? Info : reading ? BookOpen : Play;
+      return {
+        id: item.id,
+        media,
+        book: item.book,
+        title: item.title,
+        titleContent: !offline && !reading && backdrop && media && (media.origin === "tmdb" || media.origin === "anilist") ? <TitleLogo item={media} /> : <span className="title-text">{item.title}</span>,
+        description: plainSynopsis(media?.overview ?? item.book?.description ?? ""),
+        image: backdrop ?? art,
+        portrait: !backdrop,
+        poster: art,
+        genres: media?.genres ?? item.book?.genres ?? [],
+        meta: [kindLabel(item.kind), String(media?.releaseYear ?? item.book?.releaseYear ?? ""), item.book?.author ?? ""],
+        href: destination,
+        action: opensDetails ? "Details" : !activity ? "Read" : reading ? "Continue reading" : "Resume",
+        icon: <Icon size={18} fill={Icon === Play ? "currentColor" : "none"} aria-hidden="true" />,
+        opensDetails,
+        infoHref: opensDetails ? undefined : item.detailsPath,
+        note: activity && <>
+          <Progress item={activity} />
+          {activity.unit && <span className="home-resume-unit" title={activity.unit}>{activity.unit}</span>}
+          {activity.progressLabel && <span className="home-resume-time">{activity.progressLabel}</span>}
+          {activity.offline && <span className="home-offline-mark"><Download size={14} aria-hidden="true" />Available offline</span>}
+          <ProgressMenu key={activity.unitId} item={activity} actions={actions} featured />
+        </>,
+      };
+    })} />;
 }
 
 export interface HomeNextItem {
@@ -129,7 +139,7 @@ export interface HomeNextItem {
 export function HomeNext({ items }: { items: HomeNextItem[] }) {
   return (
     <section className="home-next">
-      <HomeHeading title="Up next" to="/library" linkLabel="Library" />
+      <HomeHeading title="Up next" />
       <ul>
         {items.map((item) => {
           const Icon = item.kind === "download" ? Download : item.kind === "updates" ? ArrowRight : icons[item.kind];
@@ -144,36 +154,40 @@ export function HomeNext({ items }: { items: HomeNextItem[] }) {
   );
 }
 
-export function HomeContinue({ items, filter, onFilter, onActions }: {
-  items: HomeActivity[]; filter: ContinueFilter; onFilter: (filter: ContinueFilter) => void; onActions: (item: HomeActivity) => void;
+export function HomeContinueFilters({ filter, onFilter }: { filter: ContinueFilter; onFilter: (filter: ContinueFilter) => void }) {
+  return <div className="browse-choices home-continue-filters" role="group" aria-label="Continue filter">
+    {(Object.entries(CONTINUE_FILTERS) as [ContinueFilter, string][]).map(([id, label]) => (
+      <button key={id} type="button" aria-pressed={id === filter} onClick={() => onFilter(id)}>{label}</button>
+    ))}
+  </div>;
+}
+
+export function HomeContinue({ items, filter, actions, children }: {
+  items: HomeActivity[]; filter: ContinueFilter; actions: ProgressActions; children: ReactNode;
 }) {
   return (
     <section className="home-section">
-      <HomeHeading title="Continue">
-        <div className="home-continue-filters" role="group" aria-label="Continue filter">
-          {(Object.entries(CONTINUE_FILTERS) as [ContinueFilter, string][]).map(([id, label]) => (
-            <button className="home-quiet-action" key={id} type="button" aria-pressed={id === filter} onClick={() => onFilter(id)}>{label}</button>
-          ))}
-        </div>
-      </HomeHeading>
+      {children}
       {items.length ? <MediaRail label="In-progress titles" variant="landscape">
         {items.map((item) => {
           const reading = isReadingKind(item.kind);
           const Icon = reading ? BookOpen : Play;
+          const portrait = !item.backdrop || reading;
           const canResume = item.resumePath !== item.detailsPath;
           return (
             <article key={item.id} className="home-continue-card">
               <Link to={item.resumePath} aria-label={`${canResume ? (reading ? "Continue reading" : "Resume") : "View"} ${item.title}`}>
-                <div className={`home-continue-art${!item.backdrop || reading ? " is-portrait" : ""}`}>
+                <div className={`home-continue-art${portrait ? " is-portrait" : ""}`}>
+                  {portrait && item.cover && <Artwork className="home-continue-blur" src={item.cover} title="" showFallback={false} />}
                   <Artwork src={reading ? item.cover : (wideArtwork(item.backdrop ?? null, "w780") ?? item.cover)} title={item.title} fallbackIcon={reading ? <BookOpen size={23} /> : undefined} />
-                  <span className="home-continue-icon">{canResume ? <Icon size={16} aria-hidden="true" /> : <ArrowUpRight size={16} aria-hidden="true" />}</span>
+                  <span className="home-continue-icon">{canResume ? <Icon size={16} fill={reading ? "none" : "currentColor"} aria-hidden="true" /> : <ArrowUpRight size={16} aria-hidden="true" />}</span>
                   <Progress item={item} />
                 </div>
                 <h3 title={item.title}>{item.title}</h3>
                 <p title={item.unit ?? undefined}>{[kindLabel(item.kind), item.unit].filter(Boolean).join(" · ")}</p>
                 <p className="home-continue-progress">{item.progressLabel}{item.offline && <Download size={13} role="img" aria-label="Available offline" />}</p>
               </Link>
-              <button type="button" className="home-card-menu" aria-label={`Actions for ${item.title}`} data-tooltip="More actions" onClick={() => onActions(item)}><MoreHorizontal size={19} aria-hidden="true" /></button>
+              <ProgressMenu item={item} actions={actions} />
             </article>
           );
         })}
@@ -182,29 +196,14 @@ export function HomeContinue({ items, filter, onFilter, onActions }: {
   );
 }
 
-export function HomeActivityActions({ item, platform, saved, offline, onClose, onHide, onComplete }: {
-  item: HomeActivity; platform: PlatformAdapter; saved: boolean; offline: boolean;
-  onClose: () => void; onHide: () => void; onComplete?: () => Promise<void>;
-}) {
-  const details = useTitleDetails(item, platform);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  return <Dialog label={`Actions for ${item.title}`} onDismiss={busy ? () => {} : onClose} className="home-activity-dialog">
-    <h2>{item.title}</h2>
-    <div className="home-activity-actions">
-      {item.resumePath !== item.detailsPath && <Link to={item.resumePath} className="btn">{isReadingKind(item.kind) ? "Continue reading" : "Resume"}</Link>}
-      <Link to={item.detailsPath} className="btn">More info</Link>
-      {details && <WatchlistButton item={details} savedOverride={saved} />}
-      {onComplete && <button type="button" disabled={busy} className="btn" onClick={() => {
-        setBusy(true);
-        setError(false);
-        void onComplete().catch(() => { setError(true); setBusy(false); });
-      }}>{isReadingKind(item.kind) ? "Mark chapter as read" : "Mark as watched"}</button>}
-      <button type="button" disabled={busy} className="btn" onClick={onHide}>Hide from Continue</button>
-      {error && <p role="alert" className="home-empty">Progress could not be updated. Try again.</p>}
-      {offline && item.offline && <p className="home-offline-mark"><Download size={13} aria-hidden="true" /> Available offline</p>}
-    </div>
-  </Dialog>;
+function HomeBookCard({ item }: { item: HomeTitle }) {
+  const intent = useTitleIntent(item.book);
+  return <article className="title-card">
+    <Link {...intent} className="title-card-link" to={item.book?.importedAt ? novelPath(item.id) : item.detailsPath}>
+      <div className="title-card-poster"><Artwork title={item.title} src={item.cover} fallbackIcon={<BookOpen size={23} />} /><span className="title-card-kind">{kindLabel(item.kind)}</span></div>
+      <div className="title-card-body"><h3 className="title-card-title">{item.title}</h3>{item.book?.author && <p className="title-card-meta">{item.book.author}</p>}</div>
+    </Link>
+  </article>;
 }
 
 export function HomeTitleShelf({ title, link, items, saved }: {
@@ -212,12 +211,7 @@ export function HomeTitleShelf({ title, link, items, saved }: {
 }) {
   const cards = items.map((item) => item.media
     ? <MediaCard key={item.id} item={item.media} savedOverride={saved.has(item.id)} />
-    : <article key={item.id} className="title-card">
-        <Link className="title-card-link" to={item.book?.importedAt ? novelPath(item.id) : item.detailsPath}>
-          <div className="title-card-poster"><Artwork title={item.title} src={item.cover} fallbackIcon={<BookOpen size={23} />} /><span className="title-card-kind">{kindLabel(item.kind)}</span></div>
-          <div className="title-card-body"><h3 className="title-card-title">{item.title}</h3>{item.book?.author && <p className="title-card-meta">{item.book.author}</p>}</div>
-        </Link>
-      </article>);
+    : <HomeBookCard key={item.id} item={item} />);
   return (
     <section className="home-section home-title-shelf">
       <HomeHeading title={title} to={link} />

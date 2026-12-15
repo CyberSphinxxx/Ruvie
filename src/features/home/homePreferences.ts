@@ -5,7 +5,7 @@ export type ContinueFilter = "all" | "watching" | "reading";
 export type HomePreset = "balanced" | "cinema" | "reader" | "library" | "minimal";
 
 export const HOME_SECTIONS = {
-  featured: { label: "Featured media", description: "Resume your most relevant unfinished title.", layout: "feature", source: "progress", visible: true },
+  featured: { label: "Featured media", description: "Resume a title or feature something from your library.", layout: "feature", source: "progress", visible: true },
   next: { label: "Up next", description: "Another title to resume, a followed release, or a saved title.", layout: "list", source: "personal", visible: true },
   continue: { label: "Continue", description: "Unfinished movies, shows, anime, manga, and novels.", layout: "shelf", source: "progress", visible: true },
   offline: { label: "Available offline", description: "Downloads and local media you can open without a connection.", layout: "shelf", source: "offline", visible: true },
@@ -133,5 +133,7 @@ export function homeSectionOrder(config: HomePreferences, mode: "new" | "reading
   const reading = config.preferredKinds.length
     ? config.preferredKinds.every(isReadingKind)
     : mode === "reading";
-  return reading ? prioritized<HomeSectionId>(["featured", "next", "continue", "reading", "offline", "recent"], config.order) : config.order;
+  return prioritized<HomeSectionId>(reading
+    ? ["featured", "continue", "next", "reading", "offline", "recent"]
+    : ["featured", "continue", "next"], config.order);
 }
