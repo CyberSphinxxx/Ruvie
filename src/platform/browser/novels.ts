@@ -1,5 +1,6 @@
 import { isIncognito } from "../../lib/privacy";
 import type {
+  HistoryCursor,
   NovelBook,
   NovelChapter,
   NovelDocument,
@@ -7,15 +8,35 @@ import type {
   NovelProgress,
   NovelCatalogPage,
 } from "../contracts";
+import { historyRows, removeHistoryRow } from "../historyIndex";
 import { liveMetadata } from "./catalogPreview";
 const MAX_BYTES = 5 * 1024 * 1024;
 let database: Promise<IDBDatabase> | undefined;
 function openDB() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("ruvie-novels", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("books", { keyPath: "book.id" });
-      request.result.createObjectStore("progress", { keyPath: "bookId" });
+    const request = indexedDB.open("ruvie-novels", 2);
+    request.onupgradeneeded = event => {
+      const db = request.result;
+      const history = db.createObjectStore("history", { keyPath: "key" });
+      history.createIndex("recent", ["updatedAt", "key"]);
+      if (!event.oldVersion) {
+        db.createObjectStore("books", { keyPath: "book.id" });
+        db.createObjectStore("progress", { keyPath: "bookId" });
+        return;
+      }
+      // Keep book metadata alongside the position, so paging never reads the prose.
+      const tx = request.transaction!;
+      const positions = tx.objectStore("progress").openCursor();
+      positions.onsuccess = () => {
+        const cursor = positions.result;
+        if (!cursor) return;
+        const progress: NovelProgress = cursor.value;
+        const doc = tx.objectStore("books").get(progress.bookId);
+        doc.onsuccess = () => {
+          if (doc.result) history.put({ key: progress.bookId, updatedAt: progress.updatedAt, progress, book: doc.result.book });
+          cursor.continue();
+        };
+      };
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => {
@@ -187,6 +208,22 @@ export async function saveBrowserNovelProgress(progress: NovelProgress) {
   )
     throw new Error("Reading position or text preferences are invalid.");
   const saved = { ...progress, updatedAt: new Date().toISOString() };
-  await storage("progress", "readwrite", (s) => s.put(saved));
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["progress", "history"], "readwrite");
+    tx.objectStore("progress").put(saved);
+    tx.objectStore("history").put({ key: saved.bookId, updatedAt: saved.updatedAt, progress: saved, book: doc.book });
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
   return saved;
+}
+
+export async function browserNovelHistory(before: HistoryCursor | undefined, limit: number) {
+  const rows = await historyRows<{ book: NovelBook; progress: NovelProgress }>(await openDB(), before, limit);
+  return rows.map<[NovelBook, NovelProgress]>(row => [row.book, row.progress]);
+}
+
+export async function removeBrowserNovelHistory(cursor: HistoryCursor) {
+  return removeHistoryRow(await openDB(), cursor);
 }
