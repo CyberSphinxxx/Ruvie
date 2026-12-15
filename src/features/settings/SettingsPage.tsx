@@ -344,6 +344,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               onChange={sidebarDesign => handleSettingUpdate({ sidebarDesign })} />
 
             <div className="settings-group">
+              <ToggleRow setting="ambientLight" description="Tint the background with colors from Spotlight and Details artwork."
+                checked={localSettings.ambientLight}
+                onChange={ambientLight => handleSettingUpdate({ ambientLight })} />
               <ToggleRow setting="motion" description="Limit animations and screen transitions."
                 checked={localSettings.reducedMotionOverride}
                 onChange={reducedMotionOverride => handleSettingUpdate({ reducedMotionOverride })} />
