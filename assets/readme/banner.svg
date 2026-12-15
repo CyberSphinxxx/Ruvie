@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="286" viewBox="0 0 1200 286" role="img" aria-labelledby="title">
+  <title id="title">Ruvie — Watch and read at your own pace</title>
+  <defs>
+    <radialGradient id="sky" cx="76%" cy="95%" r="78%">
+      <stop stop-color="#ffb47b"/><stop offset=".24" stop-color="#ec696b"/>
+      <stop offset=".49" stop-color="#783852"/><stop offset=".76" stop-color="#302338"/><stop offset="1" stop-color="#191722"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff4cb"/><stop offset="1" stop-color="#ffab70"/>
+    </linearGradient>
+    <linearGradient id="comet">
+      <stop stop-color="#ffb7ae"/><stop offset="1" stop-color="#ffb7ae" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1200" height="286" rx="24"/></clipPath>
+    <path id="star" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9" fill="#ffedca"/>
+    <path id="fir" d="M0-88L-12-51H-7L-19-29H-12L-25-5H-3V5H3V-5H25L12-29H19L7-51H12Z"/>
+    <pattern id="windows" width="16" height="12" patternUnits="userSpaceOnUse">
+      <rect width="11" height="9" rx="1" fill="#ffe3a3"/>
+    </pattern>
+    <g id="car">
+      <rect width="111" height="25" rx="5"/><path d="M0 19H111" stroke="#e76b61" stroke-width="3"/>
+      <rect width="105" height="9" fill="url(#windows)" transform="translate(3 5)"/>
+      <path d="M16 22H24V4H16ZM87 22H95V4H87Z"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="286" fill="url(#sky)"/>
+    <circle cx="904" cy="163" r="105" fill="url(#sun)"/>
+    <g fill="#fff1cd">
+      <circle cx="47" cy="65" r="1.5"/><circle cx="199" cy="38" r="1"/><circle cx="405" cy="79" r="2"/>
+      <circle cx="564" cy="42" r="1.5"/><circle cx="514" cy="146" r="1"/><circle cx="747" cy="93" r="2"/>
+      <circle cx="825" cy="38" r="1.5"/><circle cx="1067" cy="65" r="1.5"/><circle cx="1114" cy="25" r="1"/>
+      <use xlink:href="#star" x="465" y="106"/><use xlink:href="#star" x="642" y="112"/>
+      <use xlink:href="#star" x="1005" y="41"/><use xlink:href="#star" x="1146" y="82"/>
+    </g>
+    <path d="M642 112L851 10 644 114Z" fill="url(#comet)"/>
+    <path d="M480 253L630 170 696 191 758 146 792 153 833 134 909 175 983 131 1020 144 1152 92 1200 99V286H480Z" fill="#a44859"/>
+    <path d="M260 286L490 219 540 232 698 165 732 184 778 176 910 236 1085 136 1200 159V286Z" fill="#542d47"/>
+    <g fill="#241c30">
+      <path d="M550 222H1200V233H550ZM708 230H724V286H708ZM840 230H856V286H840ZM972 230H988V286H972ZM1104 230H1120V286H1104Z"/>
+      <use xlink:href="#car" x="685" y="197"/><use xlink:href="#car" x="798" y="197"/>
+      <path d="M911 222V202Q911 197 918 197H995Q1004 197 1028 214Q1037 222 1023 222Z"/>
+      <path d="M916 216H1029" stroke="#e76b61" stroke-width="3"/>
+      <rect x="920" y="204" width="56" height="9" fill="url(#windows)"/>
+      <path d="M988 201H998L1014 211H988Z" fill="#fff0bc"/>
+    </g>
+    <g fill="#171521">
+      <path d="M0 247Q170 223 367 250T680 239L819 286H0ZM932 286L1200 166V286Z"/>
+      <use xlink:href="#fir" x="592" y="254"/><use xlink:href="#fir" x="627" y="247"/>
+      <use xlink:href="#fir" x="667" y="255"/><use xlink:href="#fir" x="1091" y="223"/>
+      <use xlink:href="#fir" transform="translate(1143 217) scale(1.45)"/>
+      <use xlink:href="#fir" transform="translate(1193 197) scale(1.85)"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="76" y="152" font-size="114" font-weight="bold" letter-spacing="-6" fill="#fff2df">Ruvie</text>
+      <path d="M376 110Q376 105 381 108L410 125Q415 128 410 131L381 148Q376 151 376 146Z" fill="#ff796b"/>
+      <text x="82" y="202" fill="#ffddcd" font-size="27">Watch and read at your own pace.</text>
+    </g>
+  </g>
+</svg>

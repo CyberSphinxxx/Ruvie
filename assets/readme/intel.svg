@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="204" height="76" viewBox="0 0 204 76" role="img" aria-label="Download macOS Intel  ·  DMG">
+  <rect x=".5" y=".5" width="203" height="75" rx="14" fill="#231e2d" stroke="#8b515d"/>
+  <circle cx="28" cy="38" r="16" fill="#ff8d7e"/>
+  <path d="M28 29V41M23 36L28 41 33 36M21 43V46H35V43" fill="none" stroke="#231e2d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="54" y="34" fill="#fff5e9" font-size="17" font-weight="bold">macOS</text>
+    <text x="54" y="54" fill="#ffc3ab" font-size="13">Intel  ·  DMG</text>
+  </g>
+</svg>

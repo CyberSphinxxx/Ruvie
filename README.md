@@ -1,88 +1,116 @@
-<img src="assets/ruvie-icon-1024.png" alt="Ruvie" width="96" height="96" />
+<h1 align="center"><img src="assets/readme/banner.svg" alt="Ruvie — Watch and read at your own pace" width="100%"></h1>
 
-# Ruvie
+<p align="center">
+  Movies, shows, anime, manga, and light novels in one desktop library.<br>
+  <strong>Use your own files offline. No account or subscription required.</strong>
+</p>
 
-**Your collection. Your movie night. Your place to read.**
+<a name="download"></a>
+<h2 align="center">Download Ruvie 1.2.0</h2>
 
-Ruvie brings movies, shows, anime, manga, and light novels into one desktop app. Organize your own files, discover titles through optional online catalogs, and return to the moment or page where you left off.
+<!-- Release maintainers: update the heading, five versioned installer links and release notes link together. -->
+<p align="center">
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.0/Ruvie_1.2.0_x64-setup.exe"><img src="assets/readme/windows.svg" alt="Download Windows x64 EXE" width="204"></a>
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.0/Ruvie_1.2.0_aarch64.dmg"><img src="assets/readme/apple.svg" alt="Download macOS Apple silicon DMG" width="204"></a>
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.0/Ruvie_1.2.0_x64.dmg"><img src="assets/readme/intel.svg" alt="Download macOS Intel DMG" width="204"></a>
+  <br>
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.0/Ruvie_1.2.0_amd64.deb"><img src="assets/readme/deb.svg" alt="Download Ubuntu / Debian x64 DEB" width="204"></a>
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/download/v1.2.0/Ruvie_1.2.0_amd64.AppImage"><img src="assets/readme/linux.svg" alt="Download Linux x64 AppImage" width="204"></a>
+</p>
 
-Your local library needs no account, subscription, or internet connection.
+<p align="center">
+  <a href="releases/v1.2.0.md">What’s new in 1.2.0</a> ·
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases/latest">Latest release</a> ·
+  <a href="https://github.com/CyberSphinxxx/Ruvie/releases">Older versions</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-[Download v1.0.0](https://github.com/CyberSphinxxx/Ruvie/releases/tag/v1.0.0) · [Release notes](releases/v1.0.0.md) · [All releases](https://github.com/CyberSphinxxx/Ruvie/releases)
+<details>
+<summary><strong>Which download should I choose?</strong></summary>
 
-## Get Ruvie
-
-Choose the package for your computer from the [latest release](https://github.com/CyberSphinxxx/Ruvie/releases/latest).
-
-| Computer | Package |
+| Your computer | How to install |
 | --- | --- |
-| Windows 10/11, 64-bit | Download and run the `x64-setup.exe` installer. |
-| Mac with Apple Silicon | Open the `aarch64.dmg` package and move Ruvie to Applications. |
-| Mac with an Intel processor | Open the `x64.dmg` package and move Ruvie to Applications. |
-| Linux, 64-bit | Use the `.AppImage` or the `.deb` package for Debian/Ubuntu. AppImage files need permission to run. |
+| Windows 10 or 11, x64 | Run the **EXE** and follow the installer. |
+| Mac | Open **Apple menu → About This Mac**. If you see an Apple M-series chip, choose **Apple silicon**. If you see an Intel processor, choose **Intel**. Open the DMG and drag Ruvie into Applications. |
+| Ubuntu or Debian, x64 | Open the **DEB** with your software installer. |
+| Other Linux distributions, x64 | Save the **AppImage**, allow it to run as a program in file properties, then open it. |
 
-Windows is the primary locally tested platform. macOS and Linux packages are checked by the release build pipeline and still need broader hands-on testing. Automatic detection of a streaming player's download source is currently Windows-only.
+You only need **one** download. The `.sig`, `.app.tar.gz`, and `latest.json` files on GitHub are for automatic updates. The source archives are for developers.
 
-Update packages are cryptographically verified by Ruvie. This initial release does not include Windows publisher certificates or macOS notarization.
+Windows is the most extensively tested platform. The Mac and Linux builds pass automated checks but have had less hands-on testing. Ruvie verifies its own updates. The installers lack Windows publisher signing and macOS notarization, so your operating system may show a warning.
 
-## Make yourself at home
+</details>
 
-1. **Add something you own.** Import a local video, a CBZ manga archive, an image folder, or a text/Markdown novel.
-2. **Build your collection.** Save favorites, make playlists, and mark what you plan to watch or read.
-3. **Make it comfortable.** Choose a theme and adjust subtitles, audio, or reading settings.
-4. **Pick up later.** Watching and reading progress stay on your computer between sessions.
+## Your next episode or chapter
 
-Want posters, summaries, and online discovery? Connect TMDB in **Settings → Online catalogs** using your own access key, or enable AniList browsing. Catalog connections are optional and do not contain or guarantee playable media.
+<img align="right" src="public/mascot/rui-movie-night.png" width="155" alt="Rui, Ruvie’s fox mascot, with a bucket of popcorn">
 
-## A little more room for your favorites
+**Start with a file.** Import a video, a CBZ archive, a folder of manga pages, or a novel in plain text or Markdown. Save favorites, build playlists, and choose which shelves appear on Home.
 
-### Watch your way
+**Find something new.** Press **Ctrl+K** or **⌘K** to search your library or browse online catalogs without a personal access key. Open a title to see its cast, episodes, or chapters. Follow a series for new releases.
 
-Play local MP4 and WebM files, supported permitted video links, and clear HLS video. Adjust subtitle size, styling, timing, and placement; use two subtitle tracks, tune dialogue and audio, jump between available chapters, loop a scene, or use picture-in-picture. Resume progress, bookmarks, and a sleep timer help make longer sessions comfortable.
+**Come back tomorrow.** The Continue shelf remembers your place across videos and books. History groups recent activity by day. Hide something from Continue without marking it finished.
 
-Optional movie and show playback uses third-party embedded players. An internet connection is required, availability varies, and Ruvie does not host or supply those videos.
+<br clear="all">
 
-### Read at your own pace
+## Settle in
 
-Read manga from CBZ archives or image folders with single-page, double-page, and long-strip layouts. Choose page direction, fit, margins, and background; keep bookmarks and per-series preferences. Import UTF-8 text or Markdown novels for offline reading with chapter navigation, text-size and spacing controls, and saved position.
+<img align="left" src="public/mascot/rui-reading.png" width="155" alt="Rui reading a book">
 
-### Find something for tonight
+**Watch.** Play MP4, WebM, and supported HLS video. Adjust subtitle timing, use two subtitle tracks, loop a scene, or switch to picture in picture. Set a sleep timer for late nights.
 
-Browse artwork and descriptions, search titles, preview a title with Quick Look, explore mood filters, or let Rui choose a film from the available catalog. Six themes let you set the mood without changing how your collection works.
+**Read.** Choose single pages, spreads, or a long strip for manga. Adjust text size and spacing in novels. Save a page or paragraph and jump back from **Bookmarks** on the title page.
 
-### Save permitted media for later
+**Make it yours.** Pick a theme and a sidebar layout in Settings. Search preferences while your video stays open, or turn on Incognito from the quick menu to keep a session out of History.
 
-The download queue supports pause, resume, retry, progress, and offline playback. On Windows, **Download** beneath a supported streaming player can send its currently playing video to the queue without pasting a link.
+<br clear="all">
 
-Download only media you own or have permission to save. Protected video, encrypted or live HLS, separate external audio tracks, and providers that hide the actual source are unsupported. Expired links or changes to a provider can require retrying from the player. [Download details](docs/player-downloads.md).
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd> + <kbd>K</kbd> or <kbd>⌘</kbd> + <kbd>K</kbd> | Search from anywhere |
+| <kbd>F</kbd> | Toggle fullscreen while Ruvie has keyboard focus |
+| <kbd>B</kbd> | Toggle a bookmark in the reader |
+| <kbd>H</kbd> | Hide or show the reading toolbar |
 
-## Your library stays yours
+[Reading guide](docs/details-reading.md) · [Player controls](docs/player-ui.md) · [Search](docs/sidebar-search.md) · [Following titles](docs/discovery-and-following.md)
 
-- Collection records, progress, playlists, and preferences are stored locally in SQLite.
-- Optional catalog access keys use your operating system's credential storage.
-- Library backups exclude access keys and media files. Keep your original media files backed up separately.
-- Online discovery, streaming, downloads, and release checks contact the relevant services when used or enabled. Local watching and reading remain available offline.
+## Offline use and privacy
 
-Use **Settings → Backup & restore** to move or restore your collection. Cloud accounts and cross-device synchronization are not included in v1.0.0.
+**Your library lives on your computer.** Local files work offline. Online catalogs, third-party players, downloads, and update checks contact their respective services. Catalog listings don’t guarantee playback. Ruvie doesn’t host the videos shown in embedded players.
 
-## Updates and release history
+**Back up your collection** in **Settings → Backup & restore**. Keep a separate copy of your media. Library backups exclude media files and access keys. Credentials use your operating system’s secure storage. There’s no automatic sync between devices.
 
-Ruvie checks for updates shortly after launch and every six hours while automatic checking is enabled. Downloaded updates must pass signature verification. Automatic installation waits until you leave video playback, streaming, manga reading, or novel reading; it resumes within about 30 seconds after you leave those screens.
+<details>
+<summary><strong>Saving videos and chapters offline</strong></summary>
 
-Open **Settings → Release history & what's new** to read version notes, see your installed version, or check manually. You can turn automatic checking or installation off in Settings.
+Use Downloads to track transfers, retry failed jobs, and open saved copies. On Windows, supported players can detect the current video for you.
 
-If you used an older development build, install v1.0.0 manually once. Those earlier builds did not include the configured update feed and signing key.
+Only save media you own or have permission to download. Protected video, encrypted or live HLS, separate external audio tracks, and sources hidden by the provider aren’t supported. If a link expires, retry from the player. [Read the download guide](docs/player-downloads.md).
+
+</details>
+
+<details>
+<summary><strong>Updates and release history</strong></summary>
+
+Open **Settings → Updates** to check manually, read release notes, or change automatic updates. When enabled, Ruvie checks shortly after launch and every six hours. It verifies each update’s signature and waits until you finish watching or reading before installing automatically.
+
+If you’re using an early development build without an update feed, install a current version using the [download buttons](#download).
+
+</details>
 
 ## Build from source
 
-Ruvie uses Rust, Tauri 2, React, TypeScript, and SQLite. Install Node.js 22 or newer, Rust stable (1.92 or newer), and the Tauri system prerequisites for your OS. Windows development also needs the C++ build tools and WebView2; Linux needs the WebKitGTK development libraries.
+Install Node.js 22 or newer, stable Rust 1.92 or newer, and the [Tauri prerequisites for your OS](https://v2.tauri.app/start/prerequisites/). Windows development requires C++ build tools and WebView2. Linux needs the WebKitGTK development libraries.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-For a browser-only interface preview, use `npm run dev:web`. Native file access, persistence, credentials, and desktop updates require the desktop app.
+Use `npm run dev:web` for a browser preview of the React interface. Native file access, desktop storage, credentials, and updates require the Tauri app.
+
+<details>
+<summary><strong>Run checks and build a desktop installer</strong></summary>
 
 ```bash
 npm run build
@@ -95,10 +123,14 @@ npm run test:rust
 npm run tauri:build
 ```
 
-Local desktop builds do not require the private release signing key. Maintainers can follow the [release workflow](docs/agent-releases.md) and [updater setup guide](docs/auto-updater.md) to publish signed updates. Keep signing keys outside the repository and never change the trusted key without a migration plan.
+Local builds don’t need a private signing key. Maintainers can follow the [release workflow](docs/agent-releases.md) and [updater setup guide](docs/auto-updater.md). Keep signing keys outside the repository.
+
+</details>
 
 ## Credits
 
-Ruvie is available under the [MIT License](LICENSE).
+Ruvie is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for fonts, libraries, and other bundled software.
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. Optional anime and manga catalog information comes from AniList. Fonts, libraries, and other third-party assets retain their respective licenses.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Anime and manga catalog information comes from AniList.
+
+<p align="center"><a href="#download">↑ Back to downloads</a></p>
