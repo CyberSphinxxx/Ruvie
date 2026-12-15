@@ -18,7 +18,7 @@ npm run dev:web       # Browser preview on http://127.0.0.1:5173
 npm run tauri:build   # Native release executable and installer
 ```
 
-For online playback, browse Movies/Series, open a title and select **Play**. Movie and TV catalogs use Ruvie's hosted metadata service automatically; users do not enter a TMDB key. The application token stays in the service's production environment. Alternatively, open **Stream**, enter a TMDB/IMDb ID and click **Load player**. Streaming needs internet; direct-ID mode does not save catalog-linked history.
+For online playback, browse Movies/Series, open a title and select **Play**. Movie and TV lookups run on the device using FlickLedger and TVmaze by default. Optional direct TMDB access is available in Settings → Online catalogs. See [direct catalogs](direct-catalog.md). Alternatively, open **Stream**, enter a TMDB/IMDb ID and click **Load player**. Streaming needs internet; direct-ID mode does not save catalog-linked history.
 
 Explore, anime, and manga browsing use AniList's public catalog without a key or account. No Settings setup is required. Older saved AniList keys are unused and can be removed in Settings.
 
@@ -40,4 +40,4 @@ Native tests cover SQLite persistence; the initial live browser playback session
 
 ## UI overhaul follow-up
 
-The initial UI overhaul used a TMDB read token saved in the OS vault and a metadata-only development snapshot. The current implementation uses the deployed public catalog service, a personal Home, and a shared spotlight/details flow. See [current research and verification](experience-overhaul.md) for the implementation and boundaries, and [earlier theme research](ui-overhaul-research.md) for historical context. Run `npm run dev:web` for the review preview or `npm run dev` for native features and persistent storage. `npm ci` also prepares FFmpeg; the native build copies the matching helper and license into the app bundle for MP4 exports.
+The initial UI overhaul used a TMDB read token saved in the OS vault and a metadata-only development snapshot. The desktop client now uses direct catalog requests, a personal Home, and a shared spotlight/details flow. See [current research and verification](experience-overhaul.md) for the implementation and boundaries, and [earlier theme research](ui-overhaul-research.md) for historical context. Run `npm run dev:web` for the review preview or `npm run dev` for native features and persistent storage. `npm ci` also prepares FFmpeg; the native build copies the matching helper and license into the app bundle for MP4 exports.
