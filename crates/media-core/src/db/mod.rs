@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod catalog;
+pub mod history;
 pub mod library;
 pub mod migrations;
 pub mod playlists;
@@ -152,6 +153,7 @@ mod tests {
         ] {
             let settings: AppSettings = serde_json::from_str(raw).unwrap();
             assert_eq!(settings.sidebar_design, SidebarDesign::Classic);
+            assert!(settings.ambient_light);
             assert_eq!(settings.theme, "paper");
         }
     }
@@ -163,12 +165,13 @@ mod tests {
 
         {
             let db = Database::open(&db_path).unwrap();
-            assert_eq!(db.schema_version(), 6);
+            assert_eq!(db.schema_version(), 7);
 
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
             settings.theme = "light".to_string();
             settings.sidebar_design = SidebarDesign::Rail;
+            settings.ambient_light = false;
             settings.max_concurrent_downloads = 3;
             db.update_settings(&settings).unwrap();
 
@@ -198,10 +201,11 @@ mod tests {
 
         // Reopen database to simulate app restart
         let db2 = Database::open(&db_path).unwrap();
-        assert_eq!(db2.schema_version(), 6);
+        assert_eq!(db2.schema_version(), 7);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
         assert_eq!(loaded.sidebar_design, SidebarDesign::Rail);
+        assert!(!loaded.ambient_light);
         assert_eq!(loaded.max_concurrent_downloads, 3);
 
         let state: String = db2
