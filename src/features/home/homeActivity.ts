@@ -66,7 +66,7 @@ export function watchActivity(item: ContinueWatchingItem, media?: MediaItem): Ho
     resumePath: item.preferredSourceId ? `/player/${encodeURIComponent(item.preferredSourceId)}` : (item.streamPath ?? titlePath(p.mediaItemId)),
     unit: [item.episodeLabel, item.episodeTitle].filter(Boolean).join(" · ") || null,
     progress, progressLabel: remaining > 0
-      ? (remaining < 60 ? "Less than 1 min left" : `${Math.ceil(remaining / 60)} min left`)
+      ? (remaining < 60 ? "<1 min left" : `${Math.ceil(remaining / 60)} min left`)
       : (p.positionSeconds > 0 ? `${formatDuration(p.positionSeconds)} watched` : "Just started"),
   };
 }
@@ -114,6 +114,13 @@ export function uniqueTitles<T extends { id: string }>(items: T[]): T[] {
 
 export const HIDDEN_PROGRESS_KEY = "ruvie.home.hidden-progress";
 type HiddenProgress = Record<string, string>;
+export function withHiddenProgress(hidden: HiddenProgress, item: HomeActivity): HiddenProgress {
+  // Always keep the title just dismissed, even when it's older than the other entries.
+  const recent = Object.entries(hidden).filter(([key]) => key !== item.unitId)
+    .sort((a, b) => Date.parse(b[1]) - Date.parse(a[1])).slice(0, 199);
+  return { ...Object.fromEntries(recent), [item.unitId]: item.updatedAt };
+}
+
 export function readHiddenProgress(): HiddenProgress {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(HIDDEN_PROGRESS_KEY) ?? "{}");
@@ -184,11 +191,11 @@ export function offlineTitles(
     ...availableJobs.filter((job) => !activeSources.has(job.sourceId) && !resumed.some((entry) => entry.offline && entry.id === job.mediaItemId &&
       (entry.source.type === "watch" ? entry.source.item.progress.episodeId === job.episodeId
         : entry.source.type === "manga" && entry.source.item.progress.chapterId === job.chapterId))).map((job) => ({
-      id: job.id, mediaId: job.mediaItemId, title: job.title, cover: titleMap.get(job.mediaItemId)?.cover ?? null,
+      id: job.id, mediaId: job.mediaItemId, title: job.title, cover: job.posterUrl ?? titleMap.get(job.mediaItemId)?.cover ?? null,
       subtitle: "Downloaded", path: "/downloads", job,
     })),
     ...chapters.filter((chapter) => !activePaths.has(chapter.path) && !activeNovelPaths.has(chapter.path)).map((chapter) => ({
-      id: chapter.key, title: chapter.title, cover: null, subtitle: chapter.chapter, path: chapter.path,
+      id: chapter.key, title: chapter.title, cover: chapter.coverUrl ?? null, subtitle: chapter.chapter, path: chapter.path,
     })),
     ...uniqueTitles(titles).filter((title) => title.offline && !accounted.has(title.id)).map((title) => ({
       id: title.id, mediaId: title.id, title: title.title, cover: title.cover,
