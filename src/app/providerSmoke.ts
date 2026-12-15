@@ -57,22 +57,68 @@ export async function checkProviders(phase: string, errors: string[]) {
   return results;
 }
 
+const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
+async function find(selector: string, timeout = 8000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const node = document.querySelector<HTMLElement>(selector);
+    if (node) return node;
+    await wait(100);
+  } while (Date.now() < deadline);
+  throw new Error("Missing player control");
+}
+
+// Opt-in live check. Exercise the download and overlay in the actual player.
+// Keep only timing and layout evidence, never dialogue or media in the report.
+async function checkSubtitles(position: () => number, errors: string[]) {
+  (await find(".stream-subtitle-trigger")).click();
+  (await find(".subtitle-search .btn-primary")).click();
+  const result = await find(".subtitle-finder [role=status], .subtitle-finder [role=alert]", 25000);
+  const search = result.textContent;
+  const match = document.querySelector<HTMLButtonElement>(".subtitle-results button");
+  if (!match) {
+    errors.push("No selectable subtitle match");
+    return { search };
+  }
+  const release = match.title;
+  const track = match.querySelector("small")?.textContent;
+  match.click();
+  const loaded = await find('.subtitle-current [aria-pressed="true"], .subtitle-finder [role=alert]', 25000);
+  if (loaded.matches('[role="alert"]')) {
+    errors.push("Subtitle download failed");
+    return { search, release, track, message: loaded.textContent };
+  }
+  const offset = document.querySelector(".subtitle-timing strong")?.textContent;
+  (await find('.stream-subtitle-drawer [aria-label="Close subtitles"]')).click();
+  await find(".stream-subtitle-drawer[hidden]");
+  const samples: { positionSeconds: number; characters: number; width: number; height: number }[] = [];
+  const deadline = Date.now() + 120000;
+  let previous = "";
+  while (samples.length < 2 && Date.now() < deadline) {
+    await wait(100);
+    const cue = document.querySelector<HTMLElement>(".stream-subtitles .player-sub-cue");
+    const frame = document.querySelector(".stream-stage iframe")?.getBoundingClientRect();
+    const text = cue?.textContent?.trim();
+    if (!cue || !frame || !text || text === previous ||
+        !cue.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const rect = cue.getBoundingClientRect();
+    if (!rect.width || !rect.height || rect.left < frame.left || rect.right > frame.right ||
+        rect.top < frame.top || rect.bottom > frame.bottom || rect.top < 0 || rect.bottom > innerHeight) continue;
+    const positionSeconds = position();
+    if (positionSeconds <= (samples.at(-1)?.positionSeconds ?? 0)) continue;
+    samples.push({ positionSeconds, characters: text.length, width: Math.round(rect.width), height: Math.round(rect.height) });
+    previous = text;
+  }
+  if (samples.length < 2) errors.push("Did not see two distinct captions over advancing video");
+  return { search, release, track, offset, samples };
+}
+
 // Unlike the isolated frame check, exercise the real direct-ID form and
 // distinguish a successful fallback from playback on the requested server.
 export async function checkMovieRecovery(phase: string, errors: string[]) {
-  const match = /^recovery-movie-([1-9]\d{0,11}|tt\d{7,12})-([\w-]+)$/.exec(phase);
+  const match = /^(?:recovery|subtitles)-movie-([1-9]\d{0,11}|tt\d{7,12})-([\w-]+)$/.exec(phase);
   const provider = STREAM_PROVIDERS.find(p => p.id === match?.[2]);
   if (!match || !provider) throw new Error("Unknown recovery test");
-  const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
-  const find = async (selector: string) => {
-    const deadline = Date.now() + 8000;
-    do {
-      const node = document.querySelector<HTMLElement>(selector);
-      if (node) return node;
-      await wait(100);
-    } while (Date.now() < deadline);
-    throw new Error("Missing player control");
-  };
   await find(".ruvie-shell");
   history.pushState({}, "", "/stream");
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -94,6 +140,8 @@ export async function checkMovieRecovery(phase: string, errors: string[]) {
   let active: HTMLIFrameElement | null = null;
   let first: number | undefined;
   let advanced = 0;
+  let position = 0;
+  let duration = 0;
   const current = () => {
     const frame = document.querySelector<HTMLIFrameElement>(".stream-stage iframe");
     if (!frame) return null;
@@ -115,6 +163,8 @@ export async function checkMovieRecovery(phase: string, errors: string[]) {
     const target = { mediaType: "movie" as const, id: input.value };
     const playback = readPlaybackEvent(event, attempt.frame.contentWindow, target, attempt.server.id);
     if (playback?.status === "playing") {
+      position = playback.position;
+      duration = playback.duration;
       first ??= playback.position;
       advanced = playback.position - first;
     }
@@ -127,7 +177,11 @@ export async function checkMovieRecovery(phase: string, errors: string[]) {
       const attempt = current();
       if (attempts.length && attempts[0] !== provider.id) throw new Error("Wrong initial server");
       if (attempt && advanced >= 2 && document.querySelector('.watch-status[data-playing="true"]')) {
-        return { attempts, playing: attempt.server.id, id: input.value, advanced };
+        const result = { attempts, playing: attempt.server.id, id: input.value, advanced };
+        if (!phase.startsWith("subtitles-")) return result;
+        const subtitles = await checkSubtitles(() => position, errors);
+        if (current()?.frame !== attempt.frame) errors.push("Player changed during subtitle check");
+        return { ...result, duration, subtitles, checkedAt: new Date().toISOString() };
       }
       await wait(100);
     }
