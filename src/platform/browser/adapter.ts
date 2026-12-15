@@ -27,6 +27,7 @@ import {
 } from "../../features/player/subtitleEngine";
 import {
   hasLivePreview,
+  liveMetadata,
   getPreviewCatalog,
   previewCatalog,
   previewDetails,
@@ -183,6 +184,13 @@ export const browserPlatformAdapter: PlatformAdapter = {
     unsupported("OS Credential Vault removal");
   },
 
+  async catalogMetadata(request) {
+    if (!hasLivePreview()) unsupported("Catalog metadata");
+    return liveMetadata({ op: "metadata", request });
+  },
+  async clearCatalogCache() {
+    unsupported("Desktop catalog cache");
+  },
   async listMoods(): Promise<MoodDefinition[]> {
     return STATIC_MOODS;
   },
