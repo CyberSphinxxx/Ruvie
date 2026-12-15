@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ruvie_core::db::history::{HistoryCursors, HistoryFilter, HistoryPage};
 use ruvie_core::db::progress::ContinueWatchingItem;
 use ruvie_core::domain::{
     MediaKind, PlaybackDescriptor, SkipSegment, VideoBookmark, WatchProgress,
@@ -64,6 +65,43 @@ pub async fn progress_get_watch(
         .db
         .get_watch_progress(&media_item_id, episode_id.as_deref())
         .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn progress_watched_episodes(
+    media_item_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<(i32, i32)>, ApiError> {
+    state
+        .db
+        .watched_episodes(&media_item_id)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn history_page(
+    filter: HistoryFilter,
+    before: HistoryCursors,
+    limit: u32,
+    state: State<'_, AppState>,
+) -> Result<HistoryPage, ApiError> {
+    state
+        .db
+        .history_page(filter, before, limit)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn history_remove(
+    kind: String,
+    id: String,
+    updated_at: String,
+    state: State<'_, AppState>,
+) -> Result<bool, ApiError> {
+    state
+        .db
+        .remove_history(&kind, &id, &updated_at)
+        .map_err(Into::into)
 }
 
 #[tauri::command]
