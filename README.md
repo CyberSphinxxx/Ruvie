@@ -59,6 +59,10 @@ Windows is the most extensively tested platform. The Mac and Linux builds pass a
 
 **Watch.** Play MP4, WebM, and supported HLS video. Adjust subtitle timing, use two subtitle tracks, loop a scene, or switch to picture in picture. Set a sleep timer for late nights.
 
+**Missing subtitles?** Even if the server’s CC menu is empty, open **Subtitles** above a movie or episode, or **Add subtitles** on a local video. Choose a language, select **Find subtitles**, then pick a track. If a movie has no matches in that language, you can search one of the suggested languages or load an SRT, VTT, ASS or SSA file. If the timing is off, pause at the start of a spoken line, choose **Sync to dialogue**, find that line and select **Start this line now**.
+
+Online searches send the title ID or the title you enter, year when available, and chosen language to [SubtitleDB](https://thesubtitledb.org/). The video stays on your device. Search results and online tracks last for the current playback session. Streaming subtitles need a server that reports playback time. Use Ruvie’s fullscreen control to keep them visible.
+
 **Read.** Choose single pages, spreads, or a long strip for manga. Adjust text size and spacing in novels. Save a page or paragraph and jump back from **Bookmarks** on the title page.
 
 **Make it yours.** Pick a theme and a sidebar layout in Settings. Search preferences while your video stays open, or turn on Incognito from the quick menu to keep a session out of History.
@@ -122,6 +126,8 @@ npm run clippy
 npm run test:rust
 npm run tauri:build
 ```
+
+**Movie and TV catalogs in source builds** work directly from each PC. [FlickLedger](https://flickledger.com/developers) provides discovery and top search matches. You can search by IMDb ID or type `tmdb:movie:603` or `tmdb:tv:1399`. The desktop app can search previously seen movies and series offline. Selected film series use [Wikidata](https://www.wikidata.org/wiki/Wikidata:Data_access). [TVmaze](https://www.tvmaze.com/api) provides numbered episodes and stills under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). If the player uses a different order, choose **Enter numbers**. For full TMDB search, collections, logos and TMDB episode order, connect a personal API Read Access Token in **Settings → Online catalogs**. See [catalog choices and caching](docs/direct-catalog.md).
 
 Local builds don’t need a private signing key. Maintainers can follow the [release workflow](docs/agent-releases.md) and [updater setup guide](docs/auto-updater.md). Keep signing keys outside the repository.
 
