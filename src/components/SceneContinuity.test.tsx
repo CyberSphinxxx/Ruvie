@@ -81,9 +81,11 @@ describe("scene continuity", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next featured title" }));
     await act(async () => { decoding.get("/b.jpg")?.(); });
     expect(screen.queryByRole("heading", { name: "Story b" })).not.toBeInTheDocument();
+    expect(container.querySelector(".scene-light img:last-child")).toHaveAttribute("src", "/a.jpg");
     await act(async () => { decoding.get("/c.jpg")?.(); });
     await waitFor(() => expect(screen.getByRole("heading", { name: "Story c" })).toBeInTheDocument());
     expect(container.querySelector(".scene-image:not(.is-outgoing) img")).toHaveAttribute("src", "/c.jpg");
+    expect(container.querySelector(".scene-light img:last-child")).toHaveAttribute("src", "/c.jpg");
     expect(container.querySelectorAll(".scene-image").length).toBeLessThanOrEqual(2);
   });
 
@@ -146,6 +148,7 @@ describe("scene continuity", () => {
     await act(async () => {});
     expect(decode).toHaveBeenCalledTimes(1);
     expect(container.querySelector(".scene-image:not(.is-outgoing) img")).toBeNull();
+    expect(container.querySelector(".scene-light")).toBeNull();
     rerender(<SceneBackdrop mediaKey="a" title="Story a" image="/arrived.jpg" />);
     await waitFor(() => expect(container.querySelector(".scene-image:not(.is-outgoing) img")).toHaveAttribute("src", "/arrived.jpg"));
     expect(decode).toHaveBeenCalledTimes(2);
