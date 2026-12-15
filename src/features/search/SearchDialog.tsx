@@ -72,11 +72,18 @@ export function SearchDialog({ query, onQueryChange, initialScope = "tmdb", onDi
   const page = warm ?? result?.page;
   const current = page ? { items: previewItems(page, term), total: page.totalResults, error: "" }
     : result?.error ? { items: [], total: 0, error: result.error } : null;
+  const notice = page && "notice" in page ? page.notice : null;
   const loading = ready && !current;
   const allResults = scope === "novels" ? `/novels?q=${encodeURIComponent(term)}`
     : `/search?${new URLSearchParams({ q: term, catalog, ...(kind ? { kind } : {}) })}`;
 
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const reconnect = () => setRetry(value => value + 1);
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
+  }, [notice]);
   useEffect(() => {
     if (!ready || warm) return;
     let active = true;
@@ -110,7 +117,7 @@ export function SearchDialog({ query, onQueryChange, initialScope = "tmdb", onDi
       if (ready) { onDismiss(); navigate(allResults); }
     }}>
       <Search size={17} aria-hidden="true" />
-      <input ref={input} type="search" aria-label="Search titles" placeholder="Search by title" maxLength={160}
+      <input ref={input} type="search" aria-label="Search titles" placeholder={scope === "tmdb" ? "Title, IMDb ID or tmdb:movie:603" : "Search by title"} maxLength={160}
         value={query} autoComplete="off" spellCheck={false} onChange={event => onQueryChange(event.target.value)}
         onKeyDown={event => {
           if (event.key === "Escape") { event.preventDefault(); onDismiss(); return; }
@@ -130,7 +137,7 @@ export function SearchDialog({ query, onQueryChange, initialScope = "tmdb", onDi
         <p>Type at least two characters to search.</p>
       </div> : loading ? <div className="search-dialog-loading" role="status"><span className="search-loading-line" />Searching {scopeLabel.toLowerCase()}…</div>
         : current?.error ? <div className="search-dialog-empty" role="alert"><h3>Search is unavailable</h3><p>{current.error}</p><button className="btn btn-sm" onClick={() => setRetry(value => value + 1)}>Try again</button></div>
-          : !current?.items.length ? <div className="search-dialog-empty" role="status"><h3>No matches for “{term}”</h3><p>Try another title or choose a different catalog.</p></div>
+          : !current?.items.length ? <div className="search-dialog-empty" role="status"><h3>No matches for “{term}”</h3><p>{notice ?? "Try another title or choose a different catalog."}</p></div>
             : <ul className="search-results" ref={resultsRef} onKeyDown={event => {
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                 const links = [...event.currentTarget.querySelectorAll("a")];
@@ -145,6 +152,7 @@ export function SearchDialog({ query, onQueryChange, initialScope = "tmdb", onDi
     </div>
     {(loading || !!current?.items.length) && <footer className="search-dialog-footer">
       <span role="status">{current && <>
+        {notice && <>{notice} </>}
         {current.total > current.items.length && `${current.items.length} of `}
         {current.total.toLocaleString()} {current.total === 1 ? "match" : "matches"}
       </>}</span>
