@@ -19,11 +19,55 @@ import {
 } from './subtitleEngine';
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   setIncognito(false);
   setPlatformAdapterForTesting(null);
 });
 
 describe('PlayerPage controls, captions, next episode, and progress persistence (T03.1–Phase 13)', () => {
+  it('finds subtitles for an imported movie by editable title and adds a primary track without reloading', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('', { status: 404 }))
+      .mockResolvedValueOnce(Response.json({
+        title: { name: 'Night Walk', media_type: 'movie', year: 2012 },
+        subtitles: { items: [{ id: 15, format: 'srt', language: 'fr', release_name: 'Test French' }] },
+      })).mockResolvedValueOnce(new Response('1\n00:00:08,000 --> 00:00:13,000\nSample line'));
+    vi.stubGlobal('fetch', fetch);
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter,
+      getPlaybackDescriptor: vi.fn().mockResolvedValue({
+        sourceId: 's', mediaItemId: 'film', mimeType: 'video/mp4', streamUrl: 'blob:example',
+        isOffline: true, subtitles: [], chapters: [], durationSeconds: 100, resumePositionSeconds: 0,
+      }),
+      getMediaDetails: vi.fn().mockResolvedValue({
+        item: { id: 'film', title: 'My import', kind: 'movie', releaseYear: 2012 },
+        episodes: [], chapters: [], sources: [], externalRefs: [],
+      }),
+    });
+    render(<MemoryRouter initialEntries={['/player/s']}>
+      <Routes><Route path="/player/:sourceId" element={<PlayerPage settings={DEFAULT_APP_SETTINGS} />} /></Routes>
+    </MemoryRouter>);
+    const add = await screen.findByRole('button', { name: 'Add subtitles' });
+    const video = document.querySelector('video')!;
+    const load = vi.spyOn(video, 'load');
+    fireEvent.click(add);
+    const query = await screen.findByLabelText('Title to search');
+    expect(query).toHaveValue('My import');
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.change(query, { target: { value: 'Night Walk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find subtitles' }));
+    await screen.findByText(/No English subtitles found/);
+    fireEvent.click(screen.getByLabelText('Subtitle language'));
+    fireEvent.click(screen.getByRole('option', { name: 'French' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find subtitles' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Test French/ }));
+    expect(await screen.findByLabelText('Primary subtitle track')).toHaveTextContent('Test French');
+    expect(fetch.mock.calls[1][0].searchParams.get('q')).toBe('Night Walk');
+    expect(fetch.mock.calls[1][0].searchParams.get('lang')).toBe('fr');
+    video.currentTime = 10;
+    fireEvent.timeUpdate(video);
+    expect(await screen.findByText('Sample line')).toBeVisible();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('does not save the last private frame when closing after switching off incognito', async () => {
     const saveWatchProgress = vi.fn().mockResolvedValue({});
     const url = 'http://ruvie-media.localhost/item/private';
