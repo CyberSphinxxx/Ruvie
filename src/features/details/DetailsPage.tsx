@@ -198,6 +198,7 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
     ) ?? null;
   const isManga = item.kind === "manga";
   const streamTarget = catalogStreamTarget(details);
+  const awaitingStream = sourcesPending && item.origin === "tmdb" && (item.kind === "movie" || item.kind === "series");
 
   return (
     <section className={pageClass}>
@@ -217,7 +218,7 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
         image={item.backdropUrl} poster={item.posterUrl} genres={item.genres}
         back={back} stageTarget={stageTarget}
         meta={<TitleFacts item={item} />}>
-        <span className={`details-primary-slot${item.hasPlayableSource || streamTarget || item.kind === "manga" || item.kind === "anime" ? " is-reserved" : ""}`}>
+        <span className={`details-primary-slot${item.hasPlayableSource || streamTarget || awaitingStream || isManga || item.kind === "anime" ? " is-reserved" : ""}`}>
           {isManga && !primaryPlayable && (
             <a className="btn btn-primary" {...reading.link}>
               <BookOpen size={18} aria-hidden="true" />
@@ -271,14 +272,6 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
           )}
           {item.hasPlayableSource && !primaryPlayable && !streamTarget && item.kind !== "anime" && item.kind !== "manga" && <span className="caption-copy">{sourcesPending ? "Checking sources…" : "No playable file attached"}</span>}
         </span>
-        {item.kind === "movie" && !item.hasOfflineCopy && streamTarget && (
-          <Link className="btn" to={`/stream/${encodeURIComponent(item.id)}?download=1`}>
-            <Download size={17} aria-hidden="true" />Download
-          </Link>
-        )}
-
-        {item.kind === "movie" && (item.hasOfflineCopy || details.sources.length > 0) &&
-          <DownloadFolderButton mediaId={item.id} />}
         <button
           type="button"
           className="btn details-favorite"
@@ -406,6 +399,13 @@ function DetailsScreen({ id, stageTarget, initialItem }: DetailsProps & { id?: s
             </div></div>
           )}
         </DetailMore>
+        {item.kind === "movie" && !item.hasOfflineCopy && streamTarget && (
+          <Link className="btn" to={`/stream/${encodeURIComponent(item.id)}?download=1`}>
+            <Download size={17} aria-hidden="true" />Download
+          </Link>
+        )}
+        {item.kind === "movie" && (item.hasOfflineCopy || details.sources.length > 0) &&
+          <DownloadFolderButton mediaId={item.id} />}
       </DetailStage>
 
       <div className="spotlight-details-content">
