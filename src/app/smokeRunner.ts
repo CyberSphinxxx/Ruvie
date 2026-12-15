@@ -281,10 +281,10 @@ export async function runNativeSmokeChecks(cfg: SmokeConfig): Promise<void> {
     await invoke("smoke_submit_report", { report });
     return;
   }
-  if (cfg.phase.startsWith("providers-") || cfg.phase.startsWith("recovery-movie-")) {
+  if (cfg.phase.startsWith("providers-") || /^(recovery|subtitles)-movie-/.test(cfg.phase)) {
     try {
       const { checkProviders, checkMovieRecovery } = await import("./providerSmoke");
-      const check = cfg.phase.startsWith("recovery-movie-") ? checkMovieRecovery : checkProviders;
+      const check = cfg.phase.startsWith("providers-") ? checkProviders : checkMovieRecovery;
       report.contentResults = await check(cfg.phase, report.errors);
     } catch {
       report.errors.push("Unable to run the provider checks");
