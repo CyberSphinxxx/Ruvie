@@ -12,6 +12,20 @@ pub async fn moods_list() -> Result<Vec<MoodDefinition>, ApiError> {
 }
 
 #[tauri::command]
+pub async fn catalog_metadata(
+    request: ruvie_core::providers::tmdb::MetadataRequest,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, ApiError> {
+    state.tmdb.metadata(request).await.map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn catalog_clear_cache(state: State<'_, AppState>) -> Result<(), ApiError> {
+    state.tmdb.clear_cache().map_err(ApiError::from)?;
+    state.novels.clear_catalog_cache().map_err(ApiError::from)
+}
+
+#[tauri::command]
 pub async fn catalog_browse(
     query: CatalogQuery,
     provider: Option<String>,
@@ -83,6 +97,10 @@ pub async fn catalog_search(
 ) -> Result<CatalogPage, ApiError> {
     let prov = provider.as_deref().unwrap_or("local");
     match prov {
+        "tmdb-local" => state
+            .tmdb
+            .search_on_device(&query, kind)
+            .map_err(ApiError::from),
         "tmdb" => state
             .tmdb
             .search(&query, kind, page.unwrap_or(1))
