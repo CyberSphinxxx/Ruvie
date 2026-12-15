@@ -76,8 +76,11 @@ it("shows the clicked title immediately, joins pending work and never waits for 
   expect(screen.getByRole("heading", { name: item.title })).toBe(title);
   expect(platform.prepareStream).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("link", { name: "Play" }));
-  expect(screen.getByRole("heading", { name: item.title })).toBeVisible();
+  expect(screen.getByRole("heading", { name: item.title, level: 1 })).toBeVisible();
+  expect(container.querySelector(".watch-heading")).toHaveTextContent(item.overview!);
   await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  expect(container.querySelector(".watch-heading")!.compareDocumentPosition(container.querySelector("iframe")!))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(platform.prepareStream).toHaveBeenCalledExactlyOnceWith("show", 1, 1);
   expect(platform.getMediaDetails).toHaveBeenCalledTimes(1);
 });
@@ -103,7 +106,7 @@ it("ignores passing pointers, warms on focus, and shows episodes before slow sti
   fireEvent.click(screen.getByRole("tab", { name: "Episodes" }));
   expect(screen.getByRole("link", { name: /Departure/ })).toBeVisible();
   await act(async () => fireEvent.click(screen.getByRole("link", { name: /Departure/ })));
-  expect(screen.getByRole("combobox", { name: "Episode" })).toHaveTextContent("Departure");
+  expect(screen.getByRole("button", { name: /Episode 1 · Departure/ })).toHaveAttribute("aria-current", "true");
   expect(platform.getStreamOptions).toHaveBeenCalledTimes(1);
 });
 
