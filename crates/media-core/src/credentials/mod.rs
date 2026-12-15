@@ -71,6 +71,7 @@ impl fmt::Display for SecretString {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialStatus {
+    pub direct_catalog: bool,
     pub provider: String,
     pub configured: bool,
     pub masked_hint: Option<String>,
@@ -180,6 +181,9 @@ impl CredentialVault for OsKeyringVault {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct StoredCredentialMeta {
+    // Older builds marked saved TMDB tokens as unused. Require a new save to opt in.
+    #[serde(default)]
+    direct_catalog: bool,
     masked_hint: Option<String>,
     last_validated_at: Option<String>,
 }
@@ -265,12 +269,14 @@ impl CredentialService {
         self.vault.set_secret(&account, &secret)?;
 
         let meta = StoredCredentialMeta {
+            direct_catalog: provider == "tmdb",
             masked_hint: Some(secret.masked_hint()),
             last_validated_at: None,
         };
         self.save_meta(provider, &meta)?;
 
         Ok(CredentialStatus {
+            direct_catalog: provider == "tmdb" && self.direct_catalog(),
             provider: provider.to_string(),
             configured: true,
             masked_hint: meta.masked_hint,
@@ -286,12 +292,17 @@ impl CredentialService {
         self.save_meta(provider, &StoredCredentialMeta::default())?;
 
         Ok(CredentialStatus {
+            direct_catalog: provider == "tmdb" && self.direct_catalog(),
             provider: provider.to_string(),
             configured: false,
             masked_hint: None,
             last_validated_at: None,
             vault_backend: self.vault.backend_name().to_string(),
         })
+    }
+
+    pub(crate) fn direct_catalog(&self) -> bool {
+        self.load_meta("tmdb").direct_catalog
     }
 
     pub fn get_secret_internal(&self, provider: &str) -> CoreResult<Option<SecretString>> {
@@ -310,6 +321,7 @@ impl CredentialService {
             .or(if configured { meta.masked_hint } else { None });
 
         Ok(CredentialStatus {
+            direct_catalog: provider == "tmdb" && self.direct_catalog(),
             provider: provider.to_string(),
             configured,
             masked_hint,
