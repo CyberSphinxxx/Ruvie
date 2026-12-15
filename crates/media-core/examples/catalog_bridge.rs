@@ -17,6 +17,7 @@ use std::{
 struct Request {
     id: u64,
     op: String,
+    request: Option<ruvie_core::providers::tmdb::MetadataRequest>,
     provider: Option<String>,
     query: Option<String>,
     kind: Option<MediaKind>,
@@ -28,7 +29,7 @@ struct Request {
     season: Option<i32>,
 }
 
-async fn handle(core: &MediaCore, r: &Request) -> CoreResult<Value> {
+async fn handle(core: &MediaCore, r: Request) -> CoreResult<Value> {
     let page = r.page.unwrap_or(1);
     if !(1..=500).contains(&page)
         || r.query.as_ref().is_some_and(|s| s.chars().count() > 160)
@@ -36,6 +37,12 @@ async fn handle(core: &MediaCore, r: &Request) -> CoreResult<Value> {
         || r.mood.as_ref().is_some_and(|s| s.len() > 100)
     {
         return Err(CoreError::InvalidInput("Invalid catalog request.".into()));
+    }
+    if r.op == "metadata" {
+        let request = r
+            .request
+            .ok_or_else(|| CoreError::InvalidInput("Missing panel.".into()))?;
+        return core.tmdb.metadata(request).await;
     }
     if r.op == "novels" {
         return serde_json::to_value(core.novels.search(r.query.as_deref(), page).await?)
@@ -161,7 +168,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::args()
         .nth(1)
         .ok_or("An isolated metadata directory is required")?;
-    let core = MediaCore::new(Some(PathBuf::from(root)))?;
+    let mut core = MediaCore::new(Some(PathBuf::from(root)))?;
+    std::sync::Arc::get_mut(&mut core.tmdb)
+        .expect("new provider")
+        .public_only();
     for line in io::stdin().lock().lines() {
         let line = line?;
         if line.len() > 16384 {
@@ -170,9 +180,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Ok(r) = serde_json::from_str::<Request>(&line) else {
             continue;
         };
-        let response = match handle(&core, &r).await {
-            Ok(result) => json!({"id":r.id,"result":result}),
-            Err(e) => json!({"id":r.id,"error":e.to_api_error()}),
+        let id = r.id;
+        let response = match handle(&core, r).await {
+            Ok(result) => json!({"id":id,"result":result}),
+            Err(e) => json!({"id":id,"error":e.to_api_error()}),
         };
         println!("{}", response);
         io::stdout().flush()?;
