@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const MAX_NOVEL_BYTES: usize = 5 * 1024 * 1024;
+const MAX_CATALOG_PAGE: u32 = 500;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NovelBook {
@@ -62,6 +63,15 @@ pub struct NovelCatalogPage {
     pub page: u32,
     pub total_pages: u32,
     pub total_results: u32,
+}
+
+// AniList's lastPage can be too low. Expose the next confirmed page like the anime feed.
+fn catalog_page_limit(page: u32, page_info: &serde_json::Value) -> u32 {
+    if page < MAX_CATALOG_PAGE && page_info["hasNextPage"] == true {
+        page + 1
+    } else {
+        page
+    }
 }
 
 pub fn parse_chapters(text: &str) -> CoreResult<Vec<NovelChapter>> {
@@ -270,12 +280,13 @@ impl NovelService {
     }
     pub async fn search(&self, query: Option<&str>, page: u32) -> CoreResult<NovelCatalogPage> {
         let query = query.map(str::trim).filter(|s| !s.is_empty());
-        if query.is_some_and(|q| q.chars().count() > 160) || !(1..=500).contains(&page) {
+        if query.is_some_and(|q| q.chars().count() > 160) || !(1..=MAX_CATALOG_PAGE).contains(&page)
+        {
             return Err(CoreError::InvalidInput(
                 "Search is limited to 160 characters and 500 pages.".into(),
             ));
         }
-        let cache_key = format!("novels:v1:{}:{}", query.unwrap_or(""), page);
+        let cache_key = format!("novels:v2:{}:{}", query.unwrap_or(""), page);
         if let Some(cached) = self.db.get_cache_entry(&cache_key)? {
             if let Ok(mut result) = serde_json::from_str::<NovelCatalogPage>(&cached) {
                 for book in &mut result.books {
@@ -286,7 +297,7 @@ impl NovelService {
                 return Ok(result);
             }
         }
-        let response=self.http.post("https://graphql.anilist.co").json(&serde_json::json!({"query":"query($search:String,$page:Int){Page(page:$page,perPage:20){pageInfo{currentPage lastPage total} media(search:$search,type:MANGA,format:NOVEL,isAdult:false,sort:POPULARITY_DESC){id title{english romaji} description(asHtml:false) coverImage{extraLarge} bannerImage genres startDate{year}}}}","variables":{"search":query,"page":page}})).send().await.map_err(|_| CoreError::Offline("The novel catalog could not be reached. Imported books still work offline.".into()))?;
+        let response=self.http.post("https://graphql.anilist.co").json(&serde_json::json!({"query":"query($search:String,$page:Int){Page(page:$page,perPage:20){pageInfo{hasNextPage total} media(search:$search,type:MANGA,format:NOVEL,isAdult:false,sort:POPULARITY_DESC){id title{english romaji} description(asHtml:false) coverImage{extraLarge} bannerImage genres startDate{year}}}}","variables":{"search":query,"page":page}})).send().await.map_err(|_| CoreError::Offline("The novel catalog could not be reached. Imported books still work offline.".into()))?;
         if response.status().as_u16() == 429 {
             return Err(CoreError::RateLimit(
                 "The novel catalog is busy. Try again shortly.".into(),
@@ -345,10 +356,7 @@ impl NovelService {
         let result = NovelCatalogPage {
             books,
             page,
-            total_pages: data
-                .pointer("/pageInfo/lastPage")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(1) as u32,
+            total_pages: catalog_page_limit(page, &data["pageInfo"]),
             total_results: data
                 .pointer("/pageInfo/total")
                 .and_then(|v| v.as_u64())
@@ -368,6 +376,17 @@ impl NovelService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn novel_paging_follows_confirmed_availability_and_respects_the_limit() {
+        let more = serde_json::json!({"hasNextPage": true, "lastPage": 1});
+        let end = serde_json::json!({"hasNextPage": false, "lastPage": 5});
+        assert_eq!(catalog_page_limit(1, &more), 2);
+        assert_eq!(catalog_page_limit(2, &end), 2);
+        assert_eq!(
+            catalog_page_limit(MAX_CATALOG_PAGE, &more),
+            MAX_CATALOG_PAGE
+        );
+    }
     #[test]
     fn text_is_split_without_executing_markup() {
         let chapters = parse_chapters(
