@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { PopupOwner } from './PopupOwner';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { ICON_STROKE } from './Icons';
@@ -7,6 +8,7 @@ export interface SelectOption {
   value: string;
   label: string;
   description?: string;
+  muted?: boolean;
 }
 
 interface SelectProps {
@@ -20,6 +22,7 @@ interface SelectProps {
   disabled?: boolean;
   className?: string;
   placeholder?: string;
+  triggerIcon?: React.ReactNode;
 }
 
 interface PopupCoords {
@@ -46,8 +49,10 @@ export const Select: React.FC<SelectProps> = ({
   disabled = false,
   className = '',
   placeholder = 'Select…',
+  triggerIcon,
 }) => {
   const autoId = useId();
+  const owner = useContext(PopupOwner);
   const listboxId = `${autoId}-listbox`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -61,6 +66,7 @@ export const Select: React.FC<SelectProps> = ({
   const [coords, setCoords] = useState<PopupCoords | null>(null);
 
   const selectedOption = options.find((o) => o.value === value) ?? null;
+  const iconOnly = Boolean(triggerIcon);
 
   const updatePosition = useCallback(() => {
     const btn = triggerRef.current;
@@ -69,7 +75,17 @@ export const Select: React.FC<SelectProps> = ({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     // Match trigger width without overflowing small viewports
-    const desiredWidth = Math.min(Math.max(rect.width, 124), Math.max(124, vw - 16));
+    const desiredWidth = Math.min(Math.max(rect.width, iconOnly ? 300 : 124), Math.max(124, vw - 16));
+    // A narrow icon trigger leaves enough room to keep the toolbar accessible beside the menu.
+    if (iconOnly && rect.left >= desiredWidth + 26) {
+      const maxHeight = Math.min(272, vh - 16);
+      setCoords({
+        left: rect.left - desiredWidth - 18,
+        top: Math.max(8, Math.min(rect.top, vh - maxHeight - 8)),
+        width: desiredWidth, maxHeight, openAbove: false,
+      });
+      return;
+    }
     const spaceBelow = vh - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
     const estHeight = Math.min(264, options.length * 36 + 12);
@@ -94,7 +110,7 @@ export const Select: React.FC<SelectProps> = ({
       openAbove,
       maxHeight,
     });
-  }, [options.length, placement]);
+  }, [options.length, placement, iconOnly]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -140,7 +156,7 @@ export const Select: React.FC<SelectProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
-        triggerRef.current?.focus();
+        triggerRef.current?.focus({ preventScroll: true });
       }
     };
 
@@ -165,7 +181,13 @@ export const Select: React.FC<SelectProps> = ({
     const activeEl = menuRef.current.querySelector<HTMLElement>(
       `[data-option-index="${highlightedIndex}"]`,
     );
-    activeEl?.scrollIntoView?.({ block: 'nearest' });
+    const menu = menuRef.current;
+    if (activeEl && menu) {
+      const top = activeEl.offsetTop;
+      const bottom = top + activeEl.offsetHeight;
+      if (top < menu.scrollTop) menu.scrollTop = top;
+      else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+    }
   }, [open, highlightedIndex]);
 
   const commit = useCallback(
@@ -175,7 +197,7 @@ export const Select: React.FC<SelectProps> = ({
       }
       setOpen(false);
       onChange(nextValue);
-      triggerRef.current?.focus();
+      triggerRef.current?.focus({ preventScroll: true });
     },
     [onChange],
   );
@@ -249,15 +271,19 @@ export const Select: React.FC<SelectProps> = ({
           }
         }}
       >
-        <span className="ruvie-select-value">
-          {selectedOption ? selectedOption.label : placeholder}
-        </span>
-        <ChevronDown
-          size={14}
-          strokeWidth={ICON_STROKE}
-          className="ruvie-select-chevron"
-          aria-hidden="true"
-        />
+        {triggerIcon ?? (
+          <>
+            <span className="ruvie-select-value">
+              {selectedOption ? selectedOption.label : placeholder}
+            </span>
+            <ChevronDown
+              size={14}
+              strokeWidth={ICON_STROKE}
+              className="ruvie-select-chevron"
+              aria-hidden="true"
+            />
+          </>
+        )}
       </button>
 
       {open &&
@@ -267,6 +293,7 @@ export const Select: React.FC<SelectProps> = ({
             ref={menuRef}
             id={listboxId}
             role="listbox"
+            data-popup-owner={owner}
             aria-label={ariaLabel}
             className={`ruvie-select-menu${coords.openAbove ? ' is-above' : ''}`}
             style={{
@@ -288,6 +315,8 @@ export const Select: React.FC<SelectProps> = ({
                   role="option"
                   tabIndex={-1}
                   aria-selected={isSelected}
+                  data-muted={opt.muted && !isSelected || undefined}
+                  aria-description={opt.description}
                   data-option-index={idx}
                   className={`ruvie-select-option${isSelected ? ' is-selected' : ''}${
                     isHighlighted ? ' is-highlighted' : ''

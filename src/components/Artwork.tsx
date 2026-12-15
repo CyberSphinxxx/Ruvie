@@ -14,20 +14,23 @@ export const Artwork: React.FC<{
   eager?: boolean;
   className?: string;
   fallbackIcon?: React.ReactNode;
-}> = ({ src, title, eager, className = "", fallbackIcon }) => {
+  responsive?: boolean;
+  showFallback?: boolean;
+}> = ({ src, title, eager, className = "", fallbackIcon, responsive = true, showFallback = true }) => {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const failed = Boolean(src && failedSrc === src);
   return (
     <div className={`artwork ${className}`}>
-      <div className="artwork-fallback" aria-hidden="true">
+      {showFallback && (!src || failed) && <div className="artwork-fallback" aria-hidden="true">
         {fallbackIcon ?? <Film size={28} />}
         <span>{title.slice(0, 2).toUpperCase()}</span>
-      </div>
+      </div>}
       {src && !failed && (
         <img
+          draggable={false}
           src={src}
           srcSet={
-            className === "feature-art" &&
+            responsive && className === "feature-art" &&
             src.startsWith("https://image.tmdb.org/t/p/")
               ? `${wideArtwork(src, "w780")} 780w, ${wideArtwork(src, "w1280")} 1280w, ${wideArtwork(src, "original")} 1920w`
               : undefined

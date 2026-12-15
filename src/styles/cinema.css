@@ -37,7 +37,7 @@ input:focus-visible {
     transform var(--dur-fast);
 }
 .btn:hover {
-  transform: translateY(-1px);
+
 }
 .btn:active {
   transform: translateY(0);
@@ -513,7 +513,7 @@ input:focus-visible {
   display: none;
 }
 .cinema-rail-poster > * {
-  flex: 0 0 clamp(158px, 14.1vw, 224px);
+  flex: 0 0 clamp(144px, 13vw, 192px);
   scroll-snap-align: start;
 }
 .cinema-rail-landscape > * {
@@ -719,90 +719,6 @@ input:focus-visible {
   border-radius: var(--r-sm);
   font-size: 0.875rem;
   line-height: 1.6;
-}
-.details-hero-stage {
-  margin-bottom: 32px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  background: var(--bg-stage);
-  color: var(--hero-ink);
-}
-.details-hero-backdrop {
-  opacity: 0.7;
-}
-.details-hero-backdrop img {
-  object-position: center 24%;
-}
-.details-hero-scrim {
-  background: linear-gradient(
-    90deg,
-    rgb(7 9 14 / 97%),
-    rgb(7 9 14 / 76%) 45%,
-    rgb(7 9 14 / 45%)
-  );
-}
-.details-hero {
-  position: relative;
-  z-index: 1;
-  padding: 48px;
-  gap: 36px;
-  align-items: center;
-}
-.details-poster {
-  width: 210px;
-  flex-basis: 210px;
-  border-radius: var(--r-md);
-  overflow: hidden;
-  box-shadow: 0 20px 50px rgb(0 0 0 / 35%);
-}
-.details-info {
-  min-width: 0;
-}
-.details-info .detail-title {
-  color: var(--hero-ink);
-  font-size: clamp(2rem, 4vw, 3.8rem);
-  font-weight: 500;
-  line-height: 1.05;
-  margin-block: 18px;
-}
-.details-info .muted-copy {
-  color: var(--hero-muted);
-}
-.details-overview {
-  color: var(--hero-muted);
-  line-height: 1.8;
-  font-size: 0.875rem;
-  max-width: 68ch;
-}
-.details-info .meta-line {
-  color: var(--hero-muted);
-  font-size: 0.75rem;
-}
-.details-info .meta-tag {
-  color: var(--hero-muted);
-  border-color: rgb(255 255 255 / 20%);
-  background: rgb(255 255 255 / 5%);
-  font-size: 0.6875rem;
-}
-.details-toolbar {
-  gap: 12px;
-  margin-top: 24px;
-}
-.details-toolbar .btn:not(.btn-primary):not(.btn-accent),
-.details-toolbar .ruvie-select-trigger {
-  background: rgb(255 255 255 / 10%);
-  color: white;
-  border-color: rgb(255 255 255 / 20%);
-}
-.details-toolbar .btn:not(.btn-primary):not(.btn-accent):hover,
-.details-toolbar .ruvie-select-trigger:hover {
-  background: rgb(255 255 255 / 18%);
-  border-color: rgb(255 255 255 / 32%);
-}
-.details-info .attribution-footer {
-  color: var(--hero-muted);
-  font-size: 0.625rem;
 }
 .details-source-section {
   padding: 28px;
@@ -1075,11 +991,7 @@ input:focus-visible {
     align-items: start;
     flex-direction: column;
   }
-  .details-hero {
-    padding: 32px;
-    gap: 24px;
-  }
-  .details-poster {
+.details-poster {
     width: 160px;
     flex-basis: 160px;
   }
@@ -1225,20 +1137,11 @@ input:focus-visible {
   .tab-btn:first-child {
     padding-left: 12px;
   }
-  .details-hero {
-    flex-direction: column;
-    align-items: start;
-    padding: 28px 24px;
-    gap: 24px;
-  }
-  .details-poster {
+.details-poster {
     width: 136px;
     flex-basis: auto;
   }
-  .details-info .detail-title {
-    font-size: 2.5rem;
-  }
-  .details-source-section,
+.details-source-section,
   .settings-section {
     padding: 20px;
   }

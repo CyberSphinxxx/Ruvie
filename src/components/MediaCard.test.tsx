@@ -1,7 +1,9 @@
+import { Artwork } from "./Artwork";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MediaCard } from "./MediaCard";
+import { RuiToastProvider } from "./RuiToast";
 import { browserPlatformAdapter } from "../platform/browser/adapter";
 import { setPlatformAdapterForTesting, type MediaItem } from "../platform";
 afterEach(() => setPlatformAdapterForTesting(null));
@@ -14,6 +16,7 @@ describe("poster save action", () => {
       ...browserPlatformAdapter,
       getLibraryEntry: vi.fn().mockResolvedValue(null),
       upsertLibraryEntry,
+      removeLibraryEntry: vi.fn().mockResolvedValue(undefined),
     });
     const item = {
       id: "film",
@@ -27,7 +30,9 @@ describe("poster save action", () => {
     } as MediaItem;
     render(
       <MemoryRouter>
-        <MediaCard item={item} />
+        <RuiToastProvider>
+          <MediaCard item={item} />
+        </RuiToastProvider>
       </MemoryRouter>,
     );
     await waitFor(() =>
@@ -53,6 +58,24 @@ describe("poster save action", () => {
     expect(
       screen.getByRole("link", { name: "View Test Film" }),
     ).toHaveAttribute("href", "/details/film");
-    expect(screen.getByRole("status")).toHaveTextContent("Saved to your list");
+    const status = screen.getByRole("status");
+    expect(status).toHaveClass("rui-toast");
+    expect(status).toHaveTextContent("I saved it to your list!");
+    expect(status.querySelector("[data-reaction]")).toHaveAttribute("data-reaction", "ticket");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Test Film from your list" }));
+    await waitFor(() => expect(status).toHaveTextContent("I took it off your list."));
+    expect(screen.queryByText("I saved it to your list!")).not.toBeInTheDocument();
   });
+});
+
+
+it('does not flash temporary artwork graphics but retains real missing/error fallbacks', () => {
+  const view = render(<Artwork src="/cover.jpg" title="Story" />);
+  expect(view.container.querySelector('.artwork-fallback')).toBeNull();
+  fireEvent.error(view.container.querySelector('img')!);
+  expect(view.container.querySelector('.artwork-fallback')).not.toBeNull();
+  view.rerender(<Artwork src="/other.jpg" title="Other story" />);
+  expect(view.container.querySelector('.artwork-fallback')).toBeNull();
+  view.rerender(<Artwork src={null} title="Missing cover" />);
+  expect(view.container.querySelector('.artwork-fallback')).not.toBeNull();
 });

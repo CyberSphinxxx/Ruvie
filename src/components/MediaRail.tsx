@@ -18,6 +18,21 @@ export const MediaRail: React.FC<MediaRailProps> = ({
   variant = 'poster',
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        const routeIsFading = track.closest('.route-content')?.getAnimations?.().some(animation => animation.playState === 'running');
+        // One entrance per frame: the route fade already covers visible shelves.
+        setArrived(!routeIsFading);
+        observer.disconnect();
+      }
+    });
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(false);
 
@@ -66,7 +81,7 @@ export const MediaRail: React.FC<MediaRailProps> = ({
 
       <div
         ref={trackRef}
-        className={`cinema-rail-track cinema-rail-${variant}`}
+        className={`cinema-rail-track cinema-rail-${variant}${arrived ? " has-arrived" : ""}`}
         onScroll={updateArrows}
       >
         {children}

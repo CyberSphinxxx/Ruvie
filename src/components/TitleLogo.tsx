@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
+import { holdLaunch, launching } from "../app/launch";
 import type { MediaItem } from "../platform";
-import { titlePresentation } from "../features/discovery/titleMetadata";
+import { peekTitlePresentation, reportTitleImageFailure, titlePresentation } from "../features/discovery/titleMetadata";
 
 export function TitleLogo({ item }: { item: MediaItem }) {
-  const [image, setImage] = useState<{ id: string; url: string } | null>(null);
+  return <TitleSnapshot key={JSON.stringify([item.origin, item.kind, item.id])} item={item} />;
+}
+
+function TitleSnapshot({ item }: { item: MediaItem }) {
+  // Choose once for this visit: a decoded warm logo or the actual title text.
+  const [presentation, setPresentation] = useState(() => peekTitlePresentation(item));
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
-    void titlePresentation(item).then((value) => {
-      if (active && value.logo) setImage({ id: item.id, url: value.logo });
-    }).catch(() => {});
+    holdLaunch(titlePresentation(item).then(value => {
+      if (active && launching()) setPresentation(value);
+    }).catch(() => {}));
     return () => { active = false; };
   }, [item]);
-  return image?.id === item.id
-    ? <><img className="title-logo" src={image.url} alt="" onError={() => setImage(null)} /><span className="sr-only">{item.title}</span></>
-    : <>{item.title}</>;
+  const logo = presentation?.logo;
+  return logo && !failed
+    ? <><img draggable={false} className="title-logo" src={logo} alt="" onError={() => { reportTitleImageFailure(item, logo); setFailed(true); }} /><span className="sr-only">{item.title}</span></>
+    : <span className="title-text">{item.title}</span>;
 }

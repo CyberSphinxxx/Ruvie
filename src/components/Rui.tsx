@@ -24,7 +24,7 @@ export function Rui({
     />
   );
 }
-export function RuiCompanion() {
+export function RuiCompanion({ onAppearance }: { onAppearance: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -32,6 +32,7 @@ export function RuiCompanion() {
         type="button"
         className="rui-companion"
         onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
         aria-label="Meet Rui, your cinema companion"
       >
         <Rui />
@@ -57,21 +58,21 @@ export function RuiCompanion() {
               yet.
             </p>
             <nav aria-label="Rui’s cinema shortcuts">
-              <Link to="/movies?catalog=tmdb" onClick={() => setOpen(false)}>
+              <Link to="/movies?catalog=tmdb" replace onClick={() => setOpen(false)}>
                 <Clapperboard size={19} />
                 Find a film
                 <ArrowUpRight size={15} />
               </Link>
-              <Link to="/library" onClick={() => setOpen(false)}>
+              <Link to="/library" replace onClick={() => setOpen(false)}>
                 <Bookmark size={19} />
                 Your watchlist
                 <ArrowUpRight size={15} />
               </Link>
-              <Link to="/settings" onClick={() => setOpen(false)}>
+              <button type="button" onClick={() => { setOpen(false); onAppearance(); }}>
                 <Palette size={19} />
                 Set the atmosphere
                 <ArrowUpRight size={15} />
-              </Link>
+              </button>
             </nav>
             <small>No account needed. Just bring your taste.</small>
           </div>

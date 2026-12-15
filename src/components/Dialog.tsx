@@ -1,3 +1,5 @@
+import { lockDocumentScroll } from "../lib/scrollLock";
+import type { ModalTransition } from "../lib/useModalTransition";
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -7,34 +9,38 @@ export function Dialog({
   children,
   onDismiss,
   className = "",
+  transition,
 }: {
   label: string;
   children: ReactNode;
   onDismiss: () => void;
   className?: string;
+  transition?: ModalTransition<HTMLDialogElement>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const localRef = useRef<HTMLDialogElement>(null);
+  const dialog = transition?.panel ?? localRef;
   useEffect(() => {
     const node = dialog.current;
     const trigger =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlock = lockDocumentScroll();
     node?.showModal();
     return () => {
       node?.close();
-      document.body.style.overflow = previousOverflow;
+      unlock();
       const target = trigger?.isConnected
         ? trigger
         : document.getElementById("main-content");
       target?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [dialog]);
   return (
     <dialog
       ref={dialog}
+      data-closing={transition?.closing || undefined}
+      inert={transition?.closing}
       className={`cinema-dialog ${className}`}
       aria-label={label}
       onKeyDown={(event) => {

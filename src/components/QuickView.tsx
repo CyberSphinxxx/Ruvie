@@ -6,6 +6,9 @@ import { formatMediaKind, formatOrigin } from "../lib/humanize";
 import { Artwork, wideArtwork } from "./Artwork";
 import { Dialog } from "./Dialog";
 import { WatchlistButton } from "./WatchlistButton";
+import { RuiToastProvider } from "./RuiToast";
+import { useDetailOrigin } from "../lib/useDetailOrigin";
+import { useTitleIntent } from "../lib/useTitleIntent";
 
 export function QuickView({
   item,
@@ -14,6 +17,8 @@ export function QuickView({
   item: MediaItem;
   onDismiss: () => void;
 }) {
+  const origin = useDetailOrigin();
+  const intent = useTitleIntent(item);
   const streamable =
     item.origin === "tmdb" && (item.kind === "movie" || item.kind === "series");
   return (
@@ -48,17 +53,23 @@ export function QuickView({
         </div>
         <div className="quick-view-actions">
           <Link
+            {...intent}
             className="btn btn-primary"
             to={streamable ? `/stream/${item.id}` : `/details/${item.id}`}
+            state={{ ...origin, returnFocus: item.id, mediaKind: item.kind }}
             onClick={onDismiss}
           >
             <Play size={17} fill="currentColor" aria-hidden="true" />
             {streamable ? "Watch now" : "Open title"}
           </Link>
-          <WatchlistButton item={item} />
+          <RuiToastProvider>
+            <WatchlistButton item={item} />
+          </RuiToastProvider>
           <Link
+            {...intent}
             className="btn btn-ghost"
             to={`/details/${item.id}`}
+            state={{ ...origin, returnFocus: item.id, mediaKind: item.kind }}
             onClick={onDismiss}
           >
             Full details <ArrowUpRight size={16} aria-hidden="true" />

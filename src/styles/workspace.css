@@ -1,0 +1,587 @@
+/* Desktop surfaces use the active theme. Keep the settings sheet, native
+   title bar, video picture and reading canvas independent of the page tint. */
+.ruvie-shell {
+  --ui-fill: color-mix(in srgb, var(--bg-raised) 72%, transparent);
+  --ui-hover: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --ui-current: color-mix(in srgb, var(--text-primary) 14%, var(--bg-canvas));
+  --ui-divider: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --ui-panel: color-mix(in srgb, var(--bg-surface) 90%, transparent);
+}
+.ruvie-shell:not(.is-viewing) .ruvie-main-column {
+  --workspace-background:
+    radial-gradient(ellipse 85% 540px at 95% 0, color-mix(in srgb, var(--accent) 8%, transparent), transparent),
+    linear-gradient(var(--bg-surface), var(--bg-canvas) 720px);
+  background: var(--workspace-background);
+}
+.ruvie-shell .ruvie-sidebar {
+  background: linear-gradient(175deg, var(--bg-surface), var(--bg-rail) 78%);
+  border-color: var(--ui-divider);
+}
+.ruvie-shell .ruvie-brand { align-self: stretch; border-radius: 10px; }
+.sidebar-toggle-icon { color: var(--text-muted); margin-left: auto; }
+.is-sidebar-collapsed .sidebar-toggle-icon { display: none; }
+.ruvie-shell .collection-search, .ruvie-shell .browse-tools .novel-search {
+  border: 0;
+  background: var(--ui-fill, var(--bg-raised));
+  border-radius: 11px;
+  box-shadow: none;
+}
+.ruvie-shell .ruvie-brand:hover,
+.ruvie-shell .ruvie-nav-link:hover { background: var(--ui-hover); color: var(--text-primary); }
+.ruvie-shell .ruvie-nav-link { border-radius: 9px; min-height: 38px; font-weight: 520; }
+.ruvie-shell .ruvie-nav-link.active { background: var(--ui-current); }
+.ruvie-shell .ruvie-nav-link.active .ruvie-nav-label { color: var(--text-primary); font-weight: 650; }
+.ruvie-shell .ruvie-nav-link.active .ruvie-nav-icon { color: var(--accent); filter: none; }
+.ruvie-shell .ruvie-nav-heading { font-size: 12px; padding-inline: 12px; color: var(--text-muted); }
+.ruvie-shell .ruvie-sidebar-footer { flex: none; border-color: var(--ui-divider); }
+.ruvie-shell .ruvie-sidebar-footer .ruvie-nav-link { display: flex; width: 100%; }
+@media (max-height: 740px) {
+  .ruvie-shell .ruvie-sidebar { padding-block: 10px; }
+  .ruvie-shell .ruvie-nav-link { height: 34px; min-height: 34px; }
+  .ruvie-shell .ruvie-nav { gap: 12px; }
+  .ruvie-shell .sidebar-tools { margin-bottom: 12px; }
+  .ruvie-shell .ruvie-sidebar-footer { margin-top: 6px; padding-top: 6px; }
+}
+
+/* Compact keeps the labels, with a divider in place of section headings. */
+.ruvie-shell[data-sidebar="compact"]:not(.is-sidebar-collapsed) { --rail-width: 176px; }
+.ruvie-shell[data-sidebar="compact"] .ruvie-sidebar {
+  padding: 10px 9px;
+  background: var(--bg-rail);
+}
+.ruvie-shell[data-sidebar="compact"] .ruvie-brand { min-height: 36px; margin-bottom: 8px; padding-block: 0; }
+.ruvie-shell[data-sidebar="compact"] .ruvie-brand-name { font-size: 18px; }
+.ruvie-shell[data-sidebar="compact"] .sidebar-tools { margin-bottom: 10px; }
+.ruvie-shell[data-sidebar="compact"] .sidebar-search {
+  min-height: 32px;
+  gap: 9px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--ui-divider);
+}
+.ruvie-shell[data-sidebar="compact"] .ruvie-nav { gap: 8px; }
+.ruvie-shell[data-sidebar="compact"] .ruvie-nav-heading { display: none; }
+.ruvie-shell[data-sidebar="compact"] .ruvie-nav-link {
+  height: 32px;
+  min-height: 32px;
+  margin-block: 0;
+  gap: 9px;
+  border-radius: 6px;
+}
+.ruvie-shell[data-sidebar="compact"] .ruvie-nav-link.active { background: var(--accent-soft); }
+.ruvie-shell[data-sidebar="compact"] .ruvie-nav-link.active::before {
+  display: block;
+  top: 7px;
+  border-radius: 2px;
+}
+.ruvie-shell:is([data-sidebar="compact"], [data-sidebar="rail"]) .ruvie-nav-group + .ruvie-nav-group {
+  border-top: 1px solid var(--ui-divider);
+  padding-top: 8px;
+}
+
+/* Rail trades horizontal space for captions under each destination. */
+.ruvie-shell[data-sidebar="rail"]:not(.is-sidebar-collapsed) {
+  --rail-width: 96px;
+  --rail-item-height: clamp(40px, calc(9dvh - 14px), 62px);
+}
+.ruvie-shell[data-sidebar="rail"] .ruvie-sidebar { padding: 8px 6px; }
+.ruvie-shell[data-sidebar="rail"] .ruvie-brand {
+  justify-content: center;
+  padding: 0;
+  min-height: 36px;
+  margin-bottom: 6px;
+}
+.ruvie-shell[data-sidebar="rail"] :is(.ruvie-brand-name, .sidebar-toggle-icon, .ruvie-nav-heading) {
+  display: none;
+}
+.ruvie-shell[data-sidebar="rail"] .ruvie-nav { gap: 8px; scrollbar-width: thin; }
+.ruvie-shell[data-sidebar="rail"] .sidebar-tools { margin-bottom: 6px; }
+.ruvie-shell[data-sidebar="rail"] .ruvie-sidebar-footer { padding-top: 4px; }
+.ruvie-shell[data-sidebar="rail"]:not(.is-sidebar-collapsed) :is(.ruvie-nav-link, .sidebar-search, .sidebar-status) {
+  flex-direction: column;
+  gap: 3px;
+  justify-content: center;
+  padding-inline: 2px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 550;
+}
+.ruvie-shell[data-sidebar="rail"]:not(.is-sidebar-collapsed) :is(.ruvie-nav-link, .sidebar-search) {
+  height: var(--rail-item-height);
+  min-height: var(--rail-item-height);
+}
+.ruvie-shell[data-sidebar="rail"] :is(.ruvie-nav-icon, .sidebar-search) > svg { width: 19px; height: 19px; }
+.ruvie-shell[data-sidebar="rail"] .ruvie-nav-link.active { background: transparent; }
+.ruvie-shell[data-sidebar="rail"] .ruvie-nav-link.active .ruvie-nav-icon {
+  width: 42px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.ruvie-shell[data-sidebar="rail"] .ruvie-nav-count {
+  position: absolute;
+  right: 3px;
+  top: 2px;
+  font-size: 11px;
+}
+@media (max-height: 670px) {
+  .ruvie-shell[data-sidebar="rail"] .ruvie-nav-group { gap: 0; }
+  .ruvie-shell[data-sidebar="rail"]:not(.is-sidebar-collapsed) :is(.ruvie-nav-link, .sidebar-search) { gap: 1px; }
+  .ruvie-shell[data-sidebar="rail"] .ruvie-nav-link.active .ruvie-nav-icon { height: 22px; }
+  .ruvie-shell[data-sidebar="rail"] :is(.ruvie-nav-icon, .sidebar-search) > svg { width: 17px; height: 17px; }
+}
+
+/* Shared filter and view controls */
+.ruvie-content .page-title, .explore-page .explore-header h1 {
+  font: 700 28px/1.25 var(--font-sans);
+  letter-spacing: -.035em;
+}
+.ruvie-content .page-header { flex-wrap: wrap; gap: 12px; }
+.ruvie-content .page-header > div { min-width: 0; }
+.ruvie-content :is(.btn, .ruvie-select-trigger), .cinema-dialog .btn { border-radius: 10px; }
+.ruvie-content :is(.page-header, .home-browse-toolbar, .collection-tools, .download-row, .playlists-layout, .browse-tools, .reading-content-panel, .novel-toolbar)
+  :is(.btn:not(.btn-primary, .btn-danger, .btn-ghost), .ruvie-select-trigger) {
+  background: var(--ui-fill);
+  border-color: transparent;
+  box-shadow: none;
+}
+.ruvie-content :is(.page-header, .home-browse-toolbar, .collection-tools, .download-row, .playlists-layout, .browse-tools, .reading-content-panel, .novel-toolbar)
+  :is(.btn:not(.btn-primary, .btn-danger), .ruvie-select-trigger):enabled:hover { background: var(--ui-hover); }
+.ruvie-content :is(.tab-bar[role="tablist"], .title-section-tabs) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  margin-bottom: 20px;
+  overflow: visible;
+}
+.ruvie-content :is(.tab-bar, .title-section-tabs) .tab-btn,
+.ruvie-content .browse-choices button, .ruvie-content .download-media-filter .btn,
+.explore-page .explore-filters .cinema-rail-track button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 7px 12px;
+  font: 540 13px/1.4 var(--font-sans);
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  background: var(--ui-fill, var(--bg-raised));
+  cursor: pointer;
+}
+.ruvie-content :is(.tab-bar, .title-section-tabs) .tab-btn:hover,
+.ruvie-content .browse-choices button:hover, .ruvie-content .download-media-filter .btn:hover,
+.explore-page .explore-filters .cinema-rail-track button:hover {
+  color: var(--text-primary);
+  background: var(--ui-hover, var(--bg-canvas));
+}
+.ruvie-content :is(.tab-bar, .title-section-tabs) .tab-btn[aria-selected="true"],
+.ruvie-content .browse-choices button:is([aria-pressed="true"],[aria-selected="true"]),
+.ruvie-content .download-media-filter .btn[aria-pressed="true"],
+.explore-page .explore-filters .cinema-rail-track button[aria-pressed="true"] {
+  color: var(--bg-canvas);
+  background: var(--text-primary);
+  font-weight: 630;
+}
+.ruvie-content .tab-count { color: inherit; font-variant-numeric: tabular-nums; }
+.ruvie-content .collection-display {
+  display: flex;
+  flex: none;
+  align-self: center;
+  background: var(--ui-fill);
+  border: 0;
+  border-radius: 11px;
+  padding: 3px;
+  gap: 2px;
+}
+.collection-display button { border-radius: 8px; height: 32px; }
+.collection-display button:hover { color: var(--text-primary); }
+.collection-display button[aria-pressed="true"] { color: var(--text-primary); background: var(--ui-current); }
+.browse-tools .browse-genre { gap: 10px; }
+.media-browse-workspace .browse-tools { flex-wrap: wrap; gap: 12px; }
+.media-browse-workspace .browse-tools .browse-genre { margin-left: auto; }
+.media-browse-workspace .browse-tools .browse-choices { min-width: 0; }
+.novel-page .browse-tools .novel-search { flex: 1; max-width: 480px; margin-left: auto; }
+.novel-page .browse-tools .novel-search + .collection-display { margin-left: 0; }
+@container (min-width: 1021px) and (max-width: 1240px) {
+  .ruvie-content .browse-tools .browse-choices button { font-size: 12px; padding-inline: 8px; }
+  .browse-tools .browse-genre .ruvie-select { width: 134px; }
+}
+@container (max-width: 1020px) {
+  .browse-tools .browse-choices[role="group"] { display: none; }
+  .browse-tools .browse-mood { display: inline-block; }
+  .browse-tools:has(.browse-mood) { justify-content: flex-start; }
+  .media-browse-workspace .browse-tools .browse-genre { margin-left: 0; flex: 1; }
+  .browse-genre .collection-display { margin-left: auto; }
+}
+@container (max-width: 760px) {
+  .novel-page .media-browse-workspace .browse-tools { flex-direction: row; align-items: center; }
+  .novel-page .browse-tools .novel-search { order: 3; min-width: 100%; }
+  .novel-page .browse-tools .collection-display { margin-left: auto; }
+}
+@container (max-width: 580px) {
+  .media-browse-workspace .browse-tools .browse-genre { flex-wrap: wrap; flex-basis: 100%; }
+  .browse-tools .browse-mood, .browse-genre .ruvie-select { flex: 1; min-width: 118px; }
+}
+
+/* A compact alternative to poster grids, with room for both title actions. */
+.ruvie-content [data-display="list"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 6px 16px;
+  align-items: start;
+}
+.ruvie-content [data-display="list"] :is(.title-card, .novel-card) {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  border-radius: 10px;
+}
+[data-display="list"] :is(.title-card-link, .novel-card) {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+}
+[data-display="list"] .title-card-link { padding-right: 84px; }
+[data-display="list"] :is(.title-card, .novel-card):is(:hover, :focus-within) { background: var(--ui-hover); }
+[data-display="list"] :is(.title-card-poster, .novel-cover) { width: 48px; height: 68px; border-radius: 6px; }
+[data-display="list"] :is(.title-card-body, .novel-card-body) { min-width: 0; height: auto; padding: 0; }
+[data-display="list"] :is(.title-card-title, .novel-card h3) { min-height: 0; margin: 0; }
+[data-display="list"] :is(.title-card-meta, .novel-card-meta) {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-display="list"] :is(.title-card-reveal, .title-card-kind, .novel-imported, .card-provenance) { display: none; }
+[data-display="list"] .title-card :is(.title-card-save, .title-card-quick) {
+  position: absolute;
+  inset: 50% 6px auto auto;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  width: 34px;
+  height: 34px;
+  opacity: 1;
+  pointer-events: auto;
+}
+[data-display="list"] .title-card .title-card-quick { right: 42px; }
+[data-display="list"] .title-card .title-card-save.is-saved { color: var(--accent); }
+[data-display="list"] .title-card :is(.title-card-save, .title-card-quick):hover { background: var(--ui-current); color: var(--text-primary); }
+[data-display="list"] .library-card-sub { padding: 0 8px 8px 68px; margin: 0; }
+.library-card-wrap { min-width: 0; }
+.collection-grid .library-card-sub { margin-top: auto; padding-top: 0; min-height: 28px; }
+.collection-grid[data-display="list"] .library-card-wrap { gap: 0; }
+.library-card-wrap .title-card-poster .home-progress {
+  position: absolute;
+  inset: auto 6px 6px;
+  width: calc(100% - 12px);
+  margin: 0;
+  z-index: 1;
+}
+.library-resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border-radius: 8px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.library-resume:hover { background: var(--ui-current); color: var(--text-primary); }
+.library-resume:active { background: var(--ui-hover); }
+[data-display="list"] .catalog-skeleton { height: 84px; border-radius: 10px; }
+[data-display="list"] .catalog-skeleton::before, [data-display="list"] .catalog-skeleton::after { display: none; }
+@media (max-width: 440px) {
+  [data-display="list"] .title-card-link { padding-right: 44px; }
+  [data-display="list"] .title-card .title-card-quick { right: 6px; top: 70%; }
+  [data-display="list"] .title-card .title-card-save { top: 28%; }
+}
+
+/* Shelves and artwork */
+.ruvie-shell .ruvie-main-column:has(.media-browse-layout) { --workspace-background: var(--bg-canvas); }
+.ruvie-content :is(.title-card-poster, .novel-cover) { border-color: transparent; box-shadow: none; }
+.ruvie-content :is(.title-card-poster, .novel-cover, .feature-poster, .trailer-spotlight) { border-radius: 12px; }
+.ruvie-content [data-display="list"] :is(.title-card-poster, .novel-cover) { border-radius: 6px; }
+.ruvie-content .title-card .title-card-meta { margin-top: 4px; }
+.ruvie-content .title-card-play { border-radius: 50%; background: rgb(0 0 0 / 62%); color: white; }
+.ruvie-content .title-card-reveal { background: linear-gradient(transparent, rgb(0 0 0 / 55%)); }
+.ruvie-content :is(.title-card-quick, .title-card-save, .desktop-icon-button) {
+  border-radius: 50%;
+  border-color: transparent;
+}
+
+/* Media actions sit on artwork. Keep a dark base even on light themes. */
+.ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn,
+.ruvie-content :is(.spotlight-back, .feature-step button) {
+  --action-fill: color-mix(in srgb, var(--bg-stage) 75%, var(--hero-ink) 15%);
+  --action-hover: color-mix(in srgb, var(--bg-stage) 68%, var(--hero-ink));
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  transition: background-color var(--dur-fast) ease-out, box-shadow var(--dur-base) ease-out,
+    transform var(--dur-base) var(--ease-out), opacity var(--dur-fast);
+}
+.ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn {
+  min-height: 44px;
+  height: 44px;
+  padding-block: 0;
+  font-weight: 620;
+  line-height: 1.25;
+}
+.ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn:not(.btn-primary),
+.ruvie-content :is(.spotlight-back, .feature-step button) {
+  background: var(--action-fill);
+  color: var(--hero-ink);
+  border-color: transparent;
+}
+.ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn-primary {
+  font-weight: 680;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+}
+.ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn > svg {
+  flex-shrink: 0;
+  transition: color var(--dur-fast), transform var(--dur-base) var(--ease-out);
+}
+.ruvie-content .details-toolbar .btn[aria-disabled="true"] {
+  opacity: .68;
+  cursor: progress;
+}
+.ruvie-content :is(.feature-actions, .details-toolbar) .btn[aria-pressed="true"],
+.ruvie-content .details-more > .btn[aria-expanded="true"] {
+  --action-fill: color-mix(in srgb, var(--bg-stage) 82%, var(--accent));
+  --action-hover: color-mix(in srgb, var(--bg-stage) 73%, var(--accent));
+}
+.ruvie-content :is(.feature-actions, .details-toolbar) .btn[aria-pressed="true"] > svg,
+.ruvie-content .details-more > .btn[aria-expanded="true"] > svg:first-child {
+  color: color-mix(in srgb, var(--accent) 72%, var(--hero-ink));
+}
+.ruvie-content .details-toolbar .details-favorite[aria-pressed="true"] > svg {
+  transform: scale(1.12);
+  transition-timing-function: ease-out, cubic-bezier(.18, 1.8, .35, 1);
+}
+@media (hover: hover) {
+  .ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn:not(.btn-primary):hover:not(:disabled, [aria-disabled="true"]),
+  .ruvie-content :is(.spotlight-back, .feature-step button):hover {
+    background: var(--action-hover);
+    border-color: transparent;
+  }
+  .ruvie-content :is(.feature-actions, .trailer-actions, .details-toolbar) .btn-primary:hover:not(:disabled) {
+    background: var(--btn-primary-hover);
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+  .ruvie-content :is(.feature-actions, .details-toolbar) .btn:hover:not(.btn-primary, :disabled, [aria-disabled="true"], [aria-pressed="true"], [aria-expanded="true"]) > svg:first-child {
+    color: color-mix(in srgb, var(--accent) 48%, var(--hero-ink));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) .ruvie-content :is(.feature-actions .btn, .trailer-actions .btn, .details-toolbar .btn, .spotlight-back, .feature-step button, .episode-download):active:not(:disabled, [aria-disabled="true"], .watchlist-button, .details-more > .btn) {
+    transform: scale(.96);
+    transition-duration: 75ms;
+    box-shadow: none;
+  }
+  :root:not([data-reduced-motion="true"]) .ruvie-content :is(.feature-actions, .details-toolbar) .btn:hover:not(:disabled) > .lucide-play { transform: translateX(2px); }
+  :root:not([data-reduced-motion="true"]) .ruvie-content .details-toolbar .btn:hover:not(:disabled) > .lucide-download { transform: translateY(2px); }
+}
+@container (max-width: 560px) {
+  .ruvie-content :is(.feature-actions, .details-toolbar) .btn {
+    min-height: 40px;
+    height: 40px;
+    font-size: 13px;
+  }
+}
+.ruvie-content .feature-genres > span { border: 0; border-radius: 7px; background: rgb(255 255 255 / 13%); }
+.ruvie-content .explore-up-next, .ruvie-content .trailer-stage { border-radius: 14px; border-color: var(--ui-divider); }
+.ruvie-content .explore-up-next li button { border-radius: 10px; }
+.ruvie-content .explore-up-next li button[aria-pressed="true"] { background: var(--ui-current); }
+.ruvie-content .explore-up-next li button:hover { background: var(--ui-hover); }
+
+/* Collections, queues and title views */
+.ruvie-content :is(.collection-page, .downloads-page, .catalog-page) .empty-block,
+.ruvie-content .following-columns > section, .ruvie-content .playlists-layout > div,
+.ruvie-content .downloads-page > .hairline-list, .ruvie-content .reading-content-panel .content-chapter-list {
+  background: var(--ui-panel);
+  border-radius: 14px;
+  border: 0;
+  padding: clamp(16px, 2vw, 24px);
+}
+.ruvie-content .empty-block .empty-block-icon { border: 0; border-radius: 50%; color: var(--accent); background: var(--ui-fill); }
+.ruvie-content :is(.playlists-layout, .following-columns) .empty-block { background: transparent; border: 0; }
+.ruvie-content .content-chapter-list:empty { display: none; }
+.ruvie-content :is(.following-columns, .playlists-layout) h2 { font: 650 18px/1.35 var(--font-sans); }
+.ruvie-content .following-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; color: var(--text-secondary); }
+.ruvie-content .following-back:hover { color: var(--text-primary); }
+.ruvie-content :is(.download-row, .hairline-row, .content-chapter-list li, .collection-insights) { border-color: var(--ui-divider); }
+.ruvie-content .collection-tools { margin: 0 0 18px; padding: 0; }
+.ruvie-content .collection-search:focus-within { outline: 0; }
+.ruvie-content .collection-tools > .text-link { margin-top: 0; }
+.ruvie-content .collection-tools:has(> .text-link) .collection-result-count { flex-basis: auto; }
+.ruvie-content .download-row:first-child { padding-top: 0; }
+.ruvie-content .download-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.ruvie-content .download-media-filter { gap: 6px; flex-wrap: wrap; }
+.ruvie-content .download-media-filter .btn { min-height: 31px; font-size: 12px; }
+.ruvie-content .download-media-filter .btn[aria-pressed="true"] { background: var(--ui-current); color: var(--text-primary); }
+.ruvie-content .content-chapter-link { border-radius: 9px; }
+.ruvie-content .content-chapter-link:hover { background: var(--ui-hover); }
+.cinema-dialog.novel-dialog {
+  border-radius: 16px;
+  border-color: var(--ui-divider, var(--border-hairline));
+}
+.ruvie-content :is(.collection-search, .novel-search):focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Keep reading surfaces and the video viewport under their own theme. */
+.ruvie-shell :is(.reader-toolbar, .watch-options-panel, .reader-drawer, .player-drawer) {
+  border-color: var(--ui-divider);
+  border-radius: 14px;
+  background-color: var(--bg-surface);
+}
+.ruvie-shell :is(.reader-toolbar, .reader-pager, .watch-actions, .watch-toolbar, .reader-drawer, .player-drawer, .novel-reader-controls)
+  :is(.btn:not(.btn-primary, .btn-danger, .btn-ghost), .ruvie-select-trigger) {
+  background: var(--ui-fill);
+  border-color: transparent;
+  border-radius: 10px;
+}
+.ruvie-shell :is(.reader-toolbar, .reader-pager, .watch-actions, .watch-toolbar, .reader-drawer, .player-drawer, .novel-reader-controls)
+  :is(.btn:not(.btn-primary, .btn-danger), .ruvie-select-trigger):enabled:hover { background: var(--ui-hover); }
+.ruvie-shell .watch-back, .ruvie-shell .player-controls .btn-icon { border-radius: 50%; }
+.ruvie-shell :is(.reader-drawer-head, .novel-reader-top, .novel-chapter-nav, .watch-context) { border-color: var(--ui-divider); }
+.ruvie-shell .reader-drawer-block { border-radius: 12px; border: 0; background: var(--ui-fill); padding: 12px; }
+.ruvie-shell :is(.reader-drawer, .player-drawer, .player-episode-rail) .underline-tabs { gap: 4px; border: 0; display: flex; flex-wrap: wrap; }
+.ruvie-shell :is(.reader-drawer, .player-drawer, .player-episode-rail) .underline-tab {
+  border-radius: 8px;
+  border: 0;
+  padding: 7px 9px;
+  font: 550 13px/1.4 var(--font-sans);
+  color: var(--text-secondary);
+  background: var(--ui-fill);
+}
+.ruvie-shell :is(.reader-drawer, .player-drawer, .player-episode-rail) .underline-tab.active { color: var(--bg-canvas); background: var(--text-primary); }
+.ruvie-shell :is(.reader-drawer, .player-drawer) .checkbox-row { min-height: 36px; gap: 10px; cursor: pointer; }
+@media (forced-colors: none) {
+  .ruvie-shell :is(.reader-drawer, .player-drawer) .checkbox-row input[type="checkbox"] {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    flex: none;
+    width: 34px;
+    height: 20px;
+    padding: 3px;
+    margin: 0;
+    background: var(--ui-current);
+    color: var(--text-secondary);
+    border: 0;
+    border-radius: 12px;
+    cursor: inherit;
+  }
+  .ruvie-shell :is(.reader-drawer, .player-drawer) .checkbox-row input:checked {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .ruvie-shell :is(.reader-drawer, .player-drawer) .checkbox-row input::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    background: currentColor;
+    border-radius: 50%;
+  }
+  .ruvie-shell :is(.reader-drawer, .player-drawer) .checkbox-row input:checked::before { margin-inline-start: auto; }
+}
+:root[data-theme="contrast"] :is(.ruvie-content, .ruvie-sidebar, .search-dialog) :is(button, .btn, .tab-btn, .ruvie-nav-link, .collection-search, .novel-search) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* Shelf navigation and customization */
+.ruvie-content .cinema-rail-arrow {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  border-color: var(--ui-divider);
+  color: var(--text-primary);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 20%);
+}
+.ruvie-content .cinema-rail-arrow:hover { background: var(--ui-current); }
+.ruvie-content :is(.home-continue-card .home-continue-art, .episode-still, .cast-portrait) { border-radius: 12px; }
+.ruvie-content .cast-grid h3, .ruvie-content .episode-card h3 { font: 600 14px/20px var(--font-sans); }
+.ruvie-content .episode-download.btn { border-radius: 50%; }
+.ruvie-content :is(.home-next li a, .home-offline-list a, .home-offline-list button, .home-start) {
+  background: var(--ui-panel);
+  border-color: transparent;
+  border-radius: 12px;
+}
+.ruvie-content :is(.home-next li a, .home-offline-list a, .home-offline-list button):hover { background: var(--ui-hover); }
+.home-customizer.cinema-dialog { border-color: var(--border-hairline); border-radius: 16px; }
+.home-customizer .home-section-controls li:not([data-drop="true"]),
+.home-customizer .home-preset-grid .btn:not([aria-pressed="true"]),
+.home-customizer .home-customizer-selects select {
+  border-color: transparent;
+  background: var(--bg-raised);
+  border-radius: 10px;
+}
+.home-customizer .home-preset-grid .btn[aria-pressed="true"] { background: var(--text-primary); color: var(--bg-canvas); }
+.home-customizer .home-preset-grid .btn:not([aria-pressed="true"]):hover { background: var(--bg-canvas); }
+
+/* One expandable row per saved book, with a single scroll area for the group. */
+.ruvie-content .downloads-page :is(.offline-reading, .batch-queue) { border-radius: 14px; background: var(--ui-panel); }
+.ruvie-content .offline-reading .content-chapter-list { border: 0; margin: 0; }
+.ruvie-content .downloads-page .download-chapter-group { min-height: 0; padding: 0; border-radius: 0; }
+.ruvie-content .download-chapter-group:last-child { border: 0; }
+.ruvie-content .download-chapter-group summary { padding: 10px 4px; gap: 8px; }
+.ruvie-content .download-chapter-group summary:hover { color: var(--accent); }
+.ruvie-content .download-chapter-group summary strong { overflow-wrap: anywhere; }
+.ruvie-content .download-chapter-group summary span { margin-left: auto; white-space: nowrap; }
+.download-chapter-group summary svg { flex: none; color: var(--text-muted); }
+.download-chapter-group details[open] summary svg { transform: rotate(90deg); }
+.ruvie-content .download-chapter-group .content-chapter-list { max-height: none; overflow: visible; scrollbar-gutter: auto; }
+.ruvie-content .download-chapter-group .content-chapter-list > li { padding: 2px 6px 2px 20px; }
+.ruvie-content .download-chapter-group .content-chapter-link { padding: 6px 8px; font-size: 14px; gap: 12px; }
+.ruvie-content .downloads-page > .hairline-list { padding: 16px; }
+.ruvie-content .downloads-page .download-row { padding-inline: 0; }
+.ruvie-content .playlists-layout:has(> :only-child) { grid-template-columns: 1fr; }
+.ruvie-content .search-page .browse-tools .ruvie-select { width: min(220px, 65%); }
+.ruvie-content .search-page .page-title { flex: 1; }
+.ruvie-content :is(.content-list-tools, .playlists-layout, .watch-screen) .text-input,
+.ruvie-content .watch-screen .stream-field input,
+.ruvie-content .content-list-tools :is(.ruvie-select-trigger, .btn:not(.btn-primary, .btn-danger)) {
+  background: var(--ui-fill);
+  border-radius: 10px;
+  border-color: transparent;
+}
+.ruvie-content .content-list-tools :is(.ruvie-select-trigger, .btn:not(.btn-primary, .btn-danger)):hover { background: var(--ui-hover); }
+.ruvie-content :is(.content-list-tools, .playlists-layout, .watch-screen) input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.home-customizer .home-customizer-selects label { align-content: end; }
+@media (max-width: 980px) {
+  .ruvie-content .collection-page .tab-btn { font-size: 12px; padding-inline: 8px; min-height: 35px; }
+}
+.ruvie-content .download-row .hairline-row-title { overflow-wrap: anywhere; }
+.ruvie-content .player-episode-rail, .ruvie-shell .persistent-playback.is-mini {
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border-color: var(--ui-divider);
+}
+.ruvie-shell .persistent-playback.is-mini :is(.player-stage, .stream-stage) { border-radius: 14px; }
+.ruvie-shell .mini-player-heading .btn { border-radius: 50%; }
+.ruvie-content :is(.watch-screen, .reader-root, .novel-reader) .ruvie-select-trigger[aria-expanded="true"],
+.ruvie-content .browse-tools .is-filtered .ruvie-select-trigger,
+.ruvie-content .watch-screen .watch-options-trigger[aria-expanded="true"] {
+  background: var(--ui-current);
+  color: var(--text-primary);
+}

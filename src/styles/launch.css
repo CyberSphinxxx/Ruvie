@@ -1,0 +1,104 @@
+#ruvie-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  overflow: hidden;
+  background: radial-gradient(ellipse 430px 330px at 50% 48%, #2b1d22, #101116);
+  color: #fff6ec;
+}
+
+#ruvie-launch.leaving { opacity: 0; pointer-events: none; }
+#ruvie-launch strong {
+  font: 750 34px/1.25 Inter, system-ui, sans-serif;
+  letter-spacing: -.055em;
+}
+
+.launch-scene {
+  position: relative;
+  width: min(390px, 100vw, 110vh);
+}
+
+.launch-scene > svg {
+  display: block;
+  position: relative;
+  width: 100%;
+}
+
+/* Clip the silent WebView2 warm-up frame before the player CSS loads. */
+.launch-glow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  contain: paint;
+  background: #ff9850;
+  opacity: .24;
+  -webkit-mask-image: radial-gradient(ellipse closest-side, black, transparent);
+  mask-image: radial-gradient(ellipse closest-side, black, transparent);
+}
+
+.launch-glow video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.launch-comet { filter: drop-shadow(0 0 4px #ff923c); }
+.launch-wink { opacity: 0; }
+.launch-spark { transform-box: fill-box; transform-origin: center; }
+
+/* Keep the full composition when either motion preference is enabled. */
+.launch-kernel { transform: translate(-101px, -38px) rotate(-25deg); }
+.launch-kernel:nth-child(2) { transform: translate(102px, -83px) rotate(35deg) scale(.84); }
+.launch-kernel:last-child { transform: translate(115px, -16px) scale(.55); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) #ruvie-launch { transition: opacity 160ms ease-out; }
+  :root:not([data-reduced-motion="true"]) .launch-comet use { animation: launch-orbit 1.6s linear -.86s infinite; }
+  :root:not([data-reduced-motion="true"]) .launch-spark { animation: launch-twinkle 1.2s ease-in-out var(--delay, 0s) infinite; }
+  .launch-spark:first-child { --delay: -.45s; }
+  .launch-spark:nth-child(3) { --delay: -.85s; }
+  :root:not([data-reduced-motion="true"]) .launch-wink { animation: launch-wink 2.4s steps(1) infinite; }
+
+  /* Each path starts behind the bucket, with its own arc and spin. */
+  :root:not([data-reduced-motion="true"]) .launch-kernel {
+    offset-path: var(--arc, path("M0 0 Q-113 -111 -137 28"));
+    offset-rotate: 0deg;
+    animation: launch-pop 1.6s linear var(--delay, -.32s) infinite both;
+  }
+
+  .launch-kernel:nth-child(2) {
+    --arc: path("M0 0 Q122 -191 142 28");
+    --delay: -.16s;
+    --spin: 240deg;
+  }
+
+  .launch-kernel:last-child {
+    --arc: path("M0 0 Q114 -63 156 29");
+    --delay: .18s;
+    --spin: 175deg;
+  }
+}
+
+@keyframes launch-orbit {
+  to { stroke-dashoffset: 100; }
+}
+
+@keyframes launch-twinkle {
+  0%, 100% { transform: scale(.45) rotate(-30deg); opacity: .55; }
+  50% { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+@keyframes launch-wink {
+  0%, 32% { opacity: 0; }
+  23% { opacity: 1; }
+}
+
+@keyframes launch-pop {
+  0% { offset-distance: 0%; transform: rotate(0) scale(.4); }
+  32% { offset-distance: 57%; transform: rotate(calc(var(--spin, -220deg) * .55)) scale(1); }
+  60%, 100% { offset-distance: 100%; transform: rotate(var(--spin, -220deg)) scale(0); }
+}

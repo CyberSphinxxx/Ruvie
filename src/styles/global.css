@@ -140,25 +140,12 @@ textarea {
    Popup / Dropdown / Modal Entrance Keyframes
    ============================================================ */
 @keyframes popupEnter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: .88; }
+  to { opacity: 1; }
 }
-
 @keyframes popupEnterAbove {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: .88; }
+  to { opacity: 1; }
 }
 
 @keyframes modalBackdropIn {
@@ -173,13 +160,12 @@ textarea {
 @keyframes modalCardIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
+
 
 /* ============================================================
    App Shell — Quiet 236px Cinema Sidebar + Translucent Topbar
@@ -475,7 +461,7 @@ textarea {
 }
 
 .ruvie-search-input:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 
 .ruvie-search-input::placeholder {
@@ -543,7 +529,7 @@ textarea {
 
 .ruvie-select-trigger:hover:not(:disabled),
 .ruvie-select-trigger.is-open {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   background: var(--bg-surface);
 }
 
@@ -813,11 +799,11 @@ textarea {
 
 .btn:hover:not(:disabled) {
   background: var(--bg-raised);
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.985);
+
 }
 
 .btn:disabled {
@@ -927,7 +913,7 @@ textarea {
 
 .text-input:hover,
 .textarea-input:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 
 .text-input::placeholder,
@@ -1377,7 +1363,7 @@ textarea {
 }
 
 .shelf-tile:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   background: var(--bg-raised);
 }
 
@@ -1435,7 +1421,7 @@ textarea {
 }
 
 .mood-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   background: var(--bg-raised);
 }
 
@@ -1521,7 +1507,7 @@ textarea {
 }
 
 .continue-tile:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   background: var(--bg-raised);
 }
 
@@ -1642,7 +1628,7 @@ textarea {
 }
 
 .media-card:hover .media-card-poster {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 
 .media-card-poster img {
@@ -1835,85 +1821,6 @@ textarea {
    ============================================================ */
 .back-row {
   margin-bottom: 16px;
-}
-
-.details-hero-stage {
-  position: relative;
-  border-radius: var(--r-xl);
-  overflow: hidden;
-  border: 1px solid var(--border-hairline);
-  background: var(--billboard-bg);
-  margin-bottom: 32px;
-}
-
-.details-hero-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
-.details-hero-backdrop img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.34;
-  display: block;
-}
-
-.details-hero-scrim {
-  position: absolute;
-  inset: 0;
-  background: var(--billboard-scrim);
-  z-index: 1;
-}
-
-.details-hero {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: 204px minmax(0, 1fr);
-  gap: 32px;
-  align-items: start;
-  padding: 28px;
-}
-
-.details-poster {
-  aspect-ratio: 2 / 3;
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  border: 1px solid var(--border-control);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-float);
-}
-
-.details-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.details-info {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.details-overview {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.65;
-  max-width: 68ch;
-}
-
-.details-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
 }
 
 /* Hairline List */
@@ -2393,6 +2300,8 @@ textarea {
 .reader-canvas,
 .reader-vertical-stack {
   display: flex;
+  flex-shrink: 0;
+  min-width: 0;
   flex-direction: column;
   gap: 16px;
   padding: 24px 16px;
@@ -2420,9 +2329,10 @@ textarea {
   align-items: flex-start;
   gap: 8px;
   width: 100%;
-  min-width: max-content;
   margin-inline: auto;
 }
+
+.reader-spread-pair .reader-page-img { margin-inline: 0; }
 
 .reader-page-counter {
   position: sticky;
@@ -2658,7 +2568,7 @@ textarea {
 }
 
 .theme-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 
 .theme-card[aria-pressed='true'] {
@@ -2967,12 +2877,7 @@ textarea {
     font-size: 30px;
   }
 
-  .details-hero {
-    grid-template-columns: 1fr;
-    padding: 20px;
-  }
-
-  .details-poster {
+.details-poster {
     max-width: 176px;
   }
 

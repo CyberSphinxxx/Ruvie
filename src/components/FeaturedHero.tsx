@@ -1,6 +1,8 @@
+import { useEffect } from "react";
+import { titlePresentation } from "../features/discovery/titleMetadata";
 import { plainSynopsis } from "../lib/text";
 import type { ContinueWatchingItem, MediaItem } from "../platform";
-import { formatMediaKind } from "../lib/humanize";
+import { TitleFacts } from "./TitleFacts";
 import { WatchlistButton } from "./WatchlistButton";
 import { SpotlightCarousel } from "./SpotlightCarousel";
 import { TitleLogo } from "./TitleLogo";
@@ -12,18 +14,23 @@ export function FeaturedHero({
   label = "In the spotlight",
   compact = false,
   inlineDetails = false,
+  sceneKey,
 }: {
   items: MediaItem[];
   resume?: ContinueWatchingItem | null;
   label?: string;
   compact?: boolean;
   inlineDetails?: boolean;
+  sceneKey?: string;
 }) {
+  const next = items[1];
+  useEffect(() => { if (next) void titlePresentation(next).catch(() => {}); }, [next]);
   return (
     <SpotlightCarousel
       label={label}
       compact={compact}
-      renderDetails={inlineDetails ? (slide) => <DetailsPage mediaId={slide.id} inline /> : undefined}
+      stateKey={sceneKey ?? `media:${items[0]?.kind ?? "all"}`}
+      renderDetails={inlineDetails ? (slide, stageTarget) => <DetailsPage key={slide.id} mediaId={slide.id} initialItem={items.find(item => item.id === slide.id)} stageTarget={stageTarget} /> : undefined}
       slides={items.slice(0, 5).map((item) => {
         const isResume = resume?.progress.mediaItemId === item.id;
         const streamable =
@@ -44,31 +51,27 @@ export function FeaturedHero({
           : 0;
         return {
           id: item.id,
+          media: item,
           title: item.title,
-          titleContent: <TitleLogo item={item} />,
-          description:
-            plainSynopsis(item.overview) ||
-            "Discover the story, explore the details, and make it part of your collection.",
+          titleContent: item.kind === "manga" ? <span className="title-text">{item.title}</span> : <TitleLogo item={item} />,
+          facts: <TitleFacts item={item} />,
+          genres: item.genres,
+          poster: item.posterUrl,
+          description: plainSynopsis(item.overview),
           image: item.backdropUrl ?? item.posterUrl,
           portrait: !item.backdropUrl,
-          meta: [
-            String(item.releaseYear ?? ""),
-            formatMediaKind(item.kind),
-            item.runtimeMinutes
-              ? `${Math.floor(item.runtimeMinutes / 60) ? `${Math.floor(item.runtimeMinutes / 60)}h ` : ""}${item.runtimeMinutes % 60}m`
-              : "",
-            item.genres.slice(0, 2).join(" · "),
-          ],
+          meta: [],
           href,
+          opensDetails: inlineDetails && href === `/details/${item.id}`,
           icon: item.kind === "manga" ? <BookOpen size={18} aria-hidden="true" /> : undefined,
           action: isResume
             ? "Resume"
             : streamable || item.kind === "anime"
               ? "Play"
               : item.kind === "manga"
-                ? "Find chapters"
-                : "Explore title",
-          infoHref: item.kind === "manga" ? undefined : `/details/${item.id}`,
+                ? "Read"
+                : item.hasPlayableSource ? "Play" : "View title",
+          infoHref: `/details/${item.id}`,
           extra: isResume ? undefined : <WatchlistButton key={item.id} item={item} />,
           note: isResume
             ? `${resume.episodeLabel ?? "Continue watching"} · ${minutes <= 0 ? "Just started" : `${minutes} minutes watched`}`

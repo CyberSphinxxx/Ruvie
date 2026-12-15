@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useSavedMediaIds } from "../features/library/useSavedMediaIds";
+import { useContext, useState } from "react";
 import { BookmarkPlus, Check, LoaderCircle } from "lucide-react";
-import { getPlatform, type LibraryEntry, type MediaItem } from "../platform";
-import {
-  announceLibraryChange,
-  LIBRARY_CHANGE,
-  type LibraryChange,
-} from "../lib/libraryEvents";
+import { getPlatform, type MediaItem } from "../platform";
+import { announceLibraryChange } from "../lib/libraryEvents";
 import { humanizeError } from "../lib/humanize";
+import { RuiFeedback } from "./RuiToast";
 
 export function WatchlistButton({
   item,
@@ -14,47 +12,21 @@ export function WatchlistButton({
   savedOverride,
   onSavedChange,
 }: {
-  item: MediaItem;
+  item: Pick<MediaItem, "id" | "title">;
   compact?: boolean;
   savedOverride?: boolean;
   onSavedChange?: (mediaItemId: string, saved: boolean) => void;
 }) {
   const platform = getPlatform();
-  const [entry, setEntry] = useState<LibraryEntry | null>(null);
-  const [pending, setPending] = useState(savedOverride === undefined);
-  const [notice, setNotice] = useState("");
-  const [failed, setFailed] = useState(false);
-  const version = useRef(0);
-  useEffect(() => {
-    if (savedOverride !== undefined) return;
-    let active = true;
-    const request = ++version.current;
-    void platform
-      .getLibraryEntry(item.id)
-      .then((value) => {
-        if (active && version.current === request) setEntry(value);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setPending(false);
-      });
-    const onChange = (event: Event) => {
-      const change = (event as CustomEvent<LibraryChange>).detail;
-      if (change.mediaItemId !== item.id) return;
-      version.current++;
-      setEntry(change.entry);
-    };
-    window.addEventListener(LIBRARY_CHANGE, onChange);
-    return () => {
-      active = false;
-      window.removeEventListener(LIBRARY_CHANGE, onChange);
-    };
-  }, [item.id, platform, savedOverride]);
-  const saved = savedOverride ?? Boolean(entry);
+  const { savedIds, loaded, error: loadError } = useSavedMediaIds();
+  const [pending, setPending] = useState(false);
+  const show = useContext(RuiFeedback);
+  const [error, setError] = useState("");
+  const checking = savedOverride === undefined && !loaded;
+  const saved = savedOverride ?? savedIds.has(item.id);
   async function toggle() {
     setPending(true);
-    setNotice("");
-    setFailed(false);
+    setError("");
     try {
       const next = saved
         ? (await platform.removeLibraryEntry(item.id), null)
@@ -63,18 +35,18 @@ export function WatchlistButton({
             status: "planned",
             isFavorite: false,
           });
-      setEntry(next);
       announceLibraryChange(item.id, next);
       onSavedChange?.(item.id, Boolean(next));
-      setNotice(next ? "Saved to your list" : "Removed from your list");
+      show?.(next ? "I saved it to your list!" : "I took it off your list.", next ? "list" : "remove");
     } catch (error) {
-      setFailed(true);
-      setNotice(humanizeError(error).message);
+      const message = humanizeError(error).message;
+      if (show) show(message, "error");
+      else setError(message);
     } finally {
       setPending(false);
     }
   }
-  const label = `${saved ? "Remove" : "Save"} ${item.title}${saved ? " from" : " to"} your list`;
+  const label = checking ? `${loadError ? "List unavailable for" : "Checking list for"} ${item.title}` : `${saved ? "Remove" : "Save"} ${item.title}${saved ? " from" : " to"} your list`;
   return (
     <div className={`watchlist-control${compact ? " is-icon" : ""}`}>
       <button
@@ -85,8 +57,8 @@ export function WatchlistButton({
             : "btn watchlist-button"
         }
         aria-label={label}
-        aria-pressed={saved}
-        disabled={pending}
+        aria-pressed={checking ? undefined : saved}
+        disabled={pending || checking}
         onClick={() => void toggle()}
         data-tooltip={label}
       >
@@ -97,16 +69,9 @@ export function WatchlistButton({
         ) : (
           <BookmarkPlus size={17} aria-hidden="true" />
         )}
-        {!compact && <span>{saved ? "In my list" : "My list"}</span>}
+        {!compact && <span>My list</span>}
       </button>
-      {notice && (
-        <span
-          className={failed ? "watchlist-error" : "sr-only"}
-          role={failed ? "alert" : "status"}
-        >
-          {notice}
-        </span>
-      )}
+      {error && <span className="watchlist-error" role="alert">{error}</span>}
     </div>
   );
 }

@@ -1,5 +1,12 @@
 /* Semantic foundations. Theme palettes and font families live in themes.ts. */
 @font-face {
+  font-family: "Inter";
+  src: url("/fonts/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: optional;
+}
+@font-face {
   font-family: "Manrope";
   src: url("/fonts/manrope.ttf") format("truetype");
   font-style: normal;
@@ -15,8 +22,8 @@
 }
 :root {
   --layout-gutter: clamp(20px, 3.3vw, 64px);
-  --layout-max: 1600px;
-  --control-height: 42px;
+  --layout-max: 1800px;
+  --control-height: 40px;
   --poster-card-width: 174px;
   --hero-panel: color-mix(in srgb, var(--bg-stage) 88%, transparent);
   color-scheme: dark;
@@ -61,15 +68,15 @@
   --scroll-track: transparent;
   --scroll-thumb: color-mix(in srgb, var(--text-muted) 30%, transparent);
   --scroll-thumb-hover: var(--text-muted);
-  --font-sans: "Manrope", "Segoe UI", system-ui, sans-serif;
-  --font-display: "Outfit", "Manrope", sans-serif;
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
   --font-reading: Georgia, "Times New Roman", serif;
   --font-mono: "Cascadia Code", "Consolas", monospace;
   --type-caption: 0.75rem;
   --type-label: 0.875rem;
   --type-body: 1rem;
-  --type-section: clamp(1.4rem, 2vw, 1.8rem);
-  --type-page: clamp(2rem, 3vw, 3rem);
+  --type-section: 1.5rem;
+  --type-page: 2.15rem;
   --type-hero: clamp(2.5rem, 5.2vw, 5rem);
   --space-1: 4px;
   --space-2: 8px;
@@ -90,7 +97,9 @@
   --topbar-height: 80px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 140ms;
-  --dur-base: 240ms;
+  --dur-base: 180ms;
+  --motion-route: 280ms;
+  --motion-scene: 260ms;
   --hero-ink: #ffffff;
   --hero-muted: #dddfe8;
   --hero-scrim:
@@ -113,9 +122,11 @@
   :root {
     --dur-fast: 0ms;
     --dur-base: 0ms;
+    --motion-route: 0ms;
   }
 }
 [data-reduced-motion="true"] {
   --dur-fast: 0ms;
   --dur-base: 0ms;
+  --motion-route: 0ms;
 }

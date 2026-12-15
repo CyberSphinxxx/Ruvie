@@ -4,9 +4,70 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="preload" href="/mascot/rui-movie-night.png" as="image" fetchpriority="high" />
+    <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin />
     <title>Ruvie</title>
+    <link rel="stylesheet" href="/src/styles/launch.css" />
   </head>
   <body>
+    <div id="ruvie-launch" role="status" aria-label="Opening Ruvie">
+      <div class="launch-scene" aria-hidden="true">
+        <div class="launch-glow">
+          <video src="/mascot/amber.mp4" muted playsinline preload="auto" disablepictureinpicture></video>
+        </div>
+        <svg viewBox="0 0 360 240" focusable="false">
+          <defs>
+            <path id="launch-star" d="M0-10 Q1-1 8 0 Q1 1 0 10 Q-1 1-8 0 Q-1-1 0-10" />
+            <g id="launch-popcorn">
+              <path fill="#fff5ce" stroke="#ffbf67" stroke-width="1.2"
+                d="M-4-5C-3-11 6-10 6-4C12-2 9 6 4 5C1 11-6 8-6 4C-12 3-10-6-4-5Z" />
+              <path fill="#ffc36b" d="M-8 0Q-6 4-3 2Q0 9 4 3Q7 4 9 0Q9 6 4 5Q-3 12-6 4Q-9 4-8 0M-4-4Q0 0 4-3Q0-1 0 3Q-1-1-4-4" />
+            </g>
+            <ellipse id="launch-ring" cx="180" cy="181" rx="126" ry="35" pathLength="100" />
+            <radialGradient id="launch-shadow">
+              <stop stop-color="#08050b" stop-opacity=".9" />
+              <stop offset="1" stop-color="#08050b" stop-opacity="0" />
+            </radialGradient>
+            <linearGradient id="launch-lid" x2="0" y2="1">
+              <stop stop-color="#ffe4cd" />
+              <stop offset="1" stop-color="#ffd3b7" />
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke-linecap="round">
+            <use href="#launch-ring" stroke="#ffab62" stroke-opacity=".23" />
+            <g class="launch-comet">
+              <use href="#launch-ring" stroke="#ff8040" stroke-width="3" stroke-opacity=".4" stroke-dasharray="20 80" />
+              <use href="#launch-ring" stroke="#ffbb62" stroke-width="1.5" stroke-dasharray="12 88" />
+              <use href="#launch-ring" stroke="#fff4cf" stroke-width="2" stroke-dasharray="4 96" />
+              <use href="#launch-ring" stroke="#fff7da" stroke-width="4" stroke-dasharray=".1 99.9" />
+            </g>
+          </g>
+          <g fill="#ffcc84">
+            <g class="launch-spark"><use href="#launch-star" x="91" y="56" /></g>
+            <g class="launch-spark"><use href="#launch-star" x="245" y="84" /></g>
+            <g class="launch-spark"><use href="#launch-star" x="84" y="139" /></g>
+            <circle cx="63" cy="81" r="1.6" /><circle cx="110" cy="123" r="1" />
+            <circle cx="248" cy="31" r="1.3" /><circle cx="301" cy="109" r="1.6" />
+            <circle cx="53" cy="127" r="1" /><circle cx="281" cy="154" r="1.2" />
+          </g>
+          <ellipse cx="192" cy="199" rx="99" ry="13" fill="url(#launch-shadow)" />
+          <g transform="translate(173 133)">
+            <use class="launch-kernel" href="#launch-popcorn" />
+            <use class="launch-kernel" href="#launch-popcorn" />
+            <use class="launch-kernel" href="#launch-popcorn" />
+          </g>
+          <!-- The wink uses the same coordinates as Rui's original illustration. -->
+          <svg x="69" y="10" width="213" height="195" viewBox="0 0 1312 1199">
+            <image href="/mascot/rui-movie-night.png" width="1312" height="1199" />
+            <g class="launch-wink">
+              <path fill="url(#launch-lid)" d="M690 438Q711 332 819 382L852 406L817 490L709 498Z" />
+              <path fill="#461f1a" d="M705 468Q739 412 797 422L821 411L812 429L829 428Q816 446 791 442Q746 436 705 468" />
+            </g>
+          </svg>
+        </svg>
+      </div>
+      <strong>Ruvie</strong>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

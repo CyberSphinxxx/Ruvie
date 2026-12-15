@@ -1,0 +1,144 @@
+.rui-toast {
+  --toast-gutter: clamp(12px, 2.5vw, 32px);
+  position: fixed;
+  z-index: 82;
+  inset-inline-end: var(--toast-gutter);
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: min(410px, 100% - 2 * var(--toast-gutter));
+  pointer-events: none;
+}
+
+.rui-toast-content {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.rui-toast-bubble {
+  --ink: var(--accent);
+  --bubble: var(--bg-raised);
+  --outline: color-mix(in srgb, var(--ink) 24%, var(--border-control));
+  position: relative;
+  min-width: 0;
+  margin-bottom: 3px;
+  padding: 10px 17px 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--outline);
+  background: var(--bubble);
+  color: var(--text-primary);
+  box-shadow: var(--highlight-top), 0 6px 24px rgb(0 0 0 / 22%);
+  font: 520 var(--type-label)/1.4 var(--font-sans);
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.rui-toast-content[data-kind="error"] .rui-toast-bubble { --ink: var(--tone-danger); }
+.rui-toast-speaker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font: 720 var(--type-caption)/16px var(--font-sans);
+}
+
+.rui-toast-tail {
+  position: absolute;
+  inset-inline-end: -15px;
+  bottom: 17px;
+  fill: var(--bubble);
+  stroke: var(--outline);
+}
+.rui-toast-tail:dir(rtl) { scale: -1 1; }
+.rui-reaction {
+  display: block;
+  position: relative;
+  width: 44px;
+  aspect-ratio: 1;
+  flex: none;
+  overflow: hidden;
+}
+.rui-reaction > img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+}
+.rui-toast-portrait {
+  width: 68px;
+  filter: drop-shadow(0 3px 5px rgb(0 0 0 / 32%));
+  transform: rotate(var(--rui-tilt, 0deg));
+}
+.rui-toast-portrait:is([data-reaction="worried"], [data-reaction="thinking"]) { --rui-tilt: -6deg; }
+.rui-toast-portrait:is([data-reaction="smitten"], [data-reaction="wink"], [data-reaction="cool"]) { --rui-tilt: 5deg; }
+
+/* Keep the right-hand column of settings switches clear. */
+.settings-sheet .rui-toast {
+  position: absolute;
+  --toast-gutter: 16px;
+  inset-inline: 0;
+  margin-inline: auto;
+  bottom: var(--toast-gutter);
+}
+/* A wide sheet has space between the breadcrumb and close button. */
+@media (min-width: 1040px) {
+  .settings-sheet .rui-toast {
+    inset-inline: auto 66px;
+    top: 5px;
+    bottom: auto;
+    max-width: min(410px, 100% - 620px);
+  }
+  .settings-sheet .rui-toast-portrait { width: 48px; height: 48px; }
+  .settings-sheet .rui-toast-bubble {
+    margin-bottom: 0;
+    border-radius: 15px;
+    padding: 5px 13px 6px;
+    font-size: .8125rem;
+  }
+  .settings-sheet .rui-toast-speaker { margin-bottom: 0; }
+  .settings-sheet .rui-toast-tail { bottom: 12px; }
+}
+:is(.reader-root, .novel-reader) .rui-toast {
+  inset-inline: 0;
+  margin-inline: auto;
+  bottom: max(32px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 480px), (max-height: 480px) {
+  .rui-toast-portrait { width: 54px; height: 54px; }
+  .rui-toast-bubble { margin-bottom: 0; padding: 8px 13px 10px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) .rui-toast-content:not([data-kind="loading"]) {
+    animation-name: rui-toast-fade;
+    animation-fill-mode: both;
+  }
+  :root:not([data-reduced-motion="true"]) .rui-toast-portrait {
+    animation: rui-pop 280ms var(--ease-out) both;
+  }
+  :root:not([data-reduced-motion="true"]) .rui-toast-portrait:is([data-reaction="smitten"], [data-reaction="cheering"]) {
+    animation-name: rui-cheer;
+    animation-duration: 380ms;
+  }
+  :root:not([data-reduced-motion="true"]) .rui-toast-bubble {
+    transform-origin: var(--tail-side, 100%) calc(100% - 24px);
+    animation: rui-speak 210ms 65ms var(--ease-out) both;
+  }
+  .rui-toast-bubble:dir(rtl) { --tail-side: 0%; }
+}
+@keyframes rui-pop {
+  from { opacity: 0; transform: translateY(8px) rotate(-6deg) scale(.84); }
+}
+@keyframes rui-cheer {
+  from { opacity: 0; transform: translateY(8px) scale(.84); }
+  58% { transform: translateY(-4px) rotate(-4deg) scale(1.06); }
+}
+@keyframes rui-speak {
+  from { opacity: 0; transform: scale(.9); }
+}
+@keyframes rui-toast-fade {
+  0%, 94% { opacity: 1; }
+  to { opacity: 0; }
+}

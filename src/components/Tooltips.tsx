@@ -10,7 +10,9 @@ export function Tooltips() {
     const anchor = tip.anchor.getBoundingClientRect();
     const bounds = bubble.current.getBoundingClientRect();
     const gap = 10;
-    const x = tip.beside ? anchor.right + gap : anchor.left + (anchor.width - bounds.width) / 2;
+    const x = tip.beside
+      ? anchor.right + gap + bounds.width <= window.innerWidth - 8 ? anchor.right + gap : anchor.left - bounds.width - gap
+      : anchor.left + (anchor.width - bounds.width) / 2;
     const y = tip.beside ? anchor.top + (anchor.height - bounds.height) / 2
       : anchor.bottom + gap + bounds.height <= window.innerHeight - 8 ? anchor.bottom + gap : anchor.top - bounds.height - gap;
     bubble.current.style.left = `${Math.max(8, Math.min(window.innerWidth - bounds.width - 8, x))}px`;
@@ -31,7 +33,7 @@ export function Tooltips() {
       target = next;
       const reveal = () => {
         if (!next.isConnected) return;
-        setTip({ text, anchor: next, beside: Boolean(next.closest('.ruvie-sidebar')),
+        setTip({ text, anchor: next, beside: Boolean(next.closest('.ruvie-sidebar, .reading-dock')),
           parent: next.closest('dialog[open]') ?? document.fullscreenElement ?? document.body });
       };
       if (event.type === 'focusin') reveal(); else timer = setTimeout(reveal, 400);
@@ -46,6 +48,7 @@ export function Tooltips() {
     document.addEventListener('pointerout', leave);
     document.addEventListener('focusout', hide);
     document.addEventListener('pointerdown', hide);
+    document.addEventListener('click', hide);
     document.addEventListener('keydown', escape);
     document.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
@@ -56,6 +59,7 @@ export function Tooltips() {
       document.removeEventListener('pointerout', leave);
       document.removeEventListener('focusout', hide);
       document.removeEventListener('pointerdown', hide);
+      document.removeEventListener('click', hide);
       document.removeEventListener('keydown', escape);
       document.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);

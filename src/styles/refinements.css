@@ -119,25 +119,6 @@ button.text-link:hover {
   width: 165px;
   flex: none;
 }
-.sidebar-collapse {
-  appearance: none;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 30px;
-  margin-inline-start: auto;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.sidebar-collapse:hover {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
 .ruvie-brand {
   gap: 10px;
   padding-inline: 4px;
@@ -157,14 +138,9 @@ button.text-link:hover {
   padding-bottom: 20px;
   gap: 14px;
 }
-.is-sidebar-collapsed .sidebar-collapse {
-  margin-inline: 0;
-}
 .is-sidebar-collapsed .ruvie-brand-name,
 .is-sidebar-collapsed .ruvie-nav-label,
-.is-sidebar-collapsed .ruvie-nav-heading,
-.is-sidebar-collapsed .rui-companion > span,
-.is-sidebar-collapsed .rui-companion > svg {
+.is-sidebar-collapsed .ruvie-nav-heading {
   display: none;
 }
 .is-sidebar-collapsed .ruvie-nav-link {
@@ -173,14 +149,6 @@ button.text-link:hover {
 }
 .is-sidebar-collapsed .ruvie-nav-icon {
   width: 22px;
-}
-.is-sidebar-collapsed .rui-companion {
-  justify-content: center;
-  padding-inline: 0;
-}
-.is-sidebar-collapsed .rui-companion .rui-mascot {
-  width: 42px;
-  height: 52px;
 }
 .is-sidebar-collapsed .ruvie-nav-count {
   position: absolute;
@@ -202,26 +170,13 @@ button.text-link:hover {
     justify-content: flex-start;
     padding-inline: 14px;
   }
-  .ruvie-shell:not(.is-sidebar-collapsed) .rui-companion > span {
-    display: flex;
-  }
-  .ruvie-shell:not(.is-sidebar-collapsed) .rui-companion > svg {
-    display: block;
-  }
 }
 @media (max-width: 640px) {
-  .sidebar-collapse {
-    display: none;
-  }
   .ruvie-shell.is-sidebar-collapsed {
     --rail-width: 60px;
   }
   .is-sidebar-collapsed .ruvie-sidebar {
     padding-inline: 8px;
-  }
-  .is-sidebar-collapsed .rui-companion .rui-mascot {
-    width: 32px;
-    height: 44px;
   }
   .is-sidebar-collapsed .ruvie-brand {
     padding-bottom: 26px;
@@ -581,15 +536,6 @@ button.text-link:hover {
 }
 /* Keep rotation controls and readable icon actions available on narrow screens. */
 .ruvie-content { overflow-anchor: none; }
-.route-content { min-width: 0; animation: route-content-in 140ms ease-out; }
-@keyframes route-content-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .route-content { animation: none; }
-}
-:root[data-reduced-motion="true"] .route-content { animation: none; }
 
 .download-dialog { width: min(560px, calc(100vw - 32px)); padding: 28px; }
 .download-dialog form { display: grid; gap: 16px; }

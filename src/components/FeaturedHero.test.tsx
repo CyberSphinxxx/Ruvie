@@ -21,7 +21,7 @@ const item: MediaItem = {
   updatedAt: "",
 };
 describe("featured title decisions", () => {
-  it("changes the title, metadata and action destination together on carousel selection", () => {
+  it("changes the title, metadata and action destination together on carousel selection", async () => {
     render(
       <MemoryRouter>
         <FeaturedHero
@@ -54,5 +54,6 @@ describe("featured title decisions", () => {
     expect(
       screen.getByRole("button", { name: "Feature A very different story" }),
     ).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: "Save A very different story to your list" })).toBeEnabled();
   });
 });

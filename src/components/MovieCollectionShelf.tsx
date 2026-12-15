@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { getPlatform, type MediaDetails, type MovieCollection } from '../platform';
 import { MediaCard } from './MediaCard';
 import { MediaRail } from './MediaRail';
+import { movieCollection } from '../features/player/playerPrefetch';
+import { publicResources } from '../lib/resources';
 
-export function MovieCollectionShelf({ details }: { details: MediaDetails | null }) {
+export function MovieCollectionShelf({ details }: { details: Pick<MediaDetails, "item" | "externalRefs"> | null }) {
   const reference = details?.item.kind === 'movie'
     ? details.externalRefs.find((ref) => ref.provider === 'tmdb' && ref.namespace === 'movie' && /^[1-9]\d{0,11}$/.test(ref.externalId))
     : undefined;
@@ -11,11 +13,12 @@ export function MovieCollectionShelf({ details }: { details: MediaDetails | null
 }
 
 function Collection({ tmdbId, currentId }: { tmdbId: string; currentId: string }) {
-  const [collection, setCollection] = useState<MovieCollection | null>(null);
   const platform = getPlatform();
+  const [collection, setCollection] = useState<MovieCollection | null>(() =>
+    publicResources(platform).snapshot<MovieCollection | null>(`collection:${tmdbId}`, 300_000) ?? null);
   useEffect(() => {
     let active = true;
-    void platform.getMovieCollection(tmdbId).then((result) => {
+    void movieCollection(platform, tmdbId).then((result) => {
       if (active) setCollection(result);
     }).catch(() => { /* Optional metadata must never prevent playback. */ });
     return () => { active = false; };

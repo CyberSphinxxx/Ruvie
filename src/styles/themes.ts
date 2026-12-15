@@ -14,8 +14,8 @@ export interface ThemePalette {
   warning: string;
   danger: string;
 }
-const UI_FONT = "'Manrope', 'Segoe UI', system-ui, sans-serif";
-const DISPLAY_FONT = "'Outfit', 'Manrope', 'Segoe UI', sans-serif";
+const UI_FONT = "'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif";
+const DISPLAY_FONT = UI_FONT;
 function theme<T extends string>(
   id: T,
   name: string,
@@ -44,8 +44,8 @@ function theme<T extends string>(
 export const THEMES = [
   theme(
     "obsidian",
-    "Obsidian",
-    "Midnight cinema, illuminated by warm coral",
+    "Default",
+    "Charcoal and Rui’s warm coral",
     "dark",
     {
       rail: "#0d0e14",
@@ -67,7 +67,7 @@ export const THEMES = [
   theme(
     "paper",
     "Archival Paper",
-    "A bright editorial canvas with rich oxblood accents",
+    "Soft white with deep red accents",
     "light",
     {
       rail: "#efedf0",
@@ -105,7 +105,7 @@ export const THEMES = [
   theme(
     "sepia",
     "Celluloid Sepia",
-    "Warm film tones and an editorial serif",
+    "Warm browns and amber",
     "dark",
     {
       rail: "#17120f",
@@ -123,12 +123,11 @@ export const THEMES = [
       warning: "#edc77d",
       danger: "#f8a99b",
     },
-    "'Georgia', 'Cambria', serif",
   ),
   theme(
     "velvet",
     "Velvet Theatre",
-    "Forest-black velvet with soft jade light",
+    "Deep green with soft jade",
     "dark",
     {
       rail: "#0a1310",
@@ -150,7 +149,7 @@ export const THEMES = [
   theme(
     "contrast",
     "High Contrast",
-    "Clear outlines, bright type and deliberate focus",
+    "Bright text and distinct outlines",
     "dark",
     {
       rail: "#000000",
@@ -199,6 +198,8 @@ export function applyTheme(
     "--bg-topbar": p.canvas,
     "--bg-reader": p.canvas,
     "--billboard-bg": p.surface,
+    "--dialog-ink": p.text,
+    "--dialog-muted": p.secondary,
     "--text-primary": p.text,
     "--text-secondary": p.secondary,
     "--text-muted": p.muted,

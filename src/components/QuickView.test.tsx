@@ -74,6 +74,7 @@ describe("quick-look discovery flow", () => {
       name: `Save ${item.title} to your list`,
     });
     await waitFor(() => expect(save).toBeEnabled());
+    expect(save).toHaveTextContent(/^My list$/);
     await user.click(save);
     await waitFor(() => expect(upsert).toHaveBeenCalledOnce());
     await waitFor(() =>
@@ -83,6 +84,8 @@ describe("quick-look discovery flow", () => {
         }),
       ).toHaveAttribute("aria-pressed", "true"),
     );
+    expect(save).toHaveTextContent(/^My list$/);
+    expect(within(dialog).getByRole("status", { name: "Rui" })).toHaveTextContent("I saved it to your list!");
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
