@@ -67,6 +67,7 @@ export function OnlineContentPanel(props: PanelProps) {
 function ContentList({ details, book, sourcesPending }: PanelProps) {
   const kind = book ? "novel" : details?.item.kind;
   const title = book?.title ?? details?.item.title ?? "";
+  const coverUrl = book?.coverUrl ?? details?.item.posterUrl;
   const mediaId = book?.id ?? details?.item.id ?? "";
   const catalogAnimeId =
     Number(
@@ -218,7 +219,7 @@ function ContentList({ details, book, sourcesPending }: PanelProps) {
         candidates,
         batchSize === "all" ? "all" : Number(batchSize),
       );
-      await addBatch(selected);
+      await addBatch(selected.map(task => ({ ...task, coverUrl })));
       setMessage(
         selected.length
           ? `${selected.length} items added to batch downloads.`
@@ -311,6 +312,7 @@ function ContentList({ details, book, sourcesPending }: PanelProps) {
       if (kind === "anime") {
         await addBatch([
           {
+            coverUrl,
             label: `${title} · ${entry.title}`,
             payload: { kind: "anime", mediaId, episode: Number(entry.id) },
           },
