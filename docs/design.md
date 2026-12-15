@@ -92,7 +92,7 @@
    - Accessible controls: Play/Pause (`Space`/`K`), Seek bar (`Left`/`Right` ±5s, `J`/`L` ±10s), Volume & Mute (`M`), Playback Speed (`0.5×`–`2×`), Captions toggle & WebVTT track picker (`C`), Fullscreen (`F`), and collapsible Episode Rail with Next Episode action.
    - Actionable error overlay if a file is missing (offers **Relink File**) or unsupported codec (`UNSUPPORTED_FORMAT`).
 5. **Manga Reader:**
-   - Distraction-free reading canvas with floating minimal toolbar (toggled via `H` or top hover/focus): Paged vs Vertical scroll mode, Reading direction (`LTR` / `RTL`), Zoom (`Fit Width`, `Fit Height`, `100%`, `150%`, +/-), Page scrubber, and Prev/Next Chapter controls.
+   - Distraction-free reading canvas with floating minimal toolbar (toggled via `H` or top hover/focus): Paged vs Vertical scroll mode, Reading direction (`LTR` / `RTL`), Zoom (`Fit Width`, `Fit Height`, `100%`, `150%`, +/-), Page grid, and Prev/Next Chapter controls.
 6. **Library & Playlists:**
    - Sub-tabs: `All`, `Watching / Reading`, `Planned`, `Completed`, `On Hold`, `Favorites`, `History`, `Playlists`.
    - Custom Playlists panel with Create, Rename, Delete (clearly stating media files are untouched), Add/Remove item, and **keyboard-accessible Up/Down reorder buttons** (no drag-only trap).
