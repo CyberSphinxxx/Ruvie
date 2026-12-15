@@ -88,8 +88,16 @@ export function loadSearchPreview(platform: PlatformAdapter, query: string, kind
     return resources(platform).load("preview:local:" + query, () =>
       platform.browseCatalog({ query, page: 1, pageSize: 12 }, "local"));
   }
-  return cachedCatalog(platform, searchPageKey(query, kind, provider, 1), () =>
-    platform.searchCatalog(query, kind, provider, 1));
+  return loadCatalogSearch(platform, query, kind, provider, 1);
+}
+export function loadCatalogSearch(platform: PlatformAdapter, query: string, kind: MediaKind | undefined, provider: string, page: number) {
+  const key = searchPageKey(query, kind, provider, page);
+  if (!navigator.onLine && platform.supportsNativeFeatures && provider === "tmdb" && page === 1 &&
+    kind !== "anime" && kind !== "manga" && !catalogSnapshot(platform, key)) {
+    // Keep offline hits out of the online cache so reconnecting refreshes immediately.
+    return resources(platform).load("offline:" + key, () => platform.searchCatalog(query, kind, "tmdb-local", page), 15_000);
+  }
+  return cachedCatalog(platform, key, () => platform.searchCatalog(query, kind, provider, page));
 }
 export function catalogSnapshot(platform: PlatformAdapter, key: string) {
   return catalogCache(platform, key).snapshot<CatalogPage>(`catalog:${key}`);
