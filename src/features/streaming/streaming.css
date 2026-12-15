@@ -1,4 +1,15 @@
 .stream-screen { max-width: 1440px; margin-inline: auto; }
+.stream-stage .stream-subtitle-drawer[hidden] { display: none; }
+.stream-subtitle-drawer .reader-drawer-head { align-items: center; }
+.stream-subtitle-drawer h3 { display: flex; align-items: center; gap: 8px; }
+.stream-subtitle-drawer .reader-drawer-body { overscroll-behavior: contain; }
+.stream-stage > .watch-fullscreen.stream-subtitle-trigger { left: calc(50% - 46px); }
+.stream-stage .stream-subtitles { color: white; }
+.stream-stage:has(.stream-subtitle-drawer:not([hidden])) .stream-subtitles { right: min(415px, 55%); }
+.persistent-playback.is-mini .stream-subtitles .player-sub-cue { font-size: 12px; }
+@container (max-width: 760px) {
+  .watch-actions .stream-subtitle-trigger span { display: none; }
+}
 .stream-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin-block: var(--space-6); }
 .stream-field { display: flex; flex-direction: column; min-width: 0; gap: var(--space-2); font-size: 1rem; color: var(--text-secondary); }
 .stream-field input { min-height: 40px; width: 100%; padding: 8px 12px; border: 1px solid var(--border-control); border-radius: var(--r-sm); background: var(--bg-input); color: var(--text-primary); font: inherit; font-size: 16px; }
