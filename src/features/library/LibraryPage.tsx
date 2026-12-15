@@ -3,7 +3,7 @@ import { downloadedMangaIds } from "../content/online";
 import { DisplayPicker, type DisplayMode } from "../../components/DisplayPicker";
 import { resources } from "../../lib/resources";
 import { useDetailOrigin } from "../../lib/useDetailOrigin";
-import { libraryTitles, useLibraryWatching } from "./useLibraryWatching";
+import { libraryTitles, useLibraryProgress, type LibraryTitle } from "./useLibraryWatching";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -14,6 +14,7 @@ import {
   Heart,
   ListPlus,
   Play,
+  BookOpen,
   Trash2,
   Search,
   Bell,
@@ -21,10 +22,12 @@ import {
   X,
 } from "lucide-react";
 import { ICON_STROKE } from "../../components/Icons";
+import { Dialog } from "../../components/Dialog";
+import { usePageToast } from "../../components/RuiToast";
 import { MediaCard } from "../../components/MediaCard";
 import { Select } from "../../components/Select";
 import { Rui } from "../../components/Rui";
-import { LIBRARY_CHANGE, useLibraryRestoreVersion, type LibraryChange } from "../../lib/libraryEvents";
+import { announceLibraryChange, LIBRARY_CHANGE, useLibraryRestoreVersion, type LibraryChange } from "../../lib/libraryEvents";
 import {
   formatLibraryStatus,
   formatMediaKind,
@@ -40,6 +43,11 @@ import {
 } from "../../platform";
 
 type LibraryTab = "all" | LibraryStatus | "favorites" | "playlists";
+
+function removeFrom({ activity, entry }: LibraryTitle) {
+  if (activity?.kind === "manga" || entry?.status === "reading") return "Reading";
+  return activity || entry?.status === "watching" ? "Watching" : "Library";
+}
 
 const TABS: Array<{ id: LibraryTab; label: string }> = [
   { id: "all", label: "All" },
@@ -59,7 +67,10 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
 }) {
   const platform = getPlatform();
   const restoreVersion = useLibraryRestoreVersion();
-  const { watching, failed: progressFailed, retry: retryProgress } = useLibraryWatching(platform, restoreVersion);
+  const { progress, hideProgress, failed: progressFailed, retry: retryProgress } = useLibraryProgress(platform, restoreVersion);
+  const [target, setTarget] = useState<{ id: string; from: "Watching" | "Reading" | "Library" } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [notice, showNotice] = usePageToast();
   const origin = useDetailOrigin();
   const [activeTab, setActiveTab] = usePageState<LibraryTab>(platform, "library-tab", "all");
   const [entries, setEntries] = useState<LibraryEntryWithMedia[]>(() => resources(platform).snapshot<LibraryEntryWithMedia[]>("library") ?? []);
@@ -68,7 +79,7 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
     platform, "library-playlist", null,
   );
   const [playlistItems, setPlaylistItems] = useState<PlaylistItem[]>([]);
-  const [offlineManga, setOfflineManga] = useState<Set<string>>(new Set());
+  const [offlineManga, setOfflineManga] = useState({ ids: new Set<string>(), chapters: new Set<string>() });
 
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -111,9 +122,9 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
           });
         }
       } catch (err) {
-        setError(humanizeError(err).message);
+        if (version === libraryVersion.current) setError(humanizeError(err).message);
       } finally {
-        setLoading(false);
+        if (version === libraryVersion.current) setLoading(false);
       }
     },
     [platform, setSelectedPlaylistId],
@@ -147,11 +158,11 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
     void loadLibrary();
     const refresh = (event: Event) => {
       const change = (event as CustomEvent<LibraryChange>).detail;
-      if (!change.entry) {
+      const { entry, mediaItemId } = change;
+      if (!entry) {
         libraryVersion.current++;
-        setEntries((previous) =>
-          previous.filter((value) => value.item.id !== change.mediaItemId),
-        );
+        setLoading(false);
+        setEntries(previous => previous.filter(value => value.item.id !== mediaItemId));
       } else void loadLibrary();
     };
     window.addEventListener(LIBRARY_CHANGE, refresh);
@@ -159,6 +170,7 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
   }, [loadLibrary, restoreVersion]);
 
   useEffect(() => {
+    setPlaylistItems([]);
     void loadSelectedPlaylist();
   }, [loadSelectedPlaylist, restoreVersion]);
 
@@ -232,7 +244,7 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
   };
 
   const visiblePlaylist = downloadedOnly
-    ? playlistItems.filter(item => item.hasOfflineCopy || offlineManga.has(item.mediaItemId))
+    ? playlistItems.filter(item => item.hasOfflineCopy || offlineManga.ids.has(item.mediaItemId))
     : playlistItems;
   const handleMoveItem = async (index: number, delta: -1 | 1) => {
     if (!selectedPlaylistId || playlistMutatingRef.current) return;
@@ -287,24 +299,51 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
     }
   };
 
-  const titles = React.useMemo(() => libraryTitles(platform, entries, watching ?? [], downloadedOnly),
-    [platform, entries, watching, downloadedOnly]);
+  const titles = React.useMemo(() => libraryTitles(platform, entries, progress ?? [], downloadedOnly ? offlineManga.chapters : undefined),
+    [platform, entries, progress, downloadedOnly, offlineManga]);
   const visibleEntries = downloadedOnly
-    ? titles.filter(({ item, activity }) => activity?.offline || item.hasOfflineCopy || offlineManga.has(item.id))
+    ? titles.filter(({ item, activity }) => activity?.offline || item.hasOfflineCopy || offlineManga.ids.has(item.id))
     : titles;
   const savedCount = visibleEntries.filter(({ entry }) => entry).length;
+  // Never switch a pending confirmation from hiding progress to deleting a saved entry.
+  const removal = target && titles.find(title => title.item.id === target.id && removeFrom(title) === target.from);
+  const removalActivity = progress?.find(activity => activity.id === target?.id);
+  const removeTitle = async ({ item, entry }: LibraryTitle) => {
+    if (removing) return;
+    setRemoving(true);
+    try {
+      if (target?.from === "Library") {
+        await platform.removeLibraryEntry(item.id);
+        announceLibraryChange(item.id, null);
+        showNotice("I removed it from your Library.", "remove");
+        return;
+      }
+      if (entry && (entry.status === "watching" || entry.status === "reading")) {
+        const { mediaItemId, isFavorite, notes, userRating } = entry;
+        const updated = await platform.upsertLibraryEntry({ mediaItemId, isFavorite, notes, userRating, status: "unlisted" });
+        setEntries(previous => previous.map(value => value.item.id === mediaItemId ? { ...value, entry: updated } : value));
+        announceLibraryChange(item.id, updated);
+      }
+      if (removalActivity) hideProgress(removalActivity);
+      showNotice(removalActivity ? `I removed it from ${target?.from}. Your place is saved.` : `I cleared its ${target?.from} status.`, "hidden");
+    } catch (err) {
+      showNotice(humanizeError(err).message, "error");
+    } finally {
+      setRemoving(false);
+      setTarget(null);
+    }
+  };
+  const search = query.trim().toLocaleLowerCase();
   const filteredEntries = visibleEntries
     .filter(({ entry, item, activity }) => {
       if (format !== "all" && item.kind !== format) return false;
       if (
-        query.trim() &&
-        !`${item.title} ${item.genres.join(" ")}`
-          .toLocaleLowerCase()
-          .includes(query.trim().toLocaleLowerCase())
+        search && ![item.title, "originalTitle" in item && item.originalTitle, activity?.unit, ...item.genres]
+          .filter(Boolean).join(" ").toLocaleLowerCase().includes(search)
       )
         return false;
       if (activeTab === "all") return true;
-      if (activeTab === "watching" && activity) return true;
+      if (activity && activeTab === (activity.kind === "manga" ? "reading" : "watching")) return true;
       if (activeTab === "favorites") return entry?.isFavorite;
       if (activeTab === "playlists") return false;
       return entry?.status === activeTab;
@@ -314,7 +353,7 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
         ? a.item.title.localeCompare(b.item.title)
         : sort === "year"
           ? (b.item.releaseYear ?? 0) - (a.item.releaseYear ?? 0)
-          : (b.activity?.updatedAt ?? b.entry?.addedAt ?? "").localeCompare(a.activity?.updatedAt ?? a.entry?.addedAt ?? ""),
+          : lastActivity(b) - lastActivity(a),
     );
 
   const selectedPlaylist =
@@ -322,6 +361,25 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
 
   return (
     <section className="collection-page">
+      {notice}
+      {target && removal && <Dialog className="collection-confirm" label={`Remove from ${target.from}`} onDismiss={() => { if (!removing) setTarget(null); }}>
+        <h2>Remove from {target.from}?</h2>
+        {target.from === "Library" ? <p>
+          <strong>{removal.item.title}</strong> will leave your Library{removal.entry?.isFavorite && " and Favorites"}.
+          {(removal.entry?.notes || removal.entry?.userRating != null) && " This also clears any notes and rating."}
+          {" "}Your history and downloads will stay on this device.
+        </p> : <p>
+          <strong>{removal.item.title}</strong>
+          {removal.entry?.status === target.from.toLowerCase() ? ` will stay saved without a ${target.from} status.` :
+            removal.entry ? " will stay in your saved list." : " will leave your Library."}
+          {removalActivity && " Your progress and history will stay on this device."}
+        </p>}
+        <div className="modal-actions">
+          <button type="button" className="btn" disabled={removing} onClick={() => setTarget(null)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={removing}
+            onClick={() => void removeTitle(removal)}>Remove from {target.from}</button>
+        </div>
+      </Dialog>}
       <div className="page-header collection-header">
         <div>
           <h1 className="page-title">Library</h1>
@@ -371,7 +429,7 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
 
       {progressFailed && activeTab !== "playlists" && (
         <div className="notice-bar" role="alert">
-          <div className="notice-bar-body">Couldn’t load your watching progress.</div>
+          <div className="notice-bar-body">Some watch or reading progress couldn’t be loaded.</div>
           <button type="button" className="btn btn-sm" onClick={retryProgress}>Retry</button>
         </div>
       )}
@@ -425,14 +483,14 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
         role="tabpanel"
         aria-labelledby={`library-tab-${activeTab}`}
       >
-        {activeTab !== "playlists" && titles.length > 0 && (
+        {activeTab !== "playlists" && (titles.length > 0 || query !== "" || format !== "all") && (
           <div className="collection-tools">
             <label className="collection-search">
               <Search size={17} aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Search your library"
-                placeholder="Find a title…"
+                placeholder="Title, episode, chapter or genre…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -672,11 +730,11 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
               ) : null}
             </div>}
           </div>
-        ) : loading || (!watching && !progressFailed && !filteredEntries.length) ? (
+        ) : loading || (!progress && !progressFailed && !filteredEntries.length) ? (
           <p className="muted-copy" aria-busy="true">
             Opening your collection…
           </p>
-        ) : downloadedOnly && filteredEntries.length === 0 ? (
+        ) : downloadedOnly && filteredEntries.length === 0 && !search && format === "all" ? (
           <div className="empty-block">
             <FolderDown size={24} aria-hidden="true" />
             <h2>No downloaded titles here</h2>
@@ -689,14 +747,18 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
             <h2>
               {query || format !== "all"
                 ? "No stories match those filters"
-                : "Your next favorite belongs here."}
+                : activeTab === "watching" ? "Nothing in Watching"
+                : activeTab === "reading" ? "Nothing in Reading" : "Your next favorite belongs here."}
             </h2>
             <p>
               {query || format !== "all"
                 ? "Try a different title or format, or clear the filters to see your saved stories."
+                : activeTab === "watching" ? "Start a movie or episode to see it here. You can pick up previous titles in History."
+                : activeTab === "reading" ? "Open a manga chapter to see the series here and pick up where you left off."
                 : "Save a film, follow a series, or keep a manga close. Rui will save you a seat."}
             </p>
-            <Link to="/movies?catalog=tmdb" className="btn btn-primary">
+            {(activeTab === "watching" || activeTab === "reading") && <Link to="/history" className="btn">View history</Link>}
+            <Link to={activeTab === "reading" ? "/manga" : "/movies?catalog=tmdb"} className="btn btn-primary">
               Discover a story
             </Link>
           </div>
@@ -704,25 +766,32 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
           <div
             className="media-grid collection-grid" data-display={display}
           >
-            {filteredEntries.map(({ entry, item, activity }) => (
-              <div key={item.id} className="library-card-wrap">
+            {filteredEntries.map(title => {
+              const { entry, item, activity } = title;
+              const from = removeFrom(title);
+              return <div key={item.id} className="library-card-wrap">
                 <MediaCard
                   item={item}
                   activity={activity}
                   savedOverride={Boolean(entry)}
-                  onSavedChange={(_id, saved) => {
-                    if (!saved)
-                      setEntries((previous) =>
-                        previous.filter((value) => value.item.id !== item.id),
-                      );
-                  }}
+                  showWatchlistButton={from !== "Library"}
+                  cornerAction={
+                    <button type="button" className="library-remove"
+                      aria-label={`Remove ${item.title} from ${from}`}
+                      aria-haspopup="dialog"
+                      disabled={!progress && !progressFailed}
+                      data-tooltip={`Remove from ${from}`}
+                      onClick={() => setTarget({ id: item.id, from })}>
+                      <X size={17} aria-hidden="true" />
+                    </button>
+                  }
                 />
                 <div className="library-card-sub">
                   {activity && activity.resumePath !== activity.detailsPath ? (
                     <Link className="library-resume" to={activity.resumePath}
                       state={{ ...origin, mediaItemId: item.id, returnFocus: item.id }}
                       aria-label={`Resume ${item.title}`}>
-                      <Play size={12} fill="currentColor" aria-hidden="true" />
+                      {activity.kind === "manga" ? <BookOpen size={14} aria-hidden="true" /> : <Play size={12} fill="currentColor" aria-hidden="true" />}
                       {activity.progressLabel}
                     </Link>
                   ) : <span>{activity?.progressLabel ?? (entry && formatLibraryStatus(entry.status))}</span>}
@@ -742,15 +811,20 @@ export function LibraryPage({ downloadedOnly = false, onClearDownloadFilter }: {
                         fill="currentColor"
                         aria-hidden="true"
                       />
-                      {!activity && "Favorite"}
+                      {!activity && entry.status !== "watching" && "Favorite"}
                     </span>
                   )}
                 </div>
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         )}
       </div>
     </section>
   );
+}
+
+function lastActivity({ entry, activity }: LibraryTitle) {
+  return Math.max(Date.parse(entry?.updatedAt || entry?.addedAt || "") || 0,
+    Date.parse(activity?.updatedAt ?? "") || 0);
 }
