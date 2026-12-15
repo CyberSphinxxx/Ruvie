@@ -315,14 +315,6 @@ button.text-link:hover {
   align-items: center;
   gap: 5px;
 }
-.novel-pagination {
-  display: flex;
-  gap: 20px;
-  justify-content: center;
-  align-items: center;
-  margin: 35px 0;
-  font-size: 0.8rem;
-}
 .novel-loading {
   min-height: 220px;
   display: grid;
