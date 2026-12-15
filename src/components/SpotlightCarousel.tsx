@@ -1,3 +1,4 @@
+import { useCatalogBackdrop } from "../lib/useCatalogBackdrop";
 import { DetailSynopsis } from "./DetailSynopsis";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -160,6 +161,8 @@ export function SpotlightCarousel({
   }, [next?.image]);
   const intent = useTitleIntent(item?.media ?? item?.book);
   const step = (by: number) => setSelectedId(slides[(current + by + count) % count].id);
+  const scene = detailsOpen ? item : requested;
+  const backdrop = useCatalogBackdrop(scene?.portrait ? scene.media : undefined);
   if (!item) return <section className={`feature-hero spotlight spotlight-empty${compact ? " feature-hero-compact" : ""}`} aria-label={loading ? "Loading spotlight" : label} aria-busy={loading}>
     <div className="spotlight-empty-copy"><p>{loading ? "Finding your next story…" : "Your next story starts below"}</p>
       {!loading && <span>Browse titles, change your filters, or open your local library.</span>}</div>
@@ -172,7 +175,7 @@ export function SpotlightCarousel({
     >
     <section
       ref={root}
-      className={`feature-hero spotlight${compact ? " feature-hero-compact" : ""}${item.portrait ? " spotlight-portrait" : ""}${detailsOpen ? " is-details-open" : ""}`}
+      className={`feature-hero spotlight${compact ? " feature-hero-compact" : ""}${item.portrait && !backdrop ? " spotlight-portrait" : ""}${detailsOpen ? " is-details-open" : ""}`}
       aria-roledescription="carousel"
       aria-label={label}
       onMouseEnter={() => setHover(true)}
@@ -184,7 +187,7 @@ export function SpotlightCarousel({
         if (!e.currentTarget.contains(e.relatedTarget)) setKeyboardFocus(false);
       }}
     >
-      <SceneBackdrop frozen={detailsOpen} mediaKey={detailsOpen ? item.id : requested.id} image={detailsOpen ? item.image : requested.image} title={detailsOpen ? item.title : requested.title} portrait={detailsOpen ? item.portrait : requested.portrait} onDisplay={setDisplayedId} />
+      <SceneBackdrop frozen={detailsOpen} mediaKey={detailsOpen ? item.id : requested.id} image={backdrop ?? scene?.image ?? null} title={detailsOpen ? item.title : requested.title} portrait={!backdrop && scene?.portrait} onDisplay={setDisplayedId} />
       <div className="feature-shade" aria-hidden="true" />
       {detailsOpen && <div className="spotlight-detail-nav"><button className="spotlight-back" onClick={closeDetails}><ArrowLeft size={17} aria-hidden="true" />Back to spotlight</button></div>}
       <SceneCopy title={item.title} titleContent={item.titleContent} poster={item.poster}
