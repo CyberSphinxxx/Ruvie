@@ -8,6 +8,7 @@ import { isIncognito, useIncognito } from "../../lib/privacy";
 import { chapterPrefix, useMarkChapterOpened, useOpenedChapters } from "../content/openedChapters";
 import { novelBookmarkKey, novelBookmarks, toggleNovelBookmark } from "../content/readingBookmarks";
 import { ReadingToolbar } from "../reader/ReadingToolbar";
+import { preloadChapter } from "../reader/preloadChapter";
 import { RuiToast, useRuiToast } from "../../components/RuiToast";
 import {
   loadOnlineNovel,
@@ -33,6 +34,7 @@ import {
 } from "lucide-react";
 import {
   getPlatform,
+  type NovelChapter,
   type NovelDocument,
   type NovelProgress,
 } from "../../platform";
@@ -71,6 +73,15 @@ function Reader({ id }: { id: string }) {
   const prefix = chapterPrefix("novel", onlineInfo?.book.id ?? id, onlineInfo?.sourceId);
   const chapterIndex = position?.chapterIndex;
   const currentChapter = chapterIndex === undefined ? undefined : doc?.chapters[chapterIndex];
+  const upcoming = useRef<ReturnType<typeof preloadChapter<number, NovelChapter>> | null>(null);
+  useEffect(() => {
+    if (!online || !doc || chapterIndex === undefined) return;
+    const index = chapterIndex + 1;
+    const next = doc.chapters[index];
+    if (!next || next.paragraphs.length) return;
+    upcoming.current = preloadChapter(index, async () => (await loadOnlineNovel(id, index)).chapters[index]);
+    return () => { upcoming.current = null; };
+  }, [online, id, doc, chapterIndex]);
   const bookmarkKey = novelBookmarkKey(onlineInfo?.book.id ?? id, onlineInfo?.sourceId);
   const bookmarkId = currentChapter?.sourceChapterId ?? String(chapterIndex);
   const [bookmarks, setBookmarks] = useState<Awaited<ReturnType<typeof novelBookmarks>>>([]);
@@ -203,7 +214,10 @@ function Reader({ id }: { id: string }) {
           ? value
           : online
             ? saveOnlineNovelProgress(value)
-            : platform.saveNovelProgress(value),
+            : platform.saveNovelProgress(value).then(saved => {
+                window.dispatchEvent(new Event("ruvie:reading-changed"));
+                return saved;
+              }),
       )
       .then(() => {
         if (
@@ -346,32 +360,30 @@ function Reader({ id }: { id: string }) {
   const changeChapter = async (index: number) => {
     if (chapterBusy) return;
     if (online && !doc.chapters[index]?.paragraphs.length) {
-      setChapterBusy(true);
-      showNotice("Loading your chapter…", "loading");
-      try {
-        const next = await loadOnlineNovel(id, index);
-        showNotice(null);
-        setDoc((previous) =>
-          previous
-            ? {
-                ...previous,
-                chapters: previous.chapters.map((chapter, i) =>
-                  i === index ? next.chapters[i] : chapter,
-                ),
-              }
-            : next,
-        );
-      } catch (error) {
-        showNotice(
-          error instanceof Error
-            ? error.message
-            : "I couldn’t load this chapter.",
-          "error",
-        );
-        return;
-      } finally {
-        setChapterBusy(false);
+      const preload = upcoming.current?.key === index ? upcoming.current : null;
+      let loaded = preload?.ready;
+      if (!loaded) {
+        setChapterBusy(true);
+        showNotice("Loading your chapter…", "loading");
+        try {
+          if (preload) loaded = await preload.pending;
+          if (!mounted.current) return;
+          loaded ??= (await loadOnlineNovel(id, index)).chapters[index];
+          if (!mounted.current) return;
+          showNotice(null);
+        } catch (error) {
+          showNotice(
+            error instanceof Error ? error.message : "I couldn’t load this chapter.",
+            "error",
+          );
+          return;
+        } finally {
+          setChapterBusy(false);
+        }
       }
+      const chapters = doc.chapters.slice();
+      chapters[index] = loaded;
+      setDoc({ ...doc, chapters });
     }
 
     restore.current = 0;
