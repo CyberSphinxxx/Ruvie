@@ -1,5 +1,6 @@
 import { loadTitle } from "../../lib/titleCache";
 import { useTitleIntent } from "../../lib/useTitleIntent";
+import { showClippedTitle } from "../../lib/showClippedTitle";
 import { DetailsPage } from "../details/DetailsPage";
 import { NovelDetails } from "../novels/NovelDetails";
 import { resources } from "../../lib/resources";
@@ -176,15 +177,15 @@ export function HomeContinue({ items, filter, actions, children }: {
           const canResume = item.resumePath !== item.detailsPath;
           return (
             <article key={item.id} className="home-continue-card">
-              <Link to={item.resumePath} aria-label={`${canResume ? (reading ? "Continue reading" : "Resume") : "View"} ${item.title}`}>
+              <Link to={item.resumePath} data-tooltip="" aria-label={`${canResume ? (reading ? "Continue reading" : "Resume") : "View"} ${item.title}`}>
                 <div className={`home-continue-art${portrait ? " is-portrait" : ""}`}>
                   {portrait && item.cover && <Artwork className="home-continue-blur" src={item.cover} title="" showFallback={false} />}
                   <Artwork src={reading ? item.cover : (wideArtwork(item.backdrop ?? null, "w780") ?? item.cover)} title={item.title} fallbackIcon={reading ? <BookOpen size={23} /> : undefined} />
                   <span className="home-continue-icon">{canResume ? <Icon size={16} fill={reading ? "none" : "currentColor"} aria-hidden="true" /> : <ArrowUpRight size={16} aria-hidden="true" />}</span>
                   <Progress item={item} />
                 </div>
-                <h3 title={item.title}>{item.title}</h3>
-                <p title={item.unit ?? undefined}>{[kindLabel(item.kind), item.unit].filter(Boolean).join(" · ")}</p>
+                <h3 onPointerEnter={showClippedTitle}>{item.title}</h3>
+                <p onPointerEnter={showClippedTitle}>{[kindLabel(item.kind), item.unit].filter(Boolean).join(" · ")}</p>
                 <p className="home-continue-progress">{item.progressLabel}{item.offline && <Download size={13} role="img" aria-label="Available offline" />}</p>
               </Link>
               <ProgressMenu item={item} actions={actions} />
