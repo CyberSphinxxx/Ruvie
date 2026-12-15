@@ -345,6 +345,11 @@ CREATE TRIGGER novel_again AFTER UPDATE OF updated_at ON novel_progress WHEN OLD
 BEGIN UPDATE novel_progress SET history_hidden = 0 WHERE book_id = NEW.book_id; END;
 "#,
     },
+    Migration {
+        version: 8,
+        name: "catalog_paging",
+        sql: "CREATE INDEX IF NOT EXISTS idx_media_items_updated ON media_items(updated_at DESC);",
+    },
 ];
 
 #[cfg(test)]
