@@ -41,6 +41,8 @@ it("filters saved manga and novels through the same status and media controls", 
   expect(screen.getByRole("link", { name: "Read offline Saved novel Chapter 1" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "Active" }));
   expect(screen.queryByRole("link", { name: /Read offline/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show all downloads" }));
+  expect(screen.getByRole("link", { name: "Read offline Saved manga Chapter 1" })).toBeVisible();
   fireEvent.click(screen.getByRole("tab", { name: /Completed/ }));
   fireEvent.click(screen.getByRole("button", { name: "Novels" }));
   expect(screen.getByRole("link", { name: "Read offline Saved novel Chapter 1" })).toBeInTheDocument();
