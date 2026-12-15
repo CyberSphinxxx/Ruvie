@@ -34,7 +34,7 @@ import {
 } from "../../platform";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
-import { cachedCatalog, catalogCache, catalogSnapshot, firstCatalogPage, searchPageKey } from "../../lib/catalogCache";
+import { cachedCatalog, catalogCache, catalogSnapshot, firstCatalogPage, loadCatalogSearch, searchPageKey } from "../../lib/catalogCache";
 import { useLibraryRestoreVersion } from "../../lib/libraryEvents";
 import { CatalogFeed } from "./CatalogFeed";
 
@@ -247,7 +247,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     setError(null);
     try {
       const res = await (firstPage ? loadSpotlight()
-        : remoteSearch ? cachedCatalog(platform, catalogKey, () => platform.searchCatalog(urlQuery.trim(), kind, provider, page))
+        : remoteSearch ? loadCatalogSearch(platform, urlQuery.trim(), kind, provider, page)
         : browsePage(page));
       if (version === loadVersion.current) setCatalog(res);
     } catch (err) {
