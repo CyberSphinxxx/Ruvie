@@ -300,7 +300,7 @@ mod tests {
             .unwrap();
         drop(db);
         let db = Database::open(path).unwrap();
-        assert_eq!(db.schema_version(), 7);
+        assert_eq!(db.schema_version(), 8);
         let restored = db.get_library_entry(&id).unwrap().unwrap();
         assert_eq!(restored.notes, original.notes);
         assert_eq!(restored.user_rating, Some(9.0));
