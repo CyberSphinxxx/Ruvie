@@ -6,6 +6,9 @@ import { OfflineChapters } from '../content/OfflineChapters';
 import { type PlatformAdapter, setPlatformAdapterForTesting } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
 
+HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+HTMLDialogElement.prototype.close = function () { this.open = false; };
+
 afterEach(() => {
   setPlatformAdapterForTesting(null);
 });
@@ -16,9 +19,10 @@ describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', (
     render(<MemoryRouter><OfflineChapters items={[
       { ...shared, key: 'a1', title: 'Lantern' },
       { ...shared, key: 'b1', title: 'Cloud' },
-      { ...shared, key: 'a2', title: 'Lantern', chapter: 'Chapter 2' },
+      { ...shared, key: 'a2', title: 'Lantern', chapter: 'Chapter 2', coverUrl: '/lantern.jpg' },
     ]} /></MemoryRouter>);
     expect(screen.getByText('Lantern').closest('summary')).toHaveTextContent('2 chapters');
+    expect(screen.getByText('Lantern').closest('summary')?.querySelector('img')).toHaveAttribute('src', '/lantern.jpg');
     expect(screen.getByText('Cloud').closest('summary')).toHaveTextContent('1 chapter');
     expect(screen.getByRole('button', { name: 'Delete Chapter 1 from Cloud' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Read offline Lantern Chapter 2' })).toHaveAttribute('href', '/library');
@@ -62,6 +66,7 @@ describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', (
           chapterId: null,
           sourceId: 's1',
           title: 'Open Film — 1080p',
+          posterUrl: '/film.jpg',
           jobKind: 'direct_video',
           state: 'downloading',
           receivedBytes: 512000,
@@ -110,6 +115,13 @@ describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', (
     expect(await screen.findByText('Open Film — 1080p')).toBeInTheDocument();
     expect(screen.getByText('Offline HLS Episode')).toBeInTheDocument();
     expect(screen.getByText('Resumable')).toBeInTheDocument();
+    const film = screen.getByRole('link', { name: 'Open Film — 1080p' });
+    expect(film).toHaveAttribute('href', '/details/m1');
+    const poster = film.closest('article')!.querySelector('img')!;
+    expect(poster).toHaveAttribute('src', '/film.jpg');
+    expect(screen.getByRole('progressbar', { name: /Open Film/ })).toHaveAttribute('aria-valuenow', '50');
+    fireEvent.error(poster);
+    expect(film.closest('article')!.querySelector('.artwork-fallback')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Pause Open Film — 1080p' }));
     await waitFor(() => expect(pauseDownload).toHaveBeenCalledWith('job-1'));
