@@ -7,6 +7,10 @@ import { browserPlatformAdapter } from '../../platform/browser/adapter';
 import { setPlatformAdapterForTesting } from '../../platform';
 import { setIncognito } from '../../lib/privacy';
 
+vi.mock('../details/episodeStills', () => ({
+  seasonStills: async (_id: string, season: string) => ({ 1: `/still-${season}.jpg` }),
+}));
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setIncognito(false); setPlatformAdapterForTesting(null); });
 
 function mount(path = '/stream', autoPlayNext = true) {
@@ -31,7 +35,10 @@ function catalogShow(getStreamOptions = vi.fn().mockResolvedValue({
     return { mediaItemId: 'show', title: 'Test Series', mediaType: 'tv', tmdbId: '1399', season, episode,
       episodeId: `ep${season}${episode}`, resumePositionSeconds: 0 };
   });
-  const saveWatchProgress = vi.fn().mockImplementation(async () => { order.push('save'); });
+  const saveWatchProgress = vi.fn().mockImplementation(async data => {
+    order.push('save');
+    return { ...data, id: 'saved' };
+  });
   setPlatformAdapterForTesting({ ...browserPlatformAdapter,
     getMediaDetails: vi.fn().mockResolvedValue({ item: { title: 'Test Series', kind: 'series' }, externalRefs: [{ provider: 'tmdb', namespace: 'tv', externalId: '1399' }] }),
     getStreamOptions, prepareStream, saveWatchProgress,
@@ -149,13 +156,13 @@ describe('online playback flow', () => {
     catalogShow();
     const { container } = mount('/stream/show');
     await screen.findByRole('button', { name: 'Player options' });
-    expect(screen.queryByRole('button', { name: 'Enter fullscreen' })).not.toBeInTheDocument();
+    const enter = screen.getByRole('button', { name: 'Enter fullscreen' });
     const frame = container.querySelector('iframe')!;
     expect(frame).toHaveAttribute('allowfullscreen');
     const stage = frame.parentElement!;
     const request = vi.fn().mockResolvedValue(undefined);
     stage.requestFullscreen = request;
-    fireEvent.keyDown(window, { key: 'f' });
+    fireEvent.click(enter);
     expect(request).toHaveBeenCalledOnce();
 
     const original = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
@@ -177,6 +184,37 @@ describe('online playback flow', () => {
     } finally {
       if (original) Object.defineProperty(document, 'fullscreenElement', original);
       else Reflect.deleteProperty(document, 'fullscreenElement');
+    }
+  });
+
+  it('only expands for the current VidFast frame with a user gesture and supports repeated toggles', async () => {
+    catalogShow();
+    const { container } = mount('/stream/show');
+    await screen.findByRole('button', { name: 'Enter fullscreen' });
+    const frame = container.querySelector('iframe')!;
+    const stage = frame.parentElement!;
+    const request = vi.fn().mockRejectedValue(new Error('denied'));
+    stage.requestFullscreen = request;
+    const activation = { isActive: false };
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation });
+    const toggle = (origin = 'https://player.vidfast.vc', source = frame.contentWindow, data = 'ruvie:toggle-fullscreen') =>
+      fireEvent(window, new MessageEvent('message', { origin, source, data }));
+    try {
+      toggle();
+      activation.isActive = true;
+      toggle('https://example.org');
+      toggle(undefined, window);
+      expect(request).not.toHaveBeenCalled();
+      for (let index = 0; index < 2; index++) {
+        toggle();
+        await waitFor(() => expect(stage).toHaveAttribute('data-window-full', 'true'));
+        toggle(undefined, undefined, index ? 'ruvie:exit-fullscreen' : 'ruvie:toggle-fullscreen');
+        expect(stage).toHaveAttribute('data-window-full', 'false');
+      }
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('iframe')).toBe(frame);
+    } finally {
+      Reflect.deleteProperty(navigator, 'userActivation');
     }
   });
 
@@ -283,7 +321,8 @@ describe('online playback flow', () => {
     expect(prepareStream).toHaveBeenCalledTimes(2);
     expect(order.indexOf('save')).toBeLessThan(order.indexOf('prepare:1:2'));
     expect(saveWatchProgress).toHaveBeenCalledWith(expect.objectContaining({ episodeId: 'ep11', completed: true }));
-    expect(screen.getByRole('combobox', { name: 'Episode' })).toHaveTextContent('Second');
+    expect(screen.getByRole('button', { name: /Episode 2 · Second/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: /First · Watched/ }).querySelector('.episode-still')).toHaveAttribute('data-watched', 'true');
     const second = container.querySelector('iframe')!;
     expect(second).not.toBe(first);
     expect(second.src).toContain('/tv/1399/1/2?server=Bravo&autoPlay=true');
@@ -337,7 +376,7 @@ describe('online playback flow', () => {
     expect(prepareStream).toHaveBeenCalledTimes(1);
   });
 
-  it('uses named episode menus, switches on selection, and navigates real episode boundaries', async () => {
+  it('browses episode stills, matches watched history by season and navigates real episode boundaries', async () => {
     const seasons = [
       { seasonNumber: 0, name: 'Specials', episodeCount: 1 },
       { seasonNumber: 1, name: 'Season 1', episodeCount: 2 },
@@ -353,26 +392,29 @@ describe('online playback flow', () => {
     }));
     setPlatformAdapterForTesting({ ...browserPlatformAdapter,
       getMediaDetails: vi.fn().mockResolvedValue({ item: { title: 'Test Series', kind: 'series' }, externalRefs: [{ provider: 'tmdb', namespace: 'tv', externalId: '1399' }] }),
-      getStreamOptions, prepareStream,
+      getStreamOptions, prepareStream, watchedEpisodes: vi.fn().mockResolvedValue([[1, 1]]),
     });
     const { container } = mount('/stream/show');
-    const episodePicker = await screen.findByRole('combobox', { name: 'Episode' });
-    await waitFor(() => expect(episodePicker).toHaveTextContent('The Beginning'));
+    const first = await screen.findByRole('button', { name: /The Beginning · Watched/ });
+    expect(screen.queryByRole('combobox', { name: 'Episode' })).not.toBeInTheDocument();
+    await waitFor(() => expect(first).toHaveAttribute('aria-current', 'true'));
+    await waitFor(() => expect(first.querySelector('img')).toHaveAttribute('src', '/still-1.jpg'));
     expect(screen.getByRole('button', { name: 'Previous episode' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Play episode' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next episode' }));
-    await waitFor(() => expect(episodePicker).toHaveTextContent('The Long Way Home'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /The Long Way Home/ })).toHaveAttribute('aria-current', 'true'));
     expect(prepareStream).toHaveBeenLastCalledWith('show', 1, 3);
     expect(screen.getByRole('button', { name: 'Next episode' })).toBeDisabled();
 
     // Browsing another season does not interrupt the currently playing episode.
     fireEvent.click(screen.getByRole('combobox', { name: 'Season' }));
     fireEvent.click(screen.getByRole('option', { name: 'Season 2' }));
-    await waitFor(() => expect(episodePicker).toHaveTextContent('Choose an episode'));
-    await waitFor(() => expect(episodePicker).toBeEnabled());
+    const nextSeason = await screen.findByRole('button', { name: 'Episode 1 · A New Chapter' });
+    expect(nextSeason).not.toHaveAttribute('aria-current');
+    await waitFor(() => expect(nextSeason.querySelector('img')).toHaveAttribute('src', '/still-2.jpg'));
+    expect(container.querySelector('.watch-meta')).toHaveTextContent('The Long Way Home');
     expect(prepareStream).toHaveBeenCalledTimes(2);
-    fireEvent.click(episodePicker);
-    fireEvent.click(screen.getByRole('option', { name: 'E01 - A New Chapter' }));
+    fireEvent.click(nextSeason);
     await waitFor(() => expect(prepareStream).toHaveBeenLastCalledWith('show', 2, 1));
     await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/tv/1399/2/1?server=Bravo&autoPlay=true&autoNext=false&nextButton=false'));
 
