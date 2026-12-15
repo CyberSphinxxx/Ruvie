@@ -3,18 +3,25 @@ import { useEffect, useState } from "react";
 import type { MediaItem } from "../platform";
 import { formatMediaKind } from "../lib/humanize";
 import { peekTitlePresentation, titlePresentation } from "../features/discovery/titleMetadata";
-export function TitleFacts({ item }: { item: MediaItem }) {
+export function TitleFacts({ item, localOnly = false }: { item: MediaItem; localOnly?: boolean }) {
   return <>
     <span>{formatMediaKind(item.kind)}</span>
     {item.kind === "manga"
       ? item.releaseYear && <span>{item.releaseYear}</span>
-      : <WatchFacts item={item} />}
+      : <WatchFacts item={item} localOnly={localOnly} />}
   </>;
 }
 
-function WatchFacts({ item }: { item: MediaItem }) {
+function WatchFacts({ item, localOnly }: { item: MediaItem; localOnly: boolean }) {
   const [snapshot, setSnapshot] = useState(() => ({ id: item.id, value: peekTitlePresentation(item) }));
-  useEffect(() => { let active = true; void titlePresentation(item).then(value => { if (active) setSnapshot({ id: item.id, value }); }).catch(() => {}); return () => { active = false; }; }, [item]);
+  useEffect(() => {
+    if (localOnly) return;
+    let active = true;
+    void titlePresentation(item).then(value => {
+      if (active) setSnapshot({ id: item.id, value });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [item, localOnly]);
   const facts = snapshot.id === item.id ? snapshot.value : peekTitlePresentation(item);
   const score = facts?.score != null && facts.score > 0 ? facts.score.toFixed(1) : null;
   const count = facts?.seasons ? `${facts.seasons} ${facts.seasons === 1 ? 'season' : 'seasons'}` : facts?.episodes ? `${facts.episodes} episodes` : item.runtimeMinutes ? `${Math.floor(item.runtimeMinutes / 60) ? `${Math.floor(item.runtimeMinutes / 60)}h ` : ''}${item.runtimeMinutes % 60}m` : null;
