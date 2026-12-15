@@ -153,9 +153,40 @@ impl Database {
         .map_err(Into::into)
     }
 
-    pub fn list_continue_watching(&self, limit: u32) -> CoreResult<Vec<ContinueWatchingItem>> {
+    // A rewatch can reset the resume point without undoing a past completion.
+    pub fn watched_episodes(&self, media_item_id: &str) -> CoreResult<Vec<(i32, i32)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
+            "SELECT DISTINCT season_number, episode_number FROM episodes
+             WHERE media_item_id = ?1 AND season_number IS NOT NULL AND episode_number IS NOT NULL
+               AND id IN (
+                   SELECT episode_id FROM watch_progress WHERE media_item_id = ?1 AND completed = 1
+                   UNION
+                   SELECT unit_id FROM activity_completions WHERE media_id = ?1 AND kind IN ('series', 'anime')
+               )
+             ORDER BY season_number, episode_number",
+        )?;
+        let rows = stmt.query_map([media_item_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn list_continue_watching(&self, limit: u32) -> CoreResult<Vec<ContinueWatchingItem>> {
+        self.watching_page(limit, None)
+    }
+
+    pub(super) fn watching_page(
+        &self,
+        limit: u32,
+        before: Option<&(String, String)>,
+    ) -> CoreResult<Vec<ContinueWatchingItem>> {
+        let conn = self.conn();
+        let visible = if before.is_some() {
+            "AND w.history_hidden = 0"
+        } else {
+            ""
+        };
+        let (time, id) = super::history::boundary(before);
+        let mut stmt = conn.prepare(&format!(
             r#"
             SELECT
                 w.id, w.media_item_id, w.episode_id, w.position_seconds, w.duration_seconds, w.completed, w.updated_at,
@@ -185,12 +216,13 @@ impl Database {
             LEFT JOIN stream_sessions ss
               ON ss.media_item_id = w.media_item_id
              AND ss.episode_key = COALESCE(w.episode_id, '')
-            ORDER BY w.updated_at DESC
+            WHERE (w.updated_at, w.id) < (?2, ?3) {visible}
+            ORDER BY w.updated_at DESC, w.id DESC
             LIMIT ?1
-            "#,
-        )?;
+            "#
+        ))?;
         let rows = stmt
-            .query_map(params![limit.clamp(1, 100)], |r| {
+            .query_map(params![limit.clamp(1, 100), time, id], |r| {
                 let comp: i64 = r.get(5)?;
                 let media_item_id: String = r.get(1)?;
                 let kind_str: String = r.get(8)?;
@@ -349,8 +381,33 @@ impl Database {
     }
 
     pub fn list_continue_reading(&self, limit: u32) -> CoreResult<Vec<ContinueReadingItem>> {
+        self.reading_page(Some(limit), None)
+    }
+
+    pub fn library_reading(&self) -> CoreResult<Vec<ContinueReadingItem>> {
+        self.reading_page(None, None)
+    }
+
+    pub(super) fn reading_page(
+        &self,
+        limit: Option<u32>,
+        before: Option<&(String, String)>,
+    ) -> CoreResult<Vec<ContinueReadingItem>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
+        // Library needs one position per series, independent of History visibility
+        // and the number of chapters recently read in any other series.
+        let visible = if limit.is_none() {
+            "AND rp.id = (SELECT last.id FROM read_progress last
+                          WHERE last.media_item_id = rp.media_item_id
+                          ORDER BY last.updated_at DESC, last.id DESC LIMIT 1)"
+        } else if before.is_some() {
+            "AND rp.history_hidden = 0"
+        } else {
+            ""
+        };
+        let limit = limit.map_or(-1, |n| n.clamp(1, 100) as i32);
+        let (time, id) = super::history::boundary(before);
+        let mut stmt = conn.prepare(&format!(
             r#"
             SELECT
                 rp.id, rp.media_item_id, rp.chapter_id, rp.page_index, rp.total_pages, rp.completed, rp.updated_at,
@@ -371,12 +428,13 @@ impl Database {
             FROM read_progress rp
             JOIN media_items m ON m.id = rp.media_item_id
             JOIN chapters c ON c.id = rp.chapter_id
-            ORDER BY rp.updated_at DESC
+            WHERE (rp.updated_at, rp.id) < (?2, ?3) {visible}
+            ORDER BY rp.updated_at DESC, rp.id DESC
             LIMIT ?1
-            "#,
-        )?;
+            "#
+        ))?;
         let rows = stmt
-            .query_map(params![limit.clamp(1, 100)], |r| {
+            .query_map(params![limit, time, id], |r| {
                 let comp: i64 = r.get(5)?;
                 Ok(ContinueReadingItem {
                     progress: ReadProgress {
@@ -551,5 +609,19 @@ mod tests {
             Some("src-ch-local"),
             "Continue Reading must pick local CBZ over un-downloaded remote chapter"
         );
+        let second = db2
+            .save_read_progress(&media_id, &chapters[1].id, 4, 10, None)
+            .unwrap();
+        db2.conn()
+            .execute(
+                "UPDATE read_progress SET updated_at = '2000' WHERE id = ?1",
+                [&cr[0].progress.id],
+            )
+            .unwrap();
+        db2.remove_history("manga", &second.id, &second.updated_at)
+            .unwrap();
+        let library = db2.library_reading().unwrap();
+        assert_eq!(library.len(), 1);
+        assert_eq!(library[0].progress.id, second.id);
     }
 }
