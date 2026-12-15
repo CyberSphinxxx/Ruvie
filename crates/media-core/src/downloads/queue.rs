@@ -1678,6 +1678,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_download_restarts_when_partial_response_cannot_prove_completion() {
+        for range in ["bytes 3-5/*", "bytes 3-4/6", "bytes 3-2/6", "bytes 3-5/bad"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut buf = [0; 4096];
+                let (mut first, _) = listener.accept().await.unwrap();
+                let _ = first.read(&mut buf).await.unwrap();
+                let response = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: {range}\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");
+                first.write_all(response.as_bytes()).await.unwrap();
+                drop(first);
+
+                let (mut retry, _) = listener.accept().await.unwrap();
+                let n = retry.read(&mut buf).await.unwrap();
+                let headers = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                assert!(!headers.contains("range:"));
+                retry
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef",
+                    )
+                    .await
+                    .unwrap();
+            });
+            let tmp = tempfile::tempdir().unwrap();
+            let dest = tmp.path().join("video.mp4");
+            std::fs::write(tmp.path().join("video.mp4.part"), b"abc").unwrap();
+            let (_tx, mut rx) = watch::channel(ControlSignal::Run);
+            download_direct_streaming(
+                &build_credential_safe_http_client(),
+                &format!("http://{addr}/video.mp4"),
+                &dest,
+                None,
+                None,
+                UrlPolicy::loopback_for_tests(),
+                &mut rx,
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(std::fs::read(dest).unwrap(), b"abcdef", "{range}");
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_direct_download_never_replaces_an_existing_file() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            let _ = sock.read(&mut buf).await.unwrap();
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("video.mp4");
+        std::fs::write(&dest, b"original").unwrap();
+        let (_tx, mut rx) = watch::channel(ControlSignal::Run);
+        let result = download_direct_streaming(
+            &build_credential_safe_http_client(),
+            &format!("http://{addr}/video.mp4"),
+            &dest,
+            None,
+            None,
+            UrlPolicy::loopback_for_tests(),
+            &mut rx,
+            |_| {},
+        )
+        .await;
+        server.await.unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(dest).unwrap(), b"original");
+    }
+
+    #[tokio::test]
     async fn direct_download_supports_range_206_resume_and_changed_etag_200_fallback() {
         let full_payload: Vec<u8> = (0u8..=255u8).cycle().take(1024).collect();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

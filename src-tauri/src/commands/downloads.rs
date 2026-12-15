@@ -92,7 +92,12 @@ pub async fn download_player(
     let embed = url::Url::parse(&request.embed_url)
         .map_err(|_| CoreError::InvalidInput("Invalid player URL".into()))?;
     let prefix = format!(
-        "/embed/{}/{}",
+        "{}{}/{}",
+        if matches!(embed.host_str(), Some("vidlink.pro" | "player.vidfast.vc")) {
+            "/"
+        } else {
+            "/embed/"
+        },
         if descriptor.media_type == "movie" {
             "movie"
         } else {
@@ -101,7 +106,14 @@ pub async fn download_player(
         descriptor.tmdb_id
     );
     if embed.scheme() != "https"
-        || !matches!(embed.host_str(), Some("vidsrc.sh" | "vidsrc.to"))
+        || !matches!(
+            embed.host_str(),
+            Some("vidsrc.sh" | "vidlink.pro" | "player.vidfast.vc")
+        )
+        || (embed.host_str() == Some("player.vidfast.vc")
+            && descriptor.media_type == "tv"
+            && !matches!((descriptor.season, descriptor.episode), (Some(s), Some(e))
+                if embed.path() == format!("{prefix}/{s}/{e}")))
         || embed.port().is_some()
         || !embed.username().is_empty()
         || embed.password().is_some()

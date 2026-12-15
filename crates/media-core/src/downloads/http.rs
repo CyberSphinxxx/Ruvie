@@ -157,7 +157,9 @@ where
     }
 
     let mut headers = request_headers.to_vec();
-    let attempting_resume = existing_len > 0;
+    // A clean retry must not send another Range request. Keep the partial file
+    // intact until the server actually responds with a usable full download.
+    let attempting_resume = allow_restart && existing_len > 0;
     if attempting_resume {
         if let Ok(val) = HeaderValue::from_str(&format!("bytes={}-", existing_len)) {
             headers.push((RANGE, val));
@@ -244,16 +246,16 @@ where
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok());
-            let parsed_cr = content_range.and_then(parse_content_range);
-
-            if validator_changed || parsed_cr.is_none_or(|(start, _)| start != existing_len) {
-                if !allow_restart {
-                    return Err(CoreError::SourceUnavailable(
-                        "Server returned an invalid Content-Range response".to_string(),
-                    ));
-                }
-                // Validator changed or server range didn't match our offset -> safe clean restart
-                let _ = tokio::fs::remove_file(&part_path).await;
+            let range = content_range.and_then(parse_content_range);
+            let Some((_, _, total)) = range.filter(|&(start, end, total)| {
+                !validator_changed
+                    && start == existing_len
+                    && match resp.content_length() {
+                        Some(len) => len == end - start + 1,
+                        None => end + 1 == total,
+                    }
+            }) else {
+                drop(resp);
                 return restart_from_zero(
                     client,
                     url,
@@ -264,21 +266,19 @@ where
                     request_headers,
                 )
                 .await;
+            };
+            if total > MAX_DIRECT_MEDIA_BYTES {
+                return Err(CoreError::InvalidInput(
+                    "Remote media exceeds maximum supported size limit".to_string(),
+                ));
             }
-            let total = parsed_cr
-                .and_then(|(_, tot)| tot)
-                .or_else(|| resp.content_length().map(|rem| existing_len + rem));
-            if let Some(tot) = total {
-                if tot > MAX_DIRECT_MEDIA_BYTES {
-                    return Err(CoreError::InvalidInput(
-                        "Remote media exceeds maximum supported size limit".to_string(),
-                    ));
-                }
-            }
-            (existing_len, total, true, true)
+            (existing_len, Some(total), true, true)
         }
         200 => {
             let total = resp.content_length();
+            if total == Some(0) {
+                return Err(empty_download());
+            }
             if let Some(tot) = total {
                 if tot > MAX_DIRECT_MEDIA_BYTES {
                     return Err(CoreError::InvalidInput(
@@ -295,7 +295,10 @@ where
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_unsatisfiable_total);
-            if !validator_changed && cr_total == Some(existing_len) && existing_len > 0 {
+            if !validator_changed
+                && cr_total == Some(existing_len)
+                && existing_len <= MAX_DIRECT_MEDIA_BYTES
+            {
                 let hash = hash_file(&part_path).await?;
                 tokio::fs::rename(&part_path, dest_path).await?;
                 return Ok(DirectTransferExit::Completed(DirectTransferOutcome {
@@ -307,12 +310,7 @@ where
                     supports_range: true,
                 }));
             }
-            if !allow_restart {
-                return Err(CoreError::SourceUnavailable(
-                    "Download source returned HTTP 416".to_string(),
-                ));
-            }
-            let _ = tokio::fs::remove_file(&part_path).await;
+            drop(resp);
             return restart_from_zero(
                 client,
                 url,
@@ -462,6 +460,9 @@ where
     drop(file);
 
     // Verify expected length if known before atomic commit
+    if received_bytes == 0 {
+        return Err(empty_download());
+    }
     if let Some(expected) = expected_total {
         if received_bytes != expected {
             return Err(CoreError::Offline(format!(
@@ -520,17 +521,19 @@ where
     .await
 }
 
-fn parse_content_range(header: &str) -> Option<(u64, Option<u64>)> {
+fn empty_download() -> CoreError {
+    CoreError::SourceUnavailable("Download source returned an empty file".to_string())
+}
+
+// The size of a partial response alone cannot establish the size of the file.
+fn parse_content_range(header: &str) -> Option<(u64, u64, u64)> {
     let rest = header.trim().strip_prefix("bytes ")?;
     let (range_part, total_part) = rest.split_once('/')?;
-    let (start_str, _) = range_part.split_once('-')?;
-    let start = start_str.trim().parse::<u64>().ok()?;
-    let total = if total_part.trim() == "*" {
-        None
-    } else {
-        total_part.trim().parse::<u64>().ok()
-    };
-    Some((start, total))
+    let (start, end) = range_part.split_once('-')?;
+    let start = start.trim().parse::<u64>().ok()?;
+    let end = end.trim().parse::<u64>().ok()?;
+    let total = total_part.trim().parse::<u64>().ok()?;
+    (start <= end && end < total).then_some((start, end, total))
 }
 
 fn parse_unsatisfiable_total(header: &str) -> Option<u64> {
