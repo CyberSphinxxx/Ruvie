@@ -1,7 +1,6 @@
 import {usePresence} from '../discovery/presence';
 import { chapterPrefix, storedReaderId, useMarkChapterOpened } from "../content/openedChapters";
 import {
-  openOnlineManga,
   saveOnlineReadProgress,
   onlineMangaBookmarks,
   toggleOnlineMangaBookmark,
@@ -26,9 +25,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns,
-  Copy,
-  Download,
-  Image as ImageIcon,
   List,
   Maximize,
   Minimize,
@@ -41,7 +37,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { ICON_STROKE } from "../../components/Icons";
-import { humanizeError, sanitizeFilename } from "../../lib/humanize";
+import { humanizeError } from "../../lib/humanize";
 import {
   type AppSettings,
   type MangaBookmark,
@@ -50,12 +46,11 @@ import {
   getPlatform,
 } from "../../platform";
 import { ReaderChapterDrawer } from "./ReaderChapterDrawer";
+import { openChapter, preloadManga, releaseChapter } from "./mangaPreload";
 import { ReaderSettingsDrawer } from "./ReaderSettingsDrawer";
 import { ReadingToolbar } from "./ReadingToolbar";
 import { RuiToast, useRuiToast } from "../../components/RuiToast";
 import {
-  buildSeriesCoverDataUrl,
-  exportPageAsPngBytes,
   inspectPageImage,
   processPageImage,
 } from "./imageProcessing";
@@ -102,6 +97,10 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
   )?.initialPageIndex;
 
   const [chapter, setChapter] = useState<MangaChapterView | null>(null);
+  const upcoming = useRef<{
+    from: MangaChapterView;
+    preload: ReturnType<typeof preloadManga>;
+  } | null>(null);
   useMarkChapterOpened(chapter?.pages.length
     ? chapterPrefix("manga", chapter.mediaItemId) + storedReaderId(chapter.chapterId) : undefined);
   const chapterMediaIdRef = useRef<string | null>(null);
@@ -157,15 +156,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     active: () => Boolean(chapter) && document.hasFocus(),
     visibleOnly: true,
   });
-  useEffect(
-    () => () => {
-      if (chapter?.isOffline)
-        for (const page of chapter.pages)
-          if (page.imageUrl.startsWith("blob:"))
-            URL.revokeObjectURL(page.imageUrl);
-    },
-    [chapter],
-  );
+  useEffect(() => () => { if (chapter) releaseChapter(chapter); }, [chapter]);
   const baseConfig = useMemo(
     () =>
       resolveEffectiveReaderConfig(
@@ -218,18 +209,36 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
     };
   }, [revokeCreatedUrls]);
 
-  useEffect(() => {
+  // Claim the preload before the old chapter's effects clean up. A ready
+  // chapter and the current series preferences can paint in the same frame.
+  useLayoutEffect(() => {
     let cancelled = false;
     const load = async () => {
       if (!sourceId) return;
+      const match = upcoming.current?.preload.entry.key === storedReaderId(sourceId)
+        ? upcoming.current : null;
+      if (match) {
+        upcoming.current = null;
+        match.preload.stop();
+      }
+      const lastPage = lastPersistedPageRef.current;
       setLoading(true);
       setError(null);
       setChapter(null);
-      setSeriesPrefs(null);
+      if (!match) setSeriesPrefs(null);
       setBookmarks([]);
       setStatusNotice(null);
       setOverrides({});
       setAutoScroll(false);
+      setSettingsOpen(false);
+      setChaptersOpen(false);
+      if (clickTurnTimerRef.current !== null) {
+        window.clearTimeout(clickTurnTimerRef.current);
+        clickTurnTimerRef.current = null;
+      }
+      toolbarBeforeClick.current = null;
+      ignoreObserverUntilRef.current = 0;
+      if (rootRef.current) rootRef.current.scrollTop = 0;
       setPageDims({});
       setEdgeColor(null);
       setZoom(100);
@@ -246,15 +255,19 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       initialScrollSettledRef.current = true;
       revokeCreatedUrls();
       try {
-        const view = await (sourceId.startsWith("online:")
-          ? openOnlineManga(sourceId)
-          : platform.openMangaChapter(sourceId));
-        if (cancelled) {
-          if (view.isOffline)
-            for (const page of view.pages)
-              if (page.imageUrl.startsWith("blob:"))
-                URL.revokeObjectURL(page.imageUrl);
-          return;
+        const entry = match?.preload.entry;
+        let view = entry?.ready;
+        if (!view && entry) view = await entry.pending;
+        if (cancelled && !view) return;
+        view ??= await openChapter(platform, sourceId);
+        if (cancelled) return releaseChapter(view);
+        // The chapter list was fetched while the reader was still turning pages.
+        if (match && lastPage >= 0 && view.chapters) {
+          const previous = storedReaderId(match.from.chapterId);
+          const totalPages = match.from.pages.length;
+          view.chapters = view.chapters.map(item => item.chapterId === previous
+            ? { ...item, pageIndex: lastPage, totalPages, completed: lastPage >= totalPages - 1 }
+            : item);
         }
         // Layout preferences affect the first page. Bookmarks can arrive later.
         const version = ++bookmarkVersion.current;
@@ -264,13 +277,10 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         ).then(items => {
           if (!cancelled && version === bookmarkVersion.current) setBookmarks(items);
         }).catch(() => {});
-        const loadedPrefs = await platform.getReaderSeriesPrefs(view.mediaItemId).catch(() => null);
-        if (cancelled) {
-          if (view.isOffline)
-            for (const page of view.pages)
-              if (page.imageUrl.startsWith("blob:"))
-                URL.revokeObjectURL(page.imageUrl);
-          return;
+        if (match?.from.mediaItemId !== view.mediaItemId) {
+          const prefs = await platform.getReaderSeriesPrefs(view.mediaItemId).catch(() => null);
+          if (cancelled) return releaseChapter(view);
+          setSeriesPrefs(prefs);
         }
         try {
           const saved = JSON.parse(
@@ -298,7 +308,6 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           /* Keep the saved native preferences when a browser preference is invalid. */
         }
         setChapter(view);
-        setSeriesPrefs(loadedPrefs);
         const requested =
           typeof requestedInitialPageRef.current === "number"
             ? requestedInitialPageRef.current
@@ -475,6 +484,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         chapterId: chapter.chapterId,
         pageIndex: nextIdx,
         totalPages: chapter.pages.length,
+      }).then(() => {
+        if (!chapter.sourceId.startsWith("online:")) window.dispatchEvent(new Event("ruvie:reading-changed"));
       }).catch(() => {});
     },
     [chapter, platform],
@@ -571,7 +582,8 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
           ? (chapter.nextSourceId ?? null)
           : (chapter.prevSourceId ?? null);
       }
-      const curIdx = list.findIndex((c) => c.chapterId === chapter.chapterId);
+      const currentId = storedReaderId(chapter.chapterId);
+      const curIdx = list.findIndex((c) => c.chapterId === currentId);
       if (curIdx < 0) {
         return dir === "next"
           ? (chapter.nextSourceId ?? null)
@@ -599,6 +611,18 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
 
   const nextChapterSourceId = resolveAdjacentChapter("next");
   const prevChapterSourceId = resolveAdjacentChapter("prev");
+
+  useEffect(() => {
+    if (!chapter?.pages.length || !nextChapterSourceId ||
+        storedReaderId(nextChapterSourceId) === storedReaderId(chapter.sourceId)) return;
+    const preload = preloadManga(platform, nextChapterSourceId, config.preloadPages);
+    upcoming.current = { from: chapter, preload };
+    return () => {
+      if (upcoming.current?.preload !== preload) return;
+      upcoming.current = null;
+      preload.discard();
+    };
+  }, [chapter, nextChapterSourceId, platform, config.preloadPages]);
 
   // Restore resumed scroll position cleanly in webtoon mode as preceding images decode, until user interacts
   useEffect(() => {
@@ -857,64 +881,6 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
       setStatusNotice(humanizeError(err).message, "error");
     }
   }, [chapter, platform, setStatusNotice]);
-
-  const handleSavePagePng = useCallback(async () => {
-    if (!chapter) return;
-    const p = chapter.pages[pageIndex];
-    if (!p) return;
-    try {
-      const safeTitle = sanitizeFilename(
-        `${chapter.mediaTitle} - page ${pageIndex + 1}`,
-        "ruvie-page",
-      );
-      const savePath = await platform.pickSaveFile({
-        title: "Save page as PNG",
-        defaultPath: `${safeTitle}.png`,
-        filters: [{ name: "PNG Image", extensions: ["png"] }],
-      });
-      if (!savePath) return;
-      const bytes = await exportPageAsPngBytes(p.imageUrl);
-      await platform.savePngExport(savePath, bytes);
-      setStatusNotice("I saved this page as a PNG.", "file");
-    } catch (err) {
-      setStatusNotice(humanizeError(err).message, "error");
-    }
-  }, [chapter, pageIndex, platform, setStatusNotice]);
-
-  const handleCopyPage = useCallback(async () => {
-    if (!chapter) return;
-    const p = chapter.pages[pageIndex];
-    if (!p) return;
-    try {
-      const bytes = await exportPageAsPngBytes(p.imageUrl);
-      const copyBuf = new Uint8Array(bytes.byteLength);
-      copyBuf.set(bytes);
-      const blob = new Blob([copyBuf], { type: "image/png" });
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        await navigator.clipboard.write([
-          new ClipboardItem({ "image/png": blob }),
-        ]);
-        setStatusNotice("I copied this page to your clipboard.", "file");
-      } else {
-        setStatusNotice("I can’t copy images to the clipboard here.", "error");
-      }
-    } catch {
-      setStatusNotice("I couldn’t copy this page.", "error");
-    }
-  }, [chapter, pageIndex, setStatusNotice]);
-
-  const handleSetCover = useCallback(async () => {
-    if (!chapter || !platform.supportsNativeFeatures) return;
-    const p = chapter.pages[pageIndex];
-    if (!p) return;
-    try {
-      const dataUrl = await buildSeriesCoverDataUrl(p.imageUrl);
-      await platform.setMangaCover(chapter.mediaItemId, dataUrl);
-      setStatusNotice("This page is now your series cover.");
-    } catch (err) {
-      setStatusNotice(humanizeError(err).message, "error");
-    }
-  }, [chapter, pageIndex, platform, setStatusNotice]);
 
   const changeZoom = useCallback((requested: number, click?: React.MouseEvent<HTMLImageElement>) => {
     const next = Math.min(300, Math.max(25, requested));
@@ -1224,7 +1190,7 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
 
     return urls.map((u, subIdx) => (
       <img
-        key={`${pIdx}-${subIdx}-${pageRetry}`}
+        key={`${chapter.chapterId}-${pIdx}-${subIdx}-${pageRetry}`}
         data-page-index={pIdx}
         src={u}
         alt={alt}
@@ -1238,6 +1204,9 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
         }}
         onError={() => setFailedPages((prev) => ({ ...prev, [pIdx]: true }))}
         onLoad={(e) => {
+          // The first visible page counts even if the reader never turns it.
+          // Detached images used by preloading cannot trigger this handler.
+          if (pIdx === pageIndex && lastPersistedPageRef.current === -1) persistPage(pIdx);
           const img = e.currentTarget;
           if (!isSliced && img.naturalWidth > 0 && !pageDims[pIdx]) {
             setPageDims((prev) => ({
@@ -1527,64 +1496,6 @@ export const ReaderPage: React.FC<ReaderPageProps> = ({ settings }) => {
               {pageIndex + 1} / {chapter.pages.length}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Interactive RTL-Aware Page Scrubber + Quick Page Tools */}
-      {chapter.pages.length > 1 && (
-        <div className="reader-scrubber">
-          <input
-            type="range"
-            aria-label="Chapter page scrubber"
-            min={0}
-            max={chapter.pages.length - 1}
-            step={1}
-            value={pageIndex}
-            dir={config.direction === "rtl" ? "rtl" : "ltr"}
-            style={{ flex: 1, accentColor: "var(--accent)" }}
-            onChange={(e) => goToPage(Number(e.target.value))}
-          />
-          <div className="header-actions">
-            {platform.supportsNativeFeatures && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-label="Save current page as PNG"
-                  onClick={() => void handleSavePagePng()}
-                >
-                  <Download
-                    size={14}
-                    strokeWidth={ICON_STROKE}
-                    aria-hidden="true"
-                  />
-                  Save page
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-label="Set page as series cover"
-                  onClick={() => void handleSetCover()}
-                >
-                  <ImageIcon
-                    size={14}
-                    strokeWidth={ICON_STROKE}
-                    aria-hidden="true"
-                  />
-                  Use as cover
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              aria-label="Copy current page"
-              onClick={() => void handleCopyPage()}
-            >
-              <Copy size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-              Copy page
-            </button>
-          </div>
         </div>
       )}
 
