@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isTauriRuntime } from "../../platform";
+import { getPlatform, isTauriRuntime } from "../../platform";
+import { publicResources } from "../../lib/resources";
 export interface AnimeNode {
   id: number;
   idMal?: number;
@@ -19,6 +20,7 @@ export interface AnimeNode {
   averageScore?: number;
   trailer?: { id: string; site: string };
   nextAiringEpisode?: { episode: number; airingAt: number };
+  streamingEpisodes?: { title: string | null; thumbnail: string | null }[];
   relations?: { edges: { relationType: string; node: AnimeNode }[] };
 }
 export const animeTitle = (node: AnimeNode) =>
@@ -29,16 +31,25 @@ export const animeTitle = (node: AnimeNode) =>
 interface Response {
   data: { Page: { media: AnimeNode[]; pageInfo?: { hasNextPage: boolean } } };
 }
-const cache = new Map<string, { at: number; data: Promise<Response> }>();
+export function cachedAnimeMalId(id: number) {
+  const cache = publicResources(getPlatform());
+  for (const mode of ["relations", "airing"]) {
+    const snapshot = cache.snapshot<Response>(JSON.stringify([mode, 1, [id]]), 300_000);
+    const mal = snapshot?.data.Page.media.find(node => node.id === id && node.type === "ANIME")?.idMal;
+    if (mal && mal > 0) return mal;
+  }
+}
+
+export function trailerSnapshot() {
+  return publicResources(getPlatform()).snapshot<Response>(JSON.stringify(["feed", 1, []]))?.data.Page;
+}
 export async function animeQuery(
   mode: "feed" | "relations" | "airing",
   page = 1,
   ids: number[] = [],
 ): Promise<Response> {
   const key = JSON.stringify([mode, page, ids]);
-  const saved = cache.get(key);
-  if (saved && Date.now() - saved.at < 300000) return saved.data;
-  const data = (async () => {
+  return publicResources(getPlatform()).load(key, async () => {
     if (isTauriRuntime())
       return invoke<Response>("discovery_anime", { mode, page, ids });
     const fields =
@@ -47,7 +58,7 @@ export async function animeQuery(
       mode === "feed"
         ? `query($page:Int!){Page(page:$page,perPage:24){pageInfo{hasNextPage}media(type:ANIME,isAdult:false,sort:TRENDING_DESC){${fields}}}}`
         : mode === "relations"
-          ? `query($ids:[Int]){Page(perPage:1){media(id_in:$ids,type:ANIME,isAdult:false){${fields} relations{edges{relationType node{${fields}}}}}}}`
+          ? `query($ids:[Int]){Page(perPage:1){media(id_in:$ids,type:ANIME,isAdult:false){${fields} streamingEpisodes{title thumbnail} relations{edges{relationType node{${fields}}}}}}}`
           : `query($ids:[Int]){Page(perPage:50){media(id_in:$ids,isAdult:false){${fields}}}}`;
     const response = await fetch("https://graphql.anilist.co", {
       method: "POST",
@@ -65,11 +76,7 @@ export async function animeQuery(
     if (result.errors || !result.data?.Page)
       throw new Error("Anime discovery is unavailable. Try again.");
     return result as Response;
-  })();
-  cache.set(key, { at: Date.now(), data });
-  if (cache.size > 100) cache.delete(cache.keys().next().value!);
-  data.catch(() => cache.delete(key));
-  return data;
+  }, 300_000);
 }
 // Release order is explicit, and each part keeps its own catalog identity and episode numbering.
 export function relatedSeasons(root: AnimeNode): AnimeNode[] {

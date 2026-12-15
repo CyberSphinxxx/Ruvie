@@ -4,6 +4,7 @@ import { ArrowUpRight } from "lucide-react";
 import { MediaCard } from "../../components/MediaCard";
 import { MediaRail } from "../../components/MediaRail";
 import { getPlatform, type MediaItem, type PlatformAdapter } from "../../platform";
+import { firstCatalogPage, catalogSnapshot } from "../../lib/catalogCache";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
 
 const catalogs = [
@@ -12,22 +13,11 @@ const catalogs = [
   { kind: "manga", title: "Popular manga", rail: "Manga covers", path: "/manga", provider: "anilist", credit: "AniList" },
 ] as const;
 type Catalog = (typeof catalogs)[number];
-type CatalogRequest = { items: Promise<MediaItem[]>; expiresAt: number };
-const requests = new WeakMap<PlatformAdapter, Map<Catalog["kind"], CatalogRequest>>();
-
+function shelfItems(items: MediaItem[], kind: Catalog["kind"]) {
+  return items.filter(item => item.kind === kind).slice(0, 12);
+}
 function loadCatalog(platform: PlatformAdapter, { kind, provider }: Catalog) {
-  const cache = requests.get(platform) ?? new Map<Catalog["kind"], CatalogRequest>();
-  requests.set(platform, cache);
-  const cached = cache.get(kind);
-  if (cached && cached.expiresAt > Date.now()) return cached.items;
-  const items = platform.browseCatalog({ kind, page: 1, pageSize: 12 }, provider)
-    .then((page) => page.items.filter((item) => item.kind === kind).slice(0, 12))
-    .catch((error: unknown) => {
-      cache.delete(kind);
-      throw error;
-    });
-  cache.set(kind, { items, expiresAt: Date.now() + 5 * 60_000 });
-  return items;
+  return firstCatalogPage(platform, kind, provider).then(page => shelfItems(page.items, kind));
 }
 
 function subscribeConnection(update: () => void) {
@@ -41,18 +31,34 @@ function subscribeConnection(update: () => void) {
 
 type CatalogResult = { items: MediaItem[] } | { error: true };
 
-function PopularShelf({ catalog, savedIds }: { catalog: Catalog; savedIds: Set<string> }) {
+type MoviesListener = (items: MediaItem[] | undefined) => void;
+
+function PopularShelf({ catalog, savedIds, loaded, onMovies }: { onMovies?: MoviesListener; catalog: Catalog; savedIds: Set<string>; loaded: boolean }) {
   const platform = getPlatform();
-  const [result, setResult] = useState<CatalogResult>();
+  const [result, setResult] = useState<CatalogResult | undefined>(() => {
+    const page = catalogSnapshot(platform, `spotlight:${catalog.kind}:${catalog.provider}`);
+    return page ? { items: shelfItems(page.items, catalog.kind) } : undefined;
+  });
+  const online = useSyncExternalStore(subscribeConnection, () => navigator.onLine);
+  const [staleError, setStaleError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     void loadCatalog(platform, catalog).then(
-      (items) => { if (active) setResult({ items }); },
-      () => { if (active) setResult({ error: true }); },
+      (items) => { if (active) { setResult({ items }); setStaleError(false); } },
+      () => { if (active) { const page = catalogSnapshot(platform, `spotlight:${catalog.kind}:${catalog.provider}`); setStaleError(Boolean(page)); setResult(page ? { items: shelfItems(page.items, catalog.kind) } : { error: true }); } },
     );
     return () => { active = false; };
-  }, [platform, catalog, attempt]);
+  }, [platform, catalog, attempt, online]);
+
+  useEffect(() => {
+    const refresh = () => setAttempt(value => value + 1);
+    window.addEventListener("ruvie:catalog-change", refresh);
+    return () => window.removeEventListener("ruvie:catalog-change", refresh);
+  }, []);
+  useEffect(() => {
+    if (catalog.kind === "movie") onMovies?.(result && ("items" in result ? result.items : []));
+  }, [catalog.kind, onMovies, result]);
 
   const headingId = `explore-popular-${catalog.kind}`;
   return (
@@ -64,6 +70,7 @@ function PopularShelf({ catalog, savedIds }: { catalog: Catalog; savedIds: Set<s
           <Link className="text-link" to={catalog.path} aria-label={`View all ${catalog.title.toLowerCase()}`}>View all <ArrowUpRight size={14} aria-hidden="true" /></Link>
         </div>
       </div>
+      {(!online || staleError) && <p className="caption-copy" role="status">Showing saved catalog information. {online ? "Refresh failed. Try again when your connection improves." : "Reconnect for updates."}</p>}
       {!result ? (
         <div className="explore-poster-skeletons" role="status" aria-label={`Loading ${catalog.title.toLowerCase()}`}>
           {[0, 1, 2, 3, 4, 5].map((key) => <span key={key} />)}
@@ -75,18 +82,18 @@ function PopularShelf({ catalog, savedIds }: { catalog: Catalog; savedIds: Set<s
         </div>
       ) : result.items.length ? (
         <MediaRail label={catalog.rail}>
-          {result.items.map((item) => <MediaCard key={item.id} item={item} savedOverride={savedIds.has(item.id)} />)}
+          {result.items.map((item) => <MediaCard key={item.id} item={item} savedOverride={loaded ? savedIds.has(item.id) : undefined} />)}
         </MediaRail>
       ) : <p className="caption-copy">No titles are available right now.</p>}
     </section>
   );
 }
 
-export function PopularCatalogs() {
+export function PopularCatalogs({ onMovies }: { onMovies?: MoviesListener } = {}) {
   const online = useSyncExternalStore(subscribeConnection, () => navigator.onLine);
-  const { savedIds } = useSavedMediaIds();
-  if (!online) return <p className="notice-bar" role="status">Reconnect to browse popular titles.</p>;
+  const { savedIds, loaded } = useSavedMediaIds();
+  if (!online && !catalogs.some((c) => catalogSnapshot(getPlatform(), `spotlight:${c.kind}:${c.provider}`))) return <p className="notice-bar" role="status">Reconnect to browse popular titles.</p>;
   return <div className="explore-popular">
-    {catalogs.map((catalog) => <PopularShelf key={catalog.kind} catalog={catalog} savedIds={savedIds} />)}
+    {catalogs.map((catalog) => <PopularShelf key={catalog.kind} catalog={catalog} savedIds={savedIds} loaded={loaded} onMovies={onMovies} />)}
   </div>;
 }

@@ -25,7 +25,7 @@ afterEach(() => {
 it("shares an active chapter only when enabled, then clears it immediately in incognito", async () => {
   (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ =
     {};
-  render(
+  const { unmount } = render(
     <>
       <Candidate />
       <PresenceController
@@ -47,4 +47,5 @@ it("shares an active chapter only when enabled, then clears it immediately in in
       input: null,
     }),
   );
+  unmount();
 });

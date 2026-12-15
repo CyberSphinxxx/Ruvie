@@ -7,16 +7,17 @@ import {
   relatedSeasons,
   type AnimeNode,
 } from "./anilist";
-export function AnimeSeasons({ details }: { details: MediaDetails }) {
+export function AnimeSeasons({ details }: { details: Pick<MediaDetails, "externalRefs"> }) {
   const id = Number(
     details.externalRefs.find((r) => r.provider === "anilist")?.externalId,
   );
-  const [seasons, setSeasons] = useState<AnimeNode[]>([]);
+  const [seasons, setSeasons] = useState<AnimeNode[] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
     if (!id) return;
+    setSeasons(null);
     void animeQuery("relations", 1, [id])
       .then((result) => {
         if (active)
@@ -56,8 +57,10 @@ export function AnimeSeasons({ details }: { details: MediaDetails }) {
           </button>
         </p>
       )}
+      {!error && !seasons && <p role="status">Loading seasons…</p>}
+      {seasons && !seasons.some(s => s.ruvieId) && <p>No other seasons are available.</p>}
       <div className="season-links">
-        {seasons.map((s) =>
+        {seasons?.map((s) =>
           s.ruvieId ? (
             <Link
               className="season-link"
@@ -80,7 +83,7 @@ export function AnimeSeasons({ details }: { details: MediaDetails }) {
   );
 }
 
-export function useAnimePart(details: MediaDetails | null) {
+export function useAnimePart(details: Pick<MediaDetails, "externalRefs"> | null) {
   const id = Number(
     details?.externalRefs.find((r) => r.provider === "anilist")?.externalId,
   );

@@ -12,9 +12,13 @@ Queue checks cover restart recovery, duplicate pending entries, source failures,
 
 ## New episode and chapter notifications
 
-Use **Follow updates** on an episode/chapter list. The first follow records the current source index as a baseline, so existing releases do not flood the inbox. **Anime → Title updates** shows later additions, read status, source-check errors, and unfollow controls. Its tab includes an unread count. Statistics is available from **Settings → View statistics**.
+1. Open the title. For manga and light novels, go to **Chapters** and switch **Chapter location** to **Online** if needed. For anime, open **Episodes → Episode options**.
+2. Choose **Follow updates**. Ruvie remembers the current list and only reports additions it finds later. Saving a title to your library does not automatically follow it.
+3. Open **Quick menu → Title updates** or **Library → Title updates**. The quick menu shows the unread count. Use **Check now** to request a check, or **Unfollow** to stop tracking a title. A source may take time to show a new release.
 
-Checks run at startup, after reconnection, and every 15 minutes while Ruvie is open. Each pass processes at most 20 titles, oldest checks first. Incognito pauses automatic and manual checks; a Settings toggle disables automatic checks. These are in-app notifications, not OS push notifications or a background service when Ruvie is closed.
+**Mark all read** clears the unread dots on notices. It leaves chapter dimming, reading positions and episode progress unchanged.
+
+Ruvie checks for updates at startup, after reconnecting and every 15 minutes while open. Each pass checks up to 20 titles, starting with the least recently checked. Automatic checks skip titles checked in the last 15 minutes. Turn off **Settings → Title updates & Discord → Title notifications** to check manually. Incognito pauses both kinds of checks. Notifications appear inside Ruvie. Checks stop when you close the app.
 
 Anime checks can use AniList's aired-episode metadata if the provider's episode index is incomplete. A reported release does not guarantee that a streaming source already has the video. Manga and novel checks compare source chapter IDs; duplicates, reordering, and removed entries do not generate false updates. Tests cover baseline creation, one notification per addition, read status, and incognito suppression.
 

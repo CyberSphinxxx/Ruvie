@@ -305,7 +305,7 @@ impl AniListMetadataProvider {
         let fields = "id idMal type format status episodes chapters seasonYear startDate { year month day } title { english romaji native } description(asHtml:false) coverImage { large extraLarge } bannerImage genres averageScore trailer { id site } nextAiringEpisode { episode airingAt }";
         let query = match mode {
             "feed" => format!("query($page:Int!) {{ Page(page:$page,perPage:24) {{ pageInfo {{ hasNextPage }} media(type:ANIME,isAdult:false,sort:TRENDING_DESC) {{ {fields} }} }} }}"),
-            "relations" if ids.len() == 1 => format!("query($ids:[Int]) {{ Page(perPage:1) {{ media(id_in:$ids,type:ANIME,isAdult:false) {{ {fields} relations {{ edges {{ relationType node {{ {fields} }} }} }} }} }} }}"),
+            "relations" if ids.len() == 1 => format!("query($ids:[Int]) {{ Page(perPage:1) {{ media(id_in:$ids,type:ANIME,isAdult:false) {{ {fields} streamingEpisodes {{ title thumbnail }} relations {{ edges {{ relationType node {{ {fields} }} }} }} }} }} }}"),
             "airing" if !ids.is_empty() => format!("query($ids:[Int]) {{ Page(perPage:50) {{ media(id_in:$ids,isAdult:false) {{ {fields} }} }} }}"),
             _ => return Err(CoreError::InvalidInput("Unknown discovery operation".into())),
         };

@@ -1,3 +1,6 @@
+import { publicResources } from "../../lib/resources";
+import { usePageState } from "../../lib/usePageState";
+import { DisplayPicker, type DisplayMode } from "../../components/DisplayPicker";
 import React, {
   useCallback,
   useEffect,
@@ -5,7 +8,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   BookOpen,
@@ -13,10 +16,11 @@ import {
   ChevronRight,
   Film,
   Settings,
-  X,
 } from "lucide-react";
 import { ICON_STROKE } from "../../components/Icons";
 import { MediaCard } from "../../components/MediaCard";
+import { MediaBrowseLayout } from "../../components/MediaBrowseLayout";
+import { SpotlightCarousel } from "../../components/SpotlightCarousel";
 import { FeaturedHero } from "../../components/FeaturedHero";
 import { Rui } from "../../components/Rui";
 import { Select, type SelectOption } from "../../components/Select";
@@ -29,6 +33,12 @@ import {
   getPlatform,
 } from "../../platform";
 import { useSavedMediaIds } from "../library/useSavedMediaIds";
+
+import { cachedCatalog, catalogCache, catalogSnapshot, firstCatalogPage, searchPageKey } from "../../lib/catalogCache";
+import { useLibraryRestoreVersion } from "../../lib/libraryEvents";
+import { CatalogFeed } from "./CatalogFeed";
+
+const CatalogCard = React.memo(MediaCard);
 
 interface DiscoverPageProps {
   kind?: MediaKind;
@@ -55,73 +65,55 @@ const GENRE_OPTIONS: SelectOption[] = [
   { value: "Thriller", label: "Thriller" },
 ];
 
-const SORT_OPTIONS: SelectOption[] = [
-  { value: "updated", label: "Recently added" },
-  { value: "title", label: "Title (A–Z)" },
-  { value: "year", label: "Release year" },
-];
-
 export const DiscoverPage: React.FC<DiscoverPageProps> = ({
-  kind,
+  kind: routeKind,
   title,
-  subtitle,
   isSearchPage = false,
 }) => {
   const platform = getPlatform();
+  const location = useLocation();
+  const [display, setDisplay] = usePageState<DisplayMode>(platform, isSearchPage ? "search-display" : "catalog-display", "grid");
+  const displayPicker = <DisplayPicker label="Catalog display" value={display} onChange={setDisplay} />;
   const [searchParams, setSearchParams] = useSearchParams();
+  const searchKind = searchParams.get("kind");
+  const kind = routeKind ?? (isSearchPage && ["movie", "series", "anime", "manga"].includes(searchKind ?? "") ? searchKind as MediaKind : undefined);
   const urlQuery = searchParams.get("q") || "";
-  const urlMood = searchParams.get("mood") || "";
+  const selectedMood = searchParams.get("mood") || "";
   const urlCatalog = searchParams.get("catalog") || "";
-  const urlGenre = searchParams.get("genre") || "";
+  const selectedGenre = searchParams.get("genre") || "";
 
   const [provider, setProvider] = useState<"local" | "tmdb" | "anilist">(
-    urlCatalog === "tmdb" && kind !== "manga"
+    isSearchPage && urlCatalog === "local" ? "local" : urlCatalog === "tmdb" && kind !== "manga"
       ? "tmdb"
       : urlCatalog === "anilist" &&
           (kind === "anime" || kind === "manga" || !kind)
         ? "anilist"
-        : "local",
+        : kind === "anime" || kind === "manga" ? "anilist" : "tmdb",
   );
-  const [providerResolved, setProviderResolved] = useState(Boolean(urlCatalog));
+  const [providerResolved, setProviderResolved] = useState(true);
+  const restoreVersion = useLibraryRestoreVersion();
+  const localVersion = provider === "local" ? restoreVersion : 0;
   const providerChosen = useRef(false);
   const lastRouteScopeRef = useRef(`${kind ?? ""}|${urlCatalog}`);
   const loadVersion = useRef(0);
-  const { savedIds, onSavedChange } = useSavedMediaIds();
-  const [moods, setMoods] = useState<MoodDefinition[]>([]);
-  const moodsRef = useRef<MoodDefinition[]>([]);
-  moodsRef.current = moods;
-  const [selectedMood, setSelectedMood] = useState<string>(urlMood);
-  const [selectedGenre, setSelectedGenre] = useState<string>(urlGenre);
-  const [availability, setAvailability] = useState<
+  const { savedIds, onSavedChange, loaded } = useSavedMediaIds();
+  const [moods, setMoods] = useState<MoodDefinition[]>(() => publicResources(platform).snapshot<MoodDefinition[]>("moods") ?? []);
+  const pageScope = `discover:${kind ?? "search"}`;
+  const [availability, setAvailability] = usePageState<
     "all" | "playable" | "offline" | "metadata_only"
-  >("all");
-  const [sort, setSort] = useState<"updated" | "title" | "year">("updated");
-  const [page, setPage] = useState<number>(1);
-  const [catalog, setCatalog] = useState<CatalogPage | null>(null);
+  >(platform, `${pageScope}:availability`, "all");
+  const [sort] = usePageState<"updated" | "title" | "year">(platform, `${pageScope}:sort`, "updated");
+  const pageKey = isSearchPage ? searchPageKey(urlQuery.trim(), kind, provider, 1) : pageScope;
+  const [searchPage, setPage] = usePageState(platform, `${pageKey}:page`, 1);
+  const page = isSearchPage ? searchPage : 1;
+  const lastFacets = useRef(`${selectedMood}|${selectedGenre}|${urlQuery}`);
+  const [storedCatalog, setCatalog] = useState<CatalogPage | null>(null);
   const spotlightScope = `${kind ?? "all"}:${provider}`;
   const [spotlight, setSpotlight] = useState<{
     scope: string;
     items: MediaItem[];
   } | null>(null);
-  const pendingSpotlight = useRef<{
-    scope: string;
-    request: Promise<CatalogPage>;
-  } | null>(null);
-  const loadSpotlight = useCallback(() => {
-    if (pendingSpotlight.current?.scope === spotlightScope)
-      return pendingSpotlight.current.request;
-    const request = platform.browseCatalog(
-      { kind, page: 1, availability: "all", sort: "updated" },
-      provider,
-    );
-    pendingSpotlight.current = { scope: spotlightScope, request };
-    const clear = () => {
-      if (pendingSpotlight.current?.request === request)
-        pendingSpotlight.current = null;
-    };
-    void request.then(clear, clear);
-    return request;
-  }, [platform, kind, provider, spotlightScope]);
+  const loadSpotlight = useCallback(() => firstCatalogPage(platform, kind, provider), [platform, kind, provider]);
 
   useEffect(() => {
     if (!providerResolved || isSearchPage) return;
@@ -132,7 +124,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           setSpotlight({
             scope: spotlightScope,
             items: result.items
-              .filter((item) => item.backdropUrl || item.posterUrl)
               .slice(0, 5),
           });
       })
@@ -144,7 +135,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     };
   }, [providerResolved, isSearchPage, loadSpotlight, spotlightScope]);
 
-  const [loading, setLoading] = useState<boolean>(true);
+  const [pendingLoading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<{
     title: string;
     message: string;
@@ -161,28 +152,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     return opts;
   }, [kind]);
 
-  const statusOptions = useMemo<SelectOption[]>(
-    () => [
-      { value: "all", label: "Everything" },
-      {
-        value: "playable",
-        label: kind === "manga" ? "Ready to read" : "Ready to play",
-      },
-      { value: "offline", label: "Saved on this device" },
-      { value: "metadata_only", label: "Info only" },
-    ],
-    [kind],
-  );
-
   useEffect(() => {
-    setSelectedMood(urlMood);
-    setSelectedGenre(urlGenre);
-    setPage(1);
-  }, [urlMood, urlGenre]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [urlQuery]);
+    const facets = `${selectedMood}|${selectedGenre}|${urlQuery}`;
+    if (lastFacets.current !== facets) { lastFacets.current = facets; setPage(1); }
+  }, [selectedMood, selectedGenre, urlQuery, setPage]);
 
   useEffect(() => {
     const scope = `${kind ?? ""}|${urlCatalog}`;
@@ -201,7 +174,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     ) {
       setProvider("anilist");
       setProviderResolved(true);
-    } else if (urlCatalog === "local") {
+    } else if (urlCatalog === "local" && isSearchPage) {
       setProvider("local");
       setProviderResolved(true);
     } else if (kind === "manga" || kind === "anime") {
@@ -211,17 +184,15 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       if (!providerChosen.current) setProvider("tmdb");
       setProviderResolved(true);
     }
-  }, [kind, urlCatalog, platform]);
+  }, [kind, urlCatalog, platform, setPage, isSearchPage]);
+
+  useEffect(() => { if (!isSearchPage && urlCatalog === "local") setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete("catalog"); return next; }, { replace: true }); }, [isSearchPage, urlCatalog, setSearchParams]);
 
   useEffect(() => {
     let active = true;
-    void platform
-      .listMoods()
+    void publicResources(platform).load("moods", () => platform.listMoods(), 300_000)
       .then((list) => {
-        if (active) {
-          moodsRef.current = list;
-          setMoods(list);
-        }
+        if (active) setMoods(list);
       })
       .catch(() => {});
     return () => {
@@ -229,79 +200,74 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     };
   }, [platform]);
 
+  const firstPage = !isSearchPage && !urlQuery.trim() && !selectedMood && !selectedGenre && availability === "all" && sort === "updated" && page === 1;
+  const remoteSearch = isSearchPage && !!urlQuery.trim() && provider !== "local";
+  const query = useMemo(() => ({
+    kind,
+    query: urlQuery.trim() || undefined,
+    mood: selectedMood || undefined,
+    genre: selectedGenre || undefined,
+    availability,
+    sort,
+  }), [kind, urlQuery, selectedMood, selectedGenre, availability, sort]);
+  const browseKey = useCallback((page: number) =>
+    (provider === "local" ? "local:" : "") + JSON.stringify([provider, isSearchPage, query, page]),
+  [provider, isSearchPage, query]);
+  const browsePage = useCallback((page: number) =>
+    cachedCatalog(platform, browseKey(page), () => platform.browseCatalog({ ...query, page }, provider)),
+  [platform, browseKey, query, provider]);
+  const catalogKey = firstPage ? `spotlight:${spotlightScope}`
+    : remoteSearch ? searchPageKey(urlQuery.trim(), kind, provider, page)
+    : browseKey(page);
+  const feedKey = `${location.key}:${catalogKey}`;
+  const renderedKey = useRef(catalogKey);
+  const warmCatalog = catalogSnapshot(platform, catalogKey);
+  const lastCatalog = useRef(storedCatalog);
+  lastCatalog.current = storedCatalog;
+  const rawCatalog = warmCatalog ?? (renderedKey.current === catalogKey ? storedCatalog : null);
+  // Filter the shared page locally. A late mood list can update the view
+  // without another search or replacing the unfiltered cache entry.
+  const catalog = useMemo(() => {
+    if (!rawCatalog || !remoteSearch || (!selectedGenre && !selectedMood)) return rawCatalog;
+    const moodGenres = moods.find(m => m.id === selectedMood)?.genres.map(g => g.toLowerCase());
+    const genre = selectedGenre.toLowerCase();
+    return { ...rawCatalog, items: rawCatalog.items.filter(item =>
+      (!genre || item.genres.some(g => g.toLowerCase() === genre)) &&
+      (!moodGenres || item.genres.some(g => moodGenres.includes(g.toLowerCase())))) };
+  }, [rawCatalog, remoteSearch, selectedMood, selectedGenre, moods]);
+  const loading = pendingLoading && !warmCatalog;
   const loadCatalog = useCallback(async () => {
     const version = ++loadVersion.current;
-    setLoading(true);
+    const snapshot = catalogSnapshot(platform, catalogKey);
+    const sameKey = renderedKey.current === catalogKey;
+    renderedKey.current = catalogKey;
+    if (snapshot) setCatalog(snapshot);
+    else if (!sameKey) setCatalog(null);
+    setLoading(!snapshot && !(sameKey && lastCatalog.current));
     setError(null);
     try {
-      const trimmedQuery = urlQuery.trim();
-      let res: CatalogPage;
-      if (isSearchPage && trimmedQuery && provider !== "local") {
-        res = await platform.searchCatalog(trimmedQuery, kind, provider, page);
-        if (selectedGenre || selectedMood) {
-          const moodDef = moodsRef.current.find((m) => m.id === selectedMood);
-          const moodGenres = moodDef
-            ? moodDef.genres.map((g) => g.toLowerCase())
-            : null;
-          const genreLower = selectedGenre.toLowerCase();
-          const filtered = res.items.filter((item) => {
-            const matchesGenre =
-              !selectedGenre ||
-              item.genres.some((g) => g.toLowerCase() === genreLower);
-            const matchesMood =
-              !moodGenres ||
-              item.genres.some((g) => moodGenres.includes(g.toLowerCase()));
-            return matchesGenre && matchesMood;
-          });
-          res = {
-            ...res,
-            items: filtered,
-          };
-        }
-      } else if (
-        !isSearchPage &&
-        !trimmedQuery &&
-        !selectedMood &&
-        !selectedGenre &&
-        availability === "all" &&
-        sort === "updated" &&
-        page === 1
-      ) {
-        res = await loadSpotlight();
-      } else {
-        res = await platform.browseCatalog(
-          {
-            kind,
-            query: trimmedQuery || undefined,
-            mood: selectedMood || undefined,
-            genre: selectedGenre || undefined,
-            availability,
-            sort,
-            page,
-          },
-          provider,
-        );
-      }
+      const res = await (firstPage ? loadSpotlight()
+        : remoteSearch ? cachedCatalog(platform, catalogKey, () => platform.searchCatalog(urlQuery.trim(), kind, provider, page))
+        : browsePage(page));
       if (version === loadVersion.current) setCatalog(res);
     } catch (err) {
       if (version === loadVersion.current) {
         setError(humanizeError(err));
-        setCatalog(null);
+        if (!catalogSnapshot(platform, catalogKey) && !(sameKey && lastCatalog.current)) setCatalog(null);
       }
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
   }, [
+    catalogKey,
+    firstPage,
     platform,
     loadSpotlight,
-    isSearchPage,
+    remoteSearch,
     urlQuery,
     kind,
     provider,
-    selectedMood,
-    selectedGenre,
-    availability,
-    sort,
+    browsePage,
     page,
   ]);
 
@@ -309,12 +275,16 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     if (!providerResolved) return;
     const requests = loadVersion;
     void loadCatalog();
+    const refreshCatalog = () => { void loadCatalog(); };
+    window.addEventListener("online", refreshCatalog);
+    window.addEventListener("ruvie:catalog-change", refreshCatalog);
     return () => {
+      window.removeEventListener("online", refreshCatalog);
+      window.removeEventListener("ruvie:catalog-change", refreshCatalog);
       requests.current++;
     };
-  }, [providerResolved, loadCatalog]);
+  }, [providerResolved, loadCatalog, localVersion]);
 
-  const activeMoodObj = moods.find((m) => m.id === selectedMood);
   function updateFacet(key: "mood" | "genre", value: string) {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
@@ -325,8 +295,6 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     setPage(1);
   }
   function clearFilters() {
-    setSelectedMood("");
-    setSelectedGenre("");
     setAvailability("all");
     setPage(1);
     setSearchParams((previous) => {
@@ -337,212 +305,98 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
     });
   }
 
-  return (
-    <section className={`catalog-page${isSearchPage ? " search-page" : " cinematic-catalog"}`}>
-      {isSearchPage ? (
-        <div className="page-header">
-          <div>
-            <h1 className="page-title">
-              {urlQuery ? `Results for ${urlQuery}` : title}
-            </h1>
-            <p className="page-subtitle">{subtitle}</p>
-          </div>
-        </div>
-      ) : (
-        <h1 className="sr-only">{title}</h1>
-      )}
-
-      {!isSearchPage &&
-        (spotlight?.scope === spotlightScope ? (
-          spotlight.items.length > 0 && (
-            <FeaturedHero
-              key={spotlightScope}
-              items={spotlight.items}
-              inlineDetails={kind === "movie" || kind === "series" || kind === "anime"}
-              compact
-              label={
-                kind === "anime"
-                  ? "Animation in the spotlight"
-                  : "In the spotlight"
-              }
-            />
-          )
-        ) : (
-          <div
-            className="feature-hero spotlight feature-hero-compact feature-loading"
-            aria-label="Loading spotlight"
-            aria-busy="true"
+  const renderTitles = (items: MediaItem[], hasMore: boolean) =>
+    items.length > 0 ? (
+      <div className="media-grid" data-display={display}>
+        {items.map((item) => (
+          <CatalogCard
+            key={item.id}
+            item={item}
+            savedOverride={loaded ? savedIds.has(item.id) : undefined}
+            onSavedChange={onSavedChange}
           />
         ))}
-
-      <div className="catalog-section-heading">
-        <h2>
-          {isSearchPage ? "Search results" : `Browse ${title.toLowerCase()}`}
-        </h2>
-        {catalog && (
-          <span>
-            {isSearchPage &&
-            urlQuery.trim() &&
-            provider !== "local" &&
-            (selectedGenre || selectedMood)
-              ? `${catalog.items.length} filtered on page ${catalog.page} · ${catalog.totalResults.toLocaleString()} total`
-              : `${catalog.totalResults.toLocaleString()} titles`}
-          </span>
-        )}
       </div>
+    ) : (
+      <div className="empty-block">
+        <div className="empty-block-icon" aria-hidden="true">
+          {kind === "manga" ? (
+            <BookOpen size={18} strokeWidth={ICON_STROKE} />
+          ) : (
+            <Film size={18} strokeWidth={ICON_STROKE} />
+          )}
+        </div>
+        <h2>Nothing here yet</h2>
+        <p>
+          {provider === "local"
+            ? "Try another genre or reset your filters. Saved titles are in Library."
+            : hasMore
+              ? "No matches yet. Try loading more titles or changing your filters."
+              : "No titles matched your current search or filters."}
+        </p>
+        <div className="header-actions" style={{ marginTop: 6 }}>
+          {provider !== "local" && (
+            <><Link className="btn" to="/library">Open Library</Link><button className="btn" onClick={clearFilters}>Reset filters</button></>
+          )}
+        </div>
+      </div>
+    );
 
-      {!isSearchPage && moods.length > 0 && (
-        <div
-          className="tab-bar"
-          role="group"
-          aria-label="Filter by mood"
-          style={{ marginBottom: 16 }}
-        >
-          <button
-            type="button"
-            className={`tab-btn${selectedMood === "" ? " active" : ""}`}
-            aria-pressed={selectedMood === ""}
-            onClick={() => {
-              setSelectedMood("");
-              updateFacet("mood", "");
-              setPage(1);
-            }}
-          >
-            All
-          </button>
-          {moods.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={`tab-btn${selectedMood === m.id ? " active" : ""}`}
-              aria-pressed={selectedMood === m.id}
-              data-tooltip={m.description}
-              onClick={() => {
-                setSelectedMood(selectedMood === m.id ? "" : m.id);
-                updateFacet("mood", selectedMood === m.id ? "" : m.id);
-                setPage(1);
-              }}
-            >
-              {m.label}
-            </button>
-          ))}
+  const spotlightItems = catalogSnapshot(platform, `spotlight:${spotlightScope}`)?.items.slice(0, 5)
+    ?? (spotlight?.scope === spotlightScope ? spotlight.items : undefined);
+  const content = <>
+      {!isSearchPage && (
+        <div className="browse-tools">
+          <div className="browse-choices" role="group" aria-label="Filter by mood">
+            {[{ id: "", label: "All", description: "All moods" }, ...moods].map((mood) => (
+              <button
+                key={mood.id}
+                type="button"
+                aria-pressed={selectedMood === mood.id}
+                data-tooltip={mood.description}
+                onClick={() => updateFacet("mood", selectedMood === mood.id ? "" : mood.id)}
+              >
+                {mood.label}
+              </button>
+            ))}
+          </div>
+          <Select
+            size="sm"
+            ariaLabel="Mood filter"
+            className={`browse-mood${selectedMood ? " is-filtered" : ""}`}
+            value={selectedMood}
+            options={[
+              { value: "", label: "All moods" },
+              ...moods.map(({ id, label }) => ({ value: id, label })),
+            ]}
+            onChange={(value) => updateFacet("mood", value)}
+          />
+          <div className="browse-genre">
+            <Select
+              size="sm"
+              ariaLabel="Genre filter"
+              className={selectedGenre ? "is-filtered" : ""}
+              value={selectedGenre}
+              options={GENRE_OPTIONS}
+              onChange={(value) => updateFacet("genre", value)}
+            />
+            {(selectedMood || selectedGenre) && (
+              <button type="button" className="text-link browse-reset" onClick={clearFilters}>Reset</button>
+            )}
+            {displayPicker}
+          </div>
         </div>
       )}
 
-      <div className="filter-row">
-        <div className="filter-controls">
-          {(isSearchPage || provider === "local") && <div className="filter-inline">
-            <span>Catalog</span>
-            <Select
-              size="sm"
-              ariaLabel="Catalog source"
-              value={provider}
-              options={providerOptions}
-              onChange={(val) => {
-                providerChosen.current = true;
-                setProvider(val as "local" | "tmdb" | "anilist");
-                setPage(1);
-              }}
-            />
-          </div>}
-
-          {!isSearchPage && (
-            <div className="filter-inline">
-              <span>Genre</span>
-              <Select
-                size="sm"
-                ariaLabel="Genre filter"
-                value={selectedGenre}
-                options={GENRE_OPTIONS}
-                onChange={(val) => {
-                  setSelectedGenre(val);
-                  updateFacet("genre", val);
-                  setPage(1);
-                }}
-              />
-            </div>
-          )}
-
-          {provider === "local" && !isSearchPage && (
-            <>
-              <div className="filter-inline">
-                <span>Status</span>
-                <Select
-                  size="sm"
-                  ariaLabel="Availability filter"
-                  value={availability}
-                  options={statusOptions}
-                  onChange={(val) => {
-                    setAvailability(
-                      val as "all" | "playable" | "offline" | "metadata_only",
-                    );
-                    setPage(1);
-                  }}
-                />
-              </div>
-
-              <div className="filter-inline">
-                <span>Sort</span>
-                <Select
-                  size="sm"
-                  ariaLabel="Sort order"
-                  value={sort}
-                  options={SORT_OPTIONS}
-                  onChange={(val) => {
-                    setSort(val as "updated" | "title" | "year");
-                    setPage(1);
-                  }}
-                />
-              </div>
-            </>
-          )}
+      {isSearchPage && (
+        <div className="browse-tools">
+          <Select ariaLabel="Catalog source" value={provider} options={providerOptions} onChange={value => {
+            setProvider(value as typeof provider);
+            setPage(1);
+          }} />
+          {displayPicker}
         </div>
-
-        {activeMoodObj && (
-          <span className="caption-copy">
-            Showing{" "}
-            {activeMoodObj.description
-              .replace(/^Filtered by\s+/i, "")
-              .replace(/\s+genres$/i, "")}
-          </span>
-        )}
-      </div>
-
-      {!isSearchPage &&
-        (selectedMood || selectedGenre || availability !== "all") && (
-          <div className="active-filters" aria-label="Active filters">
-            {selectedMood && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedMood("");
-                  updateFacet("mood", "");
-                }}
-                aria-label="Remove mood filter"
-              >
-                {activeMoodObj?.label ?? selectedMood}
-                <X size={13} aria-hidden="true" />
-              </button>
-            )}
-            {selectedGenre && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGenre("");
-                  updateFacet("genre", "");
-                }}
-                aria-label="Remove genre filter"
-              >
-                {selectedGenre}
-                <X size={13} aria-hidden="true" />
-              </button>
-            )}
-            <button type="button" className="text-link" onClick={clearFilters}>
-              Clear filters
-            </button>
-          </div>
-        )}
-
+      )}
       {catalog?.notice && (
         <div className="notice-bar" role="status">
           <div className="notice-bar-body">{catalog.notice}</div>
@@ -560,6 +414,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             <div className="notice-bar-title">{error.title}</div>
             <div className="notice-bar-text">{error.message}</div>
           </div>
+          <button type="button" className="btn btn-sm" onClick={() => { catalogCache(platform, catalogKey).invalidate(`catalog:${catalogKey}`); void loadCatalog(); }}>Retry</button>
           {error.needsSettings && (
             <Link to="/settings" className="btn btn-sm">
               <Settings
@@ -575,7 +430,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
       {loading ? (
         <div
-          className="media-grid"
+          className="media-grid" data-display={display}
           aria-busy="true"
           aria-label="Loading titles"
         >
@@ -585,55 +440,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         </div>
       ) : catalog ? (
         <>
-          {catalog.items.length > 0 ? (
-            <div className="media-grid">
-              {catalog.items.map((item) => (
-                <MediaCard
-                  key={item.id}
-                  item={item}
-                  savedOverride={savedIds.has(item.id)}
-                  onSavedChange={onSavedChange}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="empty-block">
-              <div className="empty-block-icon" aria-hidden="true">
-                {kind === "manga" ? (
-                  <BookOpen size={18} strokeWidth={ICON_STROKE} />
-                ) : (
-                  <Film size={18} strokeWidth={ICON_STROKE} />
-                )}
-              </div>
-              <h2>Nothing here yet</h2>
-              <p>
-                {provider === "local"
-                  ? kind === "manga"
-                    ? "Choose the online catalog to find manga and read chapters."
-                    : "Choose an online catalog above to find something to watch."
-                  : catalog.totalPages > 1
-                    ? "No titles on this page matched your current filter."
-                    : "No titles matched your current search or filters."}
-              </p>
-              <div className="header-actions" style={{ marginTop: 6 }}>
-                {provider !== "local" && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      providerChosen.current = true;
-                      setProvider("local");
-                      setPage(1);
-                    }}
-                  >
-                    Back to My Library
-                  </button>
-                )}
-              </div>
-            </div>
+          {isSearchPage ? renderTitles(catalog.items, catalog.totalPages > 1) : (
+            <CatalogFeed key={feedKey} feedKey={feedKey} first={catalog} loadPage={browsePage}>
+              {renderTitles}
+            </CatalogFeed>
           )}
 
-          {catalog.totalPages > 1 && (
+          {isSearchPage && catalog.totalPages > 1 && (
             <div className="pagination-bar">
               <button
                 type="button"
@@ -678,27 +491,33 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
           <p>
             {provider === "local"
               ? kind === "manga"
-                ? "Choose the online catalog to find manga and read chapters."
-                : "Choose an online catalog above to find something to watch."
+                ? "Try another genre or reset your filters. Saved titles are in Library."
+                : "Try another genre or reset your filters. Saved titles are in Library."
               : "No titles matched your current search or filters."}
           </p>
           <div className="header-actions" style={{ marginTop: 6 }}>
             {provider !== "local" && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  providerChosen.current = true;
-                  setProvider("local");
-                  setPage(1);
-                }}
-              >
-                Back to My Library
-              </button>
+              <><Link className="btn" to="/library">Open Library</Link><button className="btn" onClick={clearFilters}>Reset filters</button></>
             )}
           </div>
         </div>
       ) : null}
-    </section>
-  );
+    </>;
+  if (isSearchPage) return <section className="catalog-page search-page">
+    <header className="page-header">
+      <h1 className="page-title" title={urlQuery}>{urlQuery ? `Results for ${urlQuery}` : title}</h1>
+      {catalog && <span role="status" className="caption-copy tabular">
+        {urlQuery.trim() && provider !== "local" && (selectedGenre || selectedMood)
+          ? `${catalog.items.length} filtered on page ${catalog.page} · ${catalog.totalResults.toLocaleString()} total`
+          : `${catalog.totalResults.toLocaleString()} ${catalog.totalResults === 1 ? "title" : "titles"}`}
+      </span>}
+    </header>
+    {content}
+  </section>;
+  return <MediaBrowseLayout title={title} className="cinematic-catalog"
+    spotlight={spotlightItems?.length
+      ? <FeaturedHero key={spotlightScope} sceneKey={spotlightScope} items={spotlightItems} inlineDetails compact />
+      : <SpotlightCarousel compact slides={[]} loading={!spotlightItems} label={title} />}>
+    {content}
+  </MediaBrowseLayout>;
 };

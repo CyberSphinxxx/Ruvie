@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { DetailsPage } from "./DetailsPage";
+import { mangaKatanaSource } from "../content/sources/mangakatana";
 import {
   type PlatformAdapter,
   PlatformError,
@@ -10,6 +11,8 @@ import {
 import { browserPlatformAdapter } from "../../platform/browser/adapter";
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   setPlatformAdapterForTesting(null);
 });
 
@@ -58,6 +61,7 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
   });
 
   it("switches playlists without reloading details and preserves view on inline action errors", async () => {
+    vi.spyOn(mangaKatanaSource, "search").mockResolvedValue([]);
     const getMediaDetails = vi.fn().mockResolvedValue({
       item: {
         id: "m1",
@@ -145,7 +149,7 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Driftwood Chronicles")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Driftwood Chronicles" })).toBeInTheDocument();
     expect(getMediaDetails).toHaveBeenCalledTimes(1);
 
     // Remote un-downloaded chapter offers "Save offline", NOT a doomed direct Read link
@@ -157,6 +161,7 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
     ).not.toBeInTheDocument();
 
     // Selecting another playlist in dropdown must NOT trigger a full getMediaDetails reload
+    fireEvent.click(screen.getByRole("button", { name: "My list" }));
     const plSelect = screen.getByRole("combobox", { name: "Choose playlist" });
     fireEvent.click(plSelect);
     fireEvent.mouseDown(screen.getByRole("option", { name: "Travel Reads" }));
@@ -165,12 +170,9 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
 
     // Inline action failure must render an alert WITHOUT wiping out the Details page
     fireEvent.click(screen.getByRole("button", { name: /Favorite/i }));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Simulated save failure",
-      ),
-    );
-    expect(screen.getByText("Driftwood Chronicles")).toBeInTheDocument();
+    expect((await screen.findByText("Simulated save failure")).closest('[role="alert"]')).toBeVisible();
+    expect(await screen.findByText(/No matching source was found/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Driftwood Chronicles" })).toBeInTheDocument();
   });
 
   it("preserves userRating and notes when toggling Favorite and formats sub-hour runtimes without 0h", async () => {
@@ -250,6 +252,37 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
 });
 
 describe("independent favorites", () => {
+  it("replaces a recent confirmation and clears it without resetting the favorite", async () => {
+    const item = { id: "toggle", title: "Night train", kind: "movie", origin: "local", genres: [] };
+    setPlatformAdapterForTesting({
+      ...browserPlatformAdapter,
+      getMediaDetails: vi.fn().mockResolvedValue({ item, sources: [], episodes: [], chapters: [], externalRefs: [] }),
+      getLibraryEntry: vi.fn().mockResolvedValue(null),
+      listPlaylists: vi.fn().mockResolvedValue([]),
+      upsertLibraryEntry: vi.fn(async request => ({ ...request, addedAt: "", updatedAt: "" })),
+    });
+    render(<MemoryRouter><DetailsPage mediaId={item.id} /></MemoryRouter>);
+    const favorite = await screen.findByRole("button", { name: "Favorite" });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(favorite); });
+    const status = screen.getByRole("status", { name: "Rui" });
+    expect(status).toHaveTextContent("It’s in your favorites!");
+    expect(status.querySelector("img")).toHaveAttribute("alt", "");
+    expect(status.querySelector("[data-reaction]")).toHaveAttribute("data-reaction", "smitten");
+    expect(status.querySelector(".lucide-heart")).toHaveAttribute("fill", "currentColor");
+    expect(favorite).toHaveAttribute("aria-pressed", "true");
+    act(() => vi.advanceTimersByTime(2000));
+    await act(async () => { fireEvent.click(favorite); });
+    expect(status).not.toHaveTextContent("It’s in your favorites!");
+    expect(status.querySelector(".lucide-heart")).toHaveAttribute("fill", "none");
+    expect(status.querySelector("[data-reaction]")).toHaveAttribute("data-reaction", "calm");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByText("I took it out of your favorites.")).toBeVisible();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(status).toBeEmptyDOMElement();
+    expect(favorite).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("keeps favorite, notes and rating when the list status is cleared", async () => {
     const upsert = vi.fn().mockImplementation(async (input) => ({
       ...input,
@@ -296,15 +329,13 @@ describe("independent favorites", () => {
     );
     const favorite = await screen.findByRole("button", { name: "Favorite" });
     expect(favorite).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("combobox", { name: "Library status" }));
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Watching" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("combobox", { name: "Library status" }),
-      ).toHaveTextContent("Watching"),
-    );
-    fireEvent.click(screen.getByRole("combobox", { name: "Library status" }));
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Add to list…" }));
+    fireEvent.click(screen.getByRole("button", { name: /My list/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Watching" }));
+    expect(screen.queryByRole("dialog", { name: "Manage list" })).not.toBeInTheDocument();
+    await screen.findByText("It’s on your Watching list.");
+    fireEvent.click(screen.getByRole("button", { name: "My list" }));
+    expect(screen.getByRole("button", { name: "Watching", pressed: true })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear status" }));
     await waitFor(() =>
       expect(upsert).toHaveBeenLastCalledWith({
         mediaItemId: "fav",
@@ -318,4 +349,16 @@ describe("independent favorites", () => {
     expect(favorite).toHaveAttribute("aria-pressed", "true");
     expect(favorite).toHaveTextContent("Favorite");
   });
+});
+it("keeps cold inline list mutations disabled until the authoritative entry and its notes are loaded", async () => {
+  const item={id:'guard-film',kind:'movie',title:'Guard film',originalTitle:null,overview:null,releaseYear:null,runtimeMinutes:null,posterUrl:null,backdropUrl:null,createdAt:'',updatedAt:'',genres:[],origin:'local',hasPlayableSource:false,hasOfflineCopy:false} as import('../../platform').MediaItem;
+  let finish!: (value: import('../../platform').MediaDetails)=>void;
+  const upsert=vi.fn().mockResolvedValue({mediaItemId:item.id,status:'planned',isFavorite:true,userRating:8,notes:'Keep notes'});
+  setPlatformAdapterForTesting({...browserPlatformAdapter,getMediaDetails:vi.fn(()=>new Promise<import('../../platform').MediaDetails>(resolve=>{finish=resolve;})),getLibraryEntry:vi.fn().mockResolvedValue({mediaItemId:item.id,status:'planned',isFavorite:false,userRating:8,notes:'Keep notes'}),listPlaylists:vi.fn().mockResolvedValue([]),upsertLibraryEntry:upsert});
+  render(<MemoryRouter><DetailsPage mediaId={item.id} initialItem={item}/></MemoryRouter>);
+  const favorite=screen.getByRole('button',{name:'Favorite'});expect(favorite).toBeDisabled();fireEvent.click(favorite);expect(upsert).not.toHaveBeenCalled();
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect(favorite).toBeDisabled();
+  finish({item,sources:[],externalRefs:[],episodes:[],chapters:[]});await waitFor(()=>expect(favorite).toBeEnabled());fireEvent.click(favorite);
+  await waitFor(()=>expect(upsert).toHaveBeenCalledWith(expect.objectContaining({notes:'Keep notes',userRating:8,isFavorite:true})));
 });
