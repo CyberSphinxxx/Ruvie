@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import script from '../../../src-tauri/src/vidfast-controls.js?raw';
 
-afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 function movie(url = 'https://player.vidfast.vc/movie/771?server=Bravo', nested = false) {
   const iframe = document.createElement('iframe');
@@ -13,6 +13,7 @@ function movie(url = 'https://player.vidfast.vc/movie/771?server=Bravo', nested 
       <video></video>
       <div class="vf-controls">
         <button class="vf-play-button"><svg><path /></svg></button>
+        <button class="vf-subtitles-button"><svg></svg></button>
         <button class="vf-settings-button"><svg></svg><span class="quality">Quality</span></button>
         <button class="sound"><input type="range"></button>
         <button class="vf-button pip"><svg></svg></button>
@@ -85,6 +86,30 @@ it.each(['movie/771', 'tv/1434/1/1'])('toggles fullscreen on the whole player fo
   expect(message).toHaveBeenCalledTimes(4);
   player.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   expect(message).toHaveBeenLastCalledWith('ruvie:exit-fullscreen', '*');
+});
+
+it('offers the finder only after opening an explicitly empty VidFast captions menu', () => {
+  vi.useFakeTimers();
+  const { doc, get, click } = movie();
+  const message = vi.spyOn(doc.defaultView!.parent, 'postMessage').mockImplementation(() => {});
+  const captions = get('.vf-subtitles-button');
+  const player = get('.vf-player');
+  captions.onclick = vi.fn();
+  player.innerText = 'Subtitles\nOff\nEnglish';
+  click('.vf-subtitles-button svg');
+  vi.advanceTimersByTime(1200);
+  expect(captions.onclick).toHaveBeenCalledOnce();
+  expect(message).not.toHaveBeenCalled();
+  player.innerText = 'Subtitles\nNo subtitles available';
+  click('.vf-settings-button');
+  vi.advanceTimersByTime(1200);
+  expect(message).not.toHaveBeenCalled();
+  player.innerText = 'Subtitles\nLoading';
+  click('.vf-subtitles-button');
+  vi.advanceTimersByTime(200);
+  player.innerText = 'Subtitles\nNo subtitles';
+  vi.advanceTimersByTime(1200);
+  expect(message).toHaveBeenCalledExactlyOnceWith('ruvie:missing-subtitles', '*');
 });
 
 it('leaves the volume slider, picture, modified clicks and other frames alone', () => {
