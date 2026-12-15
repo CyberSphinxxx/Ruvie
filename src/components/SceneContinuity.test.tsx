@@ -140,6 +140,20 @@ describe("scene continuity", () => {
     expect(container.querySelector('.is-incoming')).toBeNull();
   });
 
+  it("upgrades a poster to a wide backdrop without losing the poster on failure", async () => {
+    const decode = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Offline")).mockResolvedValue(undefined);
+    vi.stubGlobal("Image", class { src = ""; decode = decode; });
+    const { container, rerender } = render(<SceneBackdrop mediaKey="same" title="Title" image="/poster.jpg" portrait />);
+    const displayed = () => container.querySelector(".scene-image:not(.is-outgoing) img");
+    await waitFor(() => expect(displayed()).toHaveAttribute("src", "/poster.jpg"));
+    rerender(<SceneBackdrop mediaKey="same" title="Title" image="/missing.jpg" />);
+    await act(async () => {});
+    expect(displayed()).toHaveAttribute("src", "/poster.jpg");
+    rerender(<SceneBackdrop mediaKey="same" title="Title" image="/wide.jpg" />);
+    await waitFor(() => expect(displayed()).toHaveAttribute("src", "/wide.jpg"));
+    expect(decode).toHaveBeenCalledTimes(3);
+  });
+
   it("accepts late artwork for an empty scene and does not retry a failed bitmap indefinitely", async () => {
     const decode = vi.fn().mockRejectedValueOnce(new Error("Missing artwork")).mockResolvedValue(undefined);
     vi.stubGlobal("Image", class { src = ""; decode = decode; });
