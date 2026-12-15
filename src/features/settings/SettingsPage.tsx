@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { SettingsCategory } from "./settingsCategories";
 import { invoke } from "@tauri-apps/api/core";
 import { useDiscordStatus } from "../discovery/presence";
@@ -93,9 +94,9 @@ const PROVIDER_META: Record<
 > = {
   tmdb: {
     title: "The Movie Database (TMDB)",
-    placeholder: "Paste your TMDB access key",
+    placeholder: "Paste your TMDB API Read Access Token",
     description:
-      "Optional online catalog for movie and show posters, summaries, and release years. Does not include video streams.",
+      "Optional. Save your own API Read Access Token for full TMDB search, collections, title logos and TMDB episode order. Only this device uses it. Remove it to switch back to the public feeds.",
     docsNote:
       "This product uses the TMDB API but is not endorsed or certified by TMDB.",
   },
@@ -131,6 +132,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [busyProviders, setBusyProviders] = useState<Record<string, boolean>>(
     {},
   );
+  const [showToken, setShowToken] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -181,7 +184,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [category]);
 
   useEffect(() => {
-    if (category !== "catalogs") setInputs({ tmdb: "", anilist: "" });
+    if (category !== "catalogs") {
+      setInputs({ tmdb: "", anilist: "" });
+      setShowToken(false);
+    }
   }, [category]);
 
   const handleSaveKey = async (provider: string) => {
@@ -195,6 +201,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
+      const checked = await platform.testCredential(provider, raw);
+      setTestResults((prev) => ({ ...prev, [provider]: checked }));
+      if (!checked.valid) return;
       const updated = await platform.setCredential(provider, raw);
       setInputs((prev) => ({ ...prev, [provider]: "" }));
       setCredentials((prev) =>
@@ -232,6 +241,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setStatusMsg(null);
     try {
       const updated = await platform.removeCredential(provider);
+      setShowToken(false);
+      setInputs((prev) => ({ ...prev, [provider]: "" }));
       setCredentials((prev) =>
         prev.map((c) => (c.provider === provider ? updated : c)),
       );
@@ -246,6 +257,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setErrorMsg(humanizeError(err).message);
     } finally {
       setBusyProviders((prev) => ({ ...prev, [provider]: false }));
+    }
+  };
+
+  const clearCatalogCache = async () => {
+    setClearingCache(true);
+    setErrorMsg(null);
+    try {
+      await platform.clearCatalogCache();
+      window.dispatchEvent(new Event("ruvie:cache-cleared"));
+      setStatusMsg("Cleared cached catalog responses. Your library and downloads are unchanged.", "settings");
+    } catch (err) {
+      setErrorMsg(humanizeError(err).message);
+    } finally {
+      setClearingCache(false);
     }
   };
 
@@ -941,14 +966,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <p>Browse these catalogs without an account or a personal access key.</p>
             </div>
             <div className="settings-group">
+              <div className="provider-row">
+                <div className="provider-row-head">
+                  <h3>Movies &amp; TV</h3>
+                  <span className="status-label tone-positive">{credentials.some(c => c.provider === "tmdb" && c.directCatalog && c.configured) ? "Using TMDB" : "No setup needed"}</span>
+                </div>
+                <p>By default your device gets titles and top search matches from FlickLedger. You can also search by IMDb ID. Selected film series use Wikidata. TVmaze supplies episode lists and stills under CC BY-SA. If the order differs from the player, choose Enter numbers.</p>
+                <div className="provider-input-row">
+                  {credentials.some(c => c.provider === "tmdb" && !c.configured) && platform.supportsNativeFeatures &&
+                    <button type="button" className="btn" aria-expanded={showToken} onClick={() => {
+                      setShowToken(!showToken);
+                      setInputs(prev => ({ ...prev, tmdb: "" }));
+                      setTestResults({});
+                    }}>{showToken ? "Cancel" : "Use a personal TMDB token"}</button>}
+                  <button type="button" className="btn" disabled={clearingCache || !platform.supportsNativeFeatures} onClick={() => void clearCatalogCache()}>
+                    {clearingCache ? "Clearing..." : "Clear catalog cache"}
+                  </button>
+                </div>
+              </div>
               {credentials.map((cred) => {
-                if (cred.provider === "anilist" || cred.provider === "tmdb") return null;
-                const meta = PROVIDER_META[cred.provider] ?? {
-                  title: cred.provider,
-                  placeholder: "Enter your personal key",
-                  description: "",
-                  docsNote: "",
-                };
+                if (cred.provider !== "tmdb" || !platform.supportsNativeFeatures || (!cred.configured && !showToken)) return null;
+                const meta = PROVIDER_META.tmdb;
                 const busy = Boolean(busyProviders[cred.provider]);
                 const testRes = testResults[cred.provider];
 
@@ -959,12 +997,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       {cred.configured ? (
                         <span className="status-label tone-positive">
                           <span className="status-dot" aria-hidden="true" />
-                          Connected ({cred.maskedHint ?? "••••"})
+                          {cred.directCatalog ? "Connected" : "Inactive · save again to enable"} ({cred.maskedHint ?? "••••"})
                         </span>
                       ) : (
                         <span className="status-label">
                           <span className="status-dot" aria-hidden="true" />
-                          Not connected
+                          Optional
                         </span>
                       )}
                     </div>
@@ -1054,14 +1092,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     )}
 
                     <p className="caption-copy">{meta.docsNote}</p>
+                    <button type="button" className="btn btn-sm" onClick={() => {
+                      void openUrl("https://www.themoviedb.org/settings/api").catch(() => setErrorMsg("Visit www.themoviedb.org/settings/api to get a read token."));
+                    }}>Open TMDB API settings</button>
                   </div>
                 );
               })}
-              <div className="provider-row">
-                <div className="provider-row-head"><h3>Movies &amp; TV</h3><span className="status-label tone-positive">No setup needed</span></div>
-                <p>Ruvie’s catalog service supplies posters, seasons and episode details.</p>
-                {credentials.some((cred) => cred.provider === "tmdb" && cred.configured) && <button type="button" className="btn" disabled={busyProviders.tmdb || !platform.supportsNativeFeatures} onClick={() => void handleRemoveKey("tmdb")}>Remove unused TMDB key</button>}
-              </div>
               <div className="provider-row">
                 <div className="provider-row-head">
                   <h3>AniList</h3>
