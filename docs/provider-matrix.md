@@ -1,14 +1,18 @@
 # Ruvie Provider & Source Matrix (T02.2)
 
-**Last Updated:** 2026-12-06 (+08:00)
+**Last Updated:** 2026-12-15 (+08:00)
 
 ## 1. Metadata Providers (Catalog Information Only — Never Imply Streaming Rights)
 
 | Provider ID | Enabled by Default | Auth Storage | Official Endpoint(s) | Attribution & Rate-Limit Handling |
 | --- | --- | --- | --- | --- |
 | `local` | Yes (offline canonical) | None | Local SQLite (`ruvie.db`) | User-owned local entries, imports, and manual metadata. Zero network calls. |
-| `tmdb` | Optional (requires BYOK key) | OS Credential Vault (`com.ruvie.app` / `provider:tmdb`) | `https://api.themoviedb.org/3/{authentication,search/movie,search/tv,search/multi,discover/movie,discover/tv,movie/:id,tv/:id}` + images `https://image.tmdb.org/t/p/{w500,w780}` | Displays required TMDB disclaimer; enforces strict host binding (no redirects with Authorization); maps HTTP 401/403 -> `AUTH_REQUIRED`, HTTP 429 -> `RATE_LIMIT`; 15-minute non-mirroring cache. |
-| `anilist` | No (explicit user opt-in in Settings) | Optional OS Credential Vault (`provider:anilist`) | `https://graphql.anilist.co` | Read-only GraphQL search for Anime/Manga metadata only when enabled by user; never bulk-scrapes or mirrors catalog; maps HTTP 429 -> `RATE_LIMIT`. |
+| `tmdb` public mode | Default movie and TV information | None | `flickledger.com/api` | [FlickLedger](https://flickledger.com/developers) discovery, exact ID lookup and public search. Selected film series use bundled [Wikidata](https://www.wikidata.org/wiki/Wikidata:Data_access) identifiers (CC0). Preserve TMDB IDs. Artwork from `image.tmdb.org`. |
+| `tvmaze` | Episode metadata for public mode | None | `api.tvmaze.com`, `static.tvmaze.com` | [TVmaze](https://www.tvmaze.com/api) via exact IMDb or TheTVDB IDs. [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). |
+| `tmdb` direct mode | Optional movies and TV | Personal API Read Access Token in OS credential vault | `api.themoviedb.org`, `image.tmdb.org` | [TMDB](https://developer.themoviedb.org/docs/faq) with attribution. Only `api.themoviedb.org` gets the token. No redirects. |
+| `anilist` | Anime and manga | Public read-only access | `https://graphql.anilist.co` | No personal token required. |
+
+See [direct catalogs](direct-catalog.md) for cache lifetimes, rate limiting and provider differences.
 
 ## 2. Playable & Readable Content Sources (Strict Permission & Security Enforcement)
 
