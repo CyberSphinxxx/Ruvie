@@ -148,7 +148,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   playerQuickSkipSeconds: 85,
 };
 
+export type MetadataRequest =
+  | { op: "title"; kind: "movie" | "tv"; id: string; panel: "images" | "facts" | "credits" | "recommendations" }
+  | { op: "season"; id: string; season: number }
+  | { op: "search"; kind: "movie" | "tv"; query: string };
+
 export interface CredentialStatus {
+  directCatalog?: boolean;
   provider: string;
   configured: boolean;
   maskedHint: string | null;
@@ -351,6 +357,7 @@ export interface PlaybackDescriptor {
 }
 
 export interface MovieCollection {
+  source?: "wikidata" | "tmdb";
   id: number;
   name: string;
   items: MediaItem[];
@@ -725,6 +732,8 @@ export interface PlatformAdapter {
 
   // Discovery & Details
   listMoods(): Promise<MoodDefinition[]>;
+  catalogMetadata(request: MetadataRequest): Promise<unknown>;
+  clearCatalogCache(): Promise<void>;
   browseCatalog(query: CatalogQuery, provider?: string): Promise<CatalogPage>;
   searchCatalog(
     query: string,
