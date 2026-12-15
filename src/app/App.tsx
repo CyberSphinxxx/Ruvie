@@ -69,6 +69,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     setIncognito(settings.incognitoMode ?? false);
     applyTheme(settings.theme);
+    document.documentElement.dataset.ambientLight = String(settings.ambientLight);
     document.documentElement.dataset.reducedMotion = String(
       settings.reducedMotionOverride,
     );
