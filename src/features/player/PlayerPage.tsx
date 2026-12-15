@@ -65,12 +65,12 @@ import {
   DEFAULT_SUBTITLE_STYLE,
   type SubtitleCue,
   type SubtitleStyleSettings,
-  convertClientAssFallbackToVtt,
-  convertClientSrtFallbackToVtt,
   formatOffsetLabel,
   getActiveCues,
   parseVttOrSrtCues,
 } from "./subtitleEngine";
+import { SubtitleFinder } from "./SubtitleFinder";
+import { localSubtitleTarget, readSubtitleFile, type SessionTrack } from "./subtitleSources";
 
 interface PlayerPageProps {
   settings: AppSettings;
@@ -367,6 +367,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       setDescriptor(null);
       setDetails(null);
       setTracks([]);
+      setSubtitleOffsetMs(0);
       setPrimaryTrackId("");
       setSecondaryTrackId("");
       setBookmarks([]);
@@ -451,7 +452,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     for (const id of activeIds) {
       if (fetchedTrackIdsRef.current.has(id)) continue;
       const track = tracks.find((t) => t.id === id);
-      if (!track || track.isDropped) continue;
+      if (!track || track.isSessionTrack) continue;
       fetchedTrackIdsRef.current.add(id);
       fetch(track.mediaUrl)
         .then((res) => (res.ok ? res.text() : ""))
@@ -957,11 +958,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
       );
       setTracks((prev) => [
         ...updated.subtitles,
-        ...prev.filter((t) => t.isDropped),
+        ...prev.filter((t) => t.isSessionTrack),
       ]);
       if (updated.subtitles.length > 0) {
         userSelectedTrackRef.current = true;
         setPrimaryTrackId(updated.subtitles[0].id);
+        setSubtitleOffsetMs(0);
         setCaptionsEnabled(true);
       }
       showOsd("Subtitle file loaded");
@@ -970,42 +972,29 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     }
   }, [descriptor?.sourceId, platform, showOsd]);
 
-  const handleDroppedSubtitleFile = useCallback(
-    async (file: File) => {
-      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-      if (!["vtt", "srt", "ass", "ssa"].includes(ext)) {
-        showOsd("Drop a .vtt, .srt, .ass, or .ssa subtitle file");
-        return;
-      }
-      try {
-        const raw = await file.text();
-        const vttText = platform.supportsNativeFeatures
-          ? await platform.convertSubtitleText(ext, raw)
-          : ext === "ass" || ext === "ssa"
-            ? convertClientAssFallbackToVtt(raw)
-            : convertClientSrtFallbackToVtt(raw);
-        const cues = parseVttOrSrtCues(vttText);
-        const id = `dropped-${Date.now()}`;
-        setTracks((prev) => [
-          ...prev,
-          {
-            id,
-            label: `${file.name} (Dropped)`,
-            language: "und",
-            mediaUrl: "",
-            isDropped: true,
-          },
-        ]);
-        setCuesByTrack((prev) => ({ ...prev, [id]: cues }));
-        setPrimaryTrackId(id);
-        setCaptionsEnabled(true);
-        showOsd(`Loaded ${file.name}`);
-      } catch (err) {
-        showOsd(humanizeError(err).message);
-      }
-    },
-    [platform, showOsd],
-  );
+  const loadSessionTrack = (track: SessionTrack) => {
+    const { id, language, label, cues } = track;
+    userSelectedTrackRef.current = true;
+    setTracks(prev => [
+      ...prev.filter(t => t.id !== id),
+      { id, language, label, mediaUrl: "", isSessionTrack: true },
+    ]);
+    setCuesByTrack(prev => ({ ...prev, [id]: cues }));
+    setPrimaryTrackId(id);
+    setSubtitleOffsetMs(0);
+    setCaptionsEnabled(true);
+    showOsd("Subtitles on");
+  };
+
+  const handleDroppedSubtitleFile = async (file: File) => {
+    const activeSource = descriptor?.sourceId;
+    try {
+      const track = await readSubtitleFile(file);
+      if (activeSource && descriptorRef.current?.sourceId === activeSource) loadSessionTrack(track);
+    } catch {
+      showOsd("Choose a readable SRT, VTT, ASS or SSA file up to 5 MB");
+    }
+  };
 
   // Keyboard shortcuts
   const toggleMute = useCallback(() => {
@@ -1106,6 +1095,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
         toggleMute();
       } else if (e.key.toLowerCase() === "c") {
         e.preventDefault();
+        if (!primaryTrackId && !secondaryTrackId) {
+          setDrawerOpen(true);
+          return;
+        }
         const nextCaptions = !captionsEnabled;
         setCaptionsEnabled(nextCaptions);
         showOsd(nextCaptions ? "Subtitles on" : "Subtitles off");
@@ -1139,6 +1132,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     activeSkipSegment,
     subtitleOffsetMs,
     captionsEnabled,
+    primaryTrackId,
+    secondaryTrackId,
     handleCaptureScreenshot,
     showOsd,
   ]);
@@ -1343,7 +1338,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
           {dragOverSub && (
             <div className="player-drop-overlay" role="status">
               <strong>
-                Drop subtitle file (.vtt, .srt, .ass) to load immediately
+                Drop an SRT, VTT, ASS or SSA subtitle file
               </strong>
             </div>
           )}
@@ -1783,7 +1778,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                   className="player-speed-select"
                 />
 
-                {tracks.length > 0 && (
+                {primaryTrackId || secondaryTrackId ? (
                   <button
                     type="button"
                     className={`btn btn-sm${captionsEnabled ? " btn-accent" : ""}`}
@@ -1797,6 +1792,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
                       aria-hidden="true"
                     />
                     <span>Subtitles</span>
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-sm" aria-label="Add subtitles"
+                    aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
+                    <Captions size={15} strokeWidth={ICON_STROKE} aria-hidden="true" />
+                    <span>Add subtitles</span>
                   </button>
                 )}
 
@@ -1890,6 +1891,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             tracks={tracks}
             primaryTrackId={primaryTrackId}
             secondaryTrackId={secondaryTrackId}
+            activeCues={cuesByTrack[primaryTrackId || secondaryTrackId]}
             subtitleOffsetMs={subtitleOffsetMs}
             subtitleStyle={subtitleStyle}
             audioState={audioState}
@@ -1901,7 +1903,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
             showStats={showStats}
             bookmarks={bookmarks}
             currentTime={currentTime}
-            supportsNative={platform.supportsNativeFeatures}
+            subtitleFinder={
+              <SubtitleFinder key={descriptor?.sourceId + ":" + details?.item.id}
+                target={localSubtitleTarget(details, descriptor?.episodeId)}
+                duration={duration} preferredLanguage={settings.playerPreferredSubtitleLang}
+                activeId={captionsEnabled ? primaryTrackId : ""}
+                onLoad={loadSessionTrack}
+                onAttach={platform.supportsNativeFeatures ? handleLoadLocalSubtitleFile : undefined} />
+            }
             audioProcessingSupported={Boolean(descriptor?.isOffline)}
             onClose={() => {
               setDrawerOpen(false);
@@ -1916,7 +1925,6 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
               setSecondaryTrackId(id);
               setCaptionsEnabled(Boolean(primaryTrackId) || Boolean(id));
             }}
-            onAttachSubtitleFile={() => void handleLoadLocalSubtitleFile()}
             onChangeSubOffset={(ms) => setSubtitleOffsetMs(ms)}
             onChangeSubStyle={setSubtitleStyle}
             onChangeAudio={setAudioState}
