@@ -1,5 +1,6 @@
 // Adapted from Yorumi under the MIT license. See licenses/Yorumi.txt.
 import type { LNChapter, LNChapterContent } from "../types";
+import { mapLimited } from "../../../lib/mapLimited";
 import { getJson, getText } from "../transport";
 import { sourceCache } from "./detailsCache";
 import type { LocalSourceAdapter, SourceSearchResult } from "../types";
@@ -332,15 +333,15 @@ const getAnfDetails = async (rawInput: string, refresh = false, background?: () 
           });
         const totalPage = Math.min(Number(page1.totalPage) || 1, 25);
         if (totalPage > 1) {
-          const rest = await Promise.all(
-            Array.from({ length: totalPage - 1 }, (_, idx) =>
-              getJson<{ html?: string }>(
-                `${ANF_BASE_URL}/ajax-chapter-list?novelId=${encodeURIComponent(novelId)}&page=${idx + 2}`,
+          const rest = await mapLimited(
+            Array.from({ length: totalPage - 1 }, (_, idx) => idx + 2),
+            3,
+            page => getJson<{ html?: string }>(
+                `${ANF_BASE_URL}/ajax-chapter-list?novelId=${encodeURIComponent(novelId)}&page=${page}`,
                 { Referer: url },
               )
                 .then((r) => r?.html || "")
                 .catch(() => ""),
-            ),
           );
           rest.forEach((chunk) => {
             if (!chunk) return;
