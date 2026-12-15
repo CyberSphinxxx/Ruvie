@@ -1,0 +1,72 @@
+.subtitle-finder, .subtitle-timing {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  min-width: 0;
+  font: 500 13px/1.45 var(--font-sans);
+}
+.subtitle-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.subtitle-search :is(.ruvie-select, .ruvie-select-trigger) { min-width: 0; width: 100%; }
+.subtitle-search .btn, .subtitle-file { min-height: 36px; }
+.subtitle-alternatives { display: flex; flex-wrap: wrap; gap: 6px; }
+.subtitle-alternatives:empty { display: none; }
+.subtitle-note, .subtitle-file small, .subtitle-results small {
+  margin: 0;
+  color: var(--text-secondary);
+  font: 450 12px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.subtitle-note.tone-danger { color: var(--tone-danger); }
+.subtitle-file small { margin-left: auto; font-size: 11px; }
+.subtitle-finder input[hidden] { display: none; }
+.subtitle-results {
+  display: grid;
+  max-height: min(28vh, 250px);
+  overflow-y: auto;
+  gap: 3px;
+}
+.subtitle-results button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px;
+  gap: 3px 6px;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  text-align: left;
+  background: transparent;
+  font: inherit;
+  color: var(--text-primary);
+  padding: 9px;
+  cursor: pointer;
+}
+.subtitle-results button:hover { background: var(--bg-raised); }
+.subtitle-results button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.subtitle-results button:focus-visible { outline-offset: -2px; }
+.subtitle-results span, .subtitle-current strong[role="status"] {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.subtitle-results small { grid-column: 1; }
+.subtitle-results svg { grid-area: 1 / 2 / 3; color: var(--accent); }
+.subtitle-timing [role="group"] { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.subtitle-timing [role="group"] .btn { min-width: 0; font-size: 12px; padding-inline: 4px; }
+.subtitle-current {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  font: 500 13px/1.45 var(--font-sans);
+}
+.subtitle-current strong { min-width: 0; }
+.subtitle-current .btn { flex: none; }
+.subtitle-current .btn[aria-pressed="true"] { color: var(--accent); }
+.subtitle-dialogue { display: grid; gap: 10px; text-align: center; overflow-wrap: anywhere; }
+.subtitle-dialogue span { white-space: pre-line; }
+.player-sub-cue { overflow-wrap: anywhere; max-width: 100%; }
