@@ -87,7 +87,10 @@ Use a debug or smoke-enabled desktop build. Set `RUVIE_SMOKE_FIXTURES_DIR` to th
 | `providers-tv-<TMDB ID>` | All seven choices for season 1, episode 1 |
 | `providers-movie-<TMDB ID>-vidfast-Cobra` | Only the specified server. This suffix also works with TV and other configured server IDs. |
 | `providers-anime` | Zoko and HiAnime separately using the existing anime smoke selection |
+| `subtitles-movie-<ID>-<server>` | Play the movie, search SubtitleDB in the preferred language, select the first match and close the drawer. Require two distinct captions inside the visible video bounds at increasing playback positions. |
 | `recovery-movie-<ID>-<server>` | Submit a direct movie ID through the app and record the requested server, replacements and final playing server. Use `vidsrc` for an IMDb ID. |
 | `video-check` and `series-check` | Normal in-app navigation and playback with the existing smoke selections |
 
-Allow up to 15 seconds per embedded server plus startup time. Check that the report exists and read both `contentResults` and `errors`. The process can exit successfully even if playback failed. The server checks do not verify picture-in-picture, audible output, subtitle synchronization, downloads or every title.
+Allow up to 15 seconds per embedded server plus startup time. For the subtitle check, allow up to four minutes including playback recovery, lookup, download and two minutes for the first captions. For example, use `subtitles-movie-969681-vidfast-Bravo` to check *Spider-Man: Brand New Day*. The recorded times are the latest verified player samples when captions were visible. The report omits dialogue and video.
+
+Check that the report exists and read both `contentResults` and `errors`. The process can exit successfully even if playback failed. The checks do not verify picture-in-picture, audible output, subtitle synchronization with speech, offline downloads or every title.
