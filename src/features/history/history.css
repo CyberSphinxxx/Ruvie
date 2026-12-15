@@ -3,7 +3,22 @@
 .history-day { margin-top: 26px; }
 .history-day h2 { font: 600 14px/20px var(--font-sans); color: var(--text-secondary); margin: 0 0 10px; }
 .history-day ul { padding: 5px; margin: 0; border-radius: 14px; background: var(--ui-panel); list-style: none; }
+.history-day li { display: flex; align-items: center; gap: 4px; padding-right: 6px; }
+.history-day .history-remove { flex: none; color: var(--text-secondary); }
+.history-day .history-remove:is(:hover, :focus-visible) { color: var(--text-primary); background: var(--ui-hover); }
+.history-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 26px auto 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
 .history-row {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 15px;
