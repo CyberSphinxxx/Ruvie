@@ -18,6 +18,7 @@ import {
   type DownloadJob,
   type DownloadProgressEvent,
   type ImportResult,
+  type HistoryBatch,
   type ImportSummary,
   type LibraryEntry,
   type LibraryEntryWithMedia,
@@ -57,6 +58,8 @@ async function callCommand<T>(
 }
 
 export const tauriPlatformAdapter: PlatformAdapter = {
+  historyPage: (filter, before, limit) => callCommand<HistoryBatch>("history_page", { filter, before, limit }),
+  removeHistory: (kind, id, updatedAt) => callCommand<boolean>("history_remove", { kind, id, updatedAt }),
   searchNovels: (query, page) =>
     callCommand<NovelCatalogPage>("novels_search", {
       query: query ?? null,
@@ -160,6 +163,8 @@ export const tauriPlatformAdapter: PlatformAdapter = {
       mediaItemId,
       episodeId: episodeId ?? null,
     }),
+  watchedEpisodes: (mediaItemId) =>
+    callCommand<[number, number][]>("progress_watched_episodes", { mediaItemId }),
   listContinueWatching: (limit) =>
     callCommand<ContinueWatchingItem[]>("progress_list_continue_watching", {
       limit: limit ?? 20,
@@ -228,9 +233,10 @@ export const tauriPlatformAdapter: PlatformAdapter = {
       totalPages: params.totalPages,
       completed: params.completed ?? null,
     }),
-  listContinueReading: (limit) =>
+  listContinueReading: (limit, byTitle = false) =>
     callCommand<ContinueReadingItem[]>("progress_list_continue_reading", {
       limit: limit ?? 20,
+      byTitle,
     }),
   getReaderSeriesPrefs: (mediaItemId) =>
     callCommand<ReaderSeriesPrefs | null>("reader_prefs_get", { mediaItemId }),
