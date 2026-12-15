@@ -1,4 +1,5 @@
 import { EpisodeStill } from "./EpisodeStill";
+import { useWatchedEpisodes } from "./useWatchedEpisodes";
 import { seasonStills } from "./episodeStills";
 import { TitleTabs } from "./TitleTabs";
 import { PanelSkeleton } from "../../components/PanelSkeleton";
@@ -45,6 +46,7 @@ export function TitleSections({ details, sourcesPending = false }: { details: Ti
     { id: "related", label: "More like this" },
   ];
   const tmdbId = tmdb?.externalId;
+  const { isWatched } = useWatchedEpisodes(item.kind === "series" && tmdbId ? item.id : undefined);
   const cache = cachedPanels();
   const panelKey = JSON.stringify([item.kind, item.id, tmdbId, tab, tab === "episodes" ? season : "", "en-US"]);
   useEffect(() => {
@@ -144,7 +146,8 @@ export function TitleSections({ details, sourcesPending = false }: { details: Ti
         {!loading && !error && !episodes.length && <p>No episodes match this selection.</p>}
         <div key={committedSeason} className="episode-grid" inert={loading && committedSeason !== season ? true : undefined}>{episodes.map((episode) => <article className="episode-card" key={`${committedSeason}:${episode.episodeNumber}`}>
           <Link to={episodePath(episode.episodeNumber)} state={{ mediaItemId: item.id }}>
-            <EpisodeStill number={episode.episodeNumber} src={stills[episode.episodeNumber]} />
+            <EpisodeStill number={episode.episodeNumber} src={stills[episode.episodeNumber]}
+              watched={isWatched(Number(committedSeason), episode.episodeNumber)} />
             <h3>{episode.title || `Episode ${episode.episodeNumber}`}</h3>
           </Link><Link className="btn btn-icon episode-download" aria-label={`Download season ${committedSeason} episode ${episode.episodeNumber}`} to={`/stream/${encodeURIComponent(item.id)}?season=${committedSeason}&episode=${episode.episodeNumber}&download=1`}><Download size={17} /></Link>
         </article>)}</div>
