@@ -5,11 +5,15 @@ import { metadataIdentity, publicMetadata } from "../discovery/titleMetadata";
 export type EpisodeStills = Record<number, string>;
 
 export async function seasonStills(id: string, season: string): Promise<EpisodeStills> {
-  const result = await publicMetadata<{ episodes: { episode_number: number; still_path: string | null }[] }>(
-    `/tv/${id}/season/${season}?language=en-US`,
+  const result = await publicMetadata<{ episodes: { episode_number: number; still_path?: string | null; still_url?: string | null }[] }>(
+    { op: "season", id, season: Number(season) },
   );
-  return Object.fromEntries(result.episodes.filter(ep => ep.still_path)
-    .map(ep => [ep.episode_number, `https://image.tmdb.org/t/p/w500${ep.still_path}`]));
+  const stills: EpisodeStills = {};
+  for (const ep of result.episodes) {
+    if (ep.still_path) stills[ep.episode_number] = `https://image.tmdb.org/t/p/w500${ep.still_path}`;
+    else if (ep.still_url?.startsWith("https://static.tvmaze.com/uploads/images/")) stills[ep.episode_number] = ep.still_url;
+  }
+  return stills;
 }
 
 export function animeStills(node: AnimeNode): EpisodeStills {
