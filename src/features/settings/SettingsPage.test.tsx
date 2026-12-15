@@ -122,6 +122,35 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     expect(setCredential).not.toHaveBeenCalled();
   });
 
+  it('only switches to a personal TMDB token after validation and returns to keyless mode on removal', async () => {
+    const testCredential = vi.fn().mockResolvedValueOnce({valid:false,message:'Invalid token'}).mockResolvedValue({valid:true,message:'Verified'});
+    const setCredential = vi.fn().mockResolvedValue({provider:'tmdb',configured:true,directCatalog:true});
+    const removeCredential = vi.fn().mockResolvedValue({provider:'tmdb',configured:false});
+    const clearCatalogCache = vi.fn().mockResolvedValue(undefined);
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures:true,
+      testCredential, setCredential, removeCredential, clearCatalogCache });
+    renderSettings(<SettingsPage category="catalogs" settings={DEFAULT_APP_SETTINGS} onSettingsChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button',{name:'Use a personal TMDB token'}));
+    const field = screen.getByLabelText(/TMDB.*access key/i);
+    fireEvent.change(field,{target:{value:'invalid'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save key'}));
+    expect(await screen.findByText('Invalid token')).toBeVisible();
+    expect(setCredential).not.toHaveBeenCalled();
+    fireEvent.change(field,{target:{value:'new-test-token'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save key'}));
+    expect(await screen.findByText('Using TMDB')).toBeVisible();
+    expect(field).toHaveValue('');
+    expect(setCredential).toHaveBeenCalledWith('tmdb','new-test-token');
+    fireEvent.click(screen.getByRole('button',{name:/Remove.*TMDB.*key/}));
+    expect(await screen.findByRole('button',{name:'Use a personal TMDB token'})).toBeVisible();
+    expect(removeCredential).toHaveBeenCalledWith('tmdb');
+    const cleared = vi.fn();
+    window.addEventListener('ruvie:cache-cleared', cleared, {once:true});
+    fireEvent.click(screen.getByRole('button',{name:'Clear catalog cache'}));
+    await waitFor(() => expect(cleared).toHaveBeenCalledOnce());
+    expect(clearCatalogCache).toHaveBeenCalledOnce();
+  });
+
   it('skips duplicate updater subscriptions when an external updater controller is provided', async () => {
     const getUpdaterStatus = vi.fn().mockResolvedValue({
       configured: false,
