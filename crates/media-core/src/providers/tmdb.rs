@@ -1,4 +1,9 @@
+mod feeds;
+mod identifiers;
+pub use feeds::MetadataRequest;
+mod transport;
 use std::sync::Arc;
+use transport::{Service, Transport, HOUR};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +48,8 @@ struct TmdbListResponse {
 #[derive(Debug, Deserialize)]
 struct TmdbRawItem {
     id: u64,
+    #[serde(default)]
+    adult: bool,
     media_type: Option<String>,
     title: Option<String>,
     name: Option<String>,
@@ -65,6 +72,8 @@ struct TmdbGenreObj {
 #[derive(Debug, Deserialize)]
 struct TmdbDetailResponse {
     id: u64,
+    #[serde(default)]
+    adult: bool,
     title: Option<String>,
     name: Option<String>,
     original_title: Option<String>,
@@ -120,6 +129,7 @@ pub struct MovieCollection {
     pub id: u64,
     pub name: String,
     pub items: Vec<MediaItem>,
+    pub source: String,
 }
 
 #[derive(Deserialize)]
@@ -143,9 +153,8 @@ struct TmdbCollection {
 pub struct TmdbMetadataProvider {
     credentials: Arc<CredentialService>,
     db: Arc<Database>,
-    http: reqwest::Client,
-    base_url: String,
-    use_credentials: bool,
+    transport: Transport,
+    public_only: bool,
 }
 
 impl TmdbMetadataProvider {
@@ -153,12 +162,18 @@ impl TmdbMetadataProvider {
         Self {
             credentials,
             db,
-            http: build_credential_safe_http_client(),
-            base_url: option_env!("RUVIE_TMDB_PROXY_URL")
-                .unwrap_or("https://ruvie-catalog.vercel.app/3")
-                .to_string(),
-            use_credentials: false,
+            transport: Transport::default(),
+            public_only: false,
         }
+    }
+
+    // The development browser bridge must never use desktop credentials.
+    pub fn public_only(&mut self) {
+        self.public_only = true;
+    }
+
+    fn direct(&self) -> bool {
+        !self.public_only && self.credentials.direct_catalog()
     }
 
     #[cfg(test)]
@@ -167,87 +182,20 @@ impl TmdbMetadataProvider {
         db: Arc<Database>,
         base_url: String,
     ) -> Self {
-        Self {
-            credentials,
-            db,
-            http: build_credential_safe_http_client(),
-            base_url,
-            use_credentials: true,
-        }
+        let mut provider = Self::new(credentials, db);
+        provider.transport.bases[Service::Tmdb as usize] = base_url;
+        provider
     }
 
-    async fn fetch_json<T: serde::de::DeserializeOwned>(
-        &self,
-        path_and_query: &str,
-    ) -> CoreResult<T> {
-        let token = if self.use_credentials {
-            Some(
-                self.credentials
-                    .get_secret_internal("tmdb")?
-                    .ok_or_else(|| {
-                        CoreError::AuthRequired(
-                    "TMDB Read Access Token is not configured. Add your own key in Settings."
-                        .to_string(),
-                )
-                    })?,
-            )
+    async fn fetch_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> CoreResult<T> {
+        let ttl = if path.starts_with("/search/") {
+            HOUR
+        } else if path.starts_with("/discover/") || path.starts_with("/tv/") {
+            6 * HOUR
         } else {
-            None
+            24 * HOUR
         };
-
-        let cache_key = format!("tmdb:v2:{}:{}", self.base_url, path_and_query);
-        if let Ok(Some(cached)) = self.db.get_cache_entry(&cache_key) {
-            if let Ok(parsed) = serde_json::from_str::<T>(&cached) {
-                return Ok(parsed);
-            }
-        }
-
-        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path_and_query);
-        let mut request = self.http.get(&url).header("Accept", "application/json");
-        if let Some(token) = token {
-            request = request.bearer_auth(token.expose());
-        }
-        let resp = request.send().await.map_err(|_| {
-            CoreError::Offline(
-                "Unable to reach TMDB metadata API. Local catalog remains available offline."
-                    .to_string(),
-            )
-        })?;
-
-        let status = resp.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            if !self.use_credentials {
-                return Err(CoreError::SourceUnavailable(
-                    "The catalog service is temporarily unavailable. Try again later.".into(),
-                ));
-            }
-            return Err(CoreError::AuthRequired(
-                "TMDB rejected your credential (HTTP 401/403). Update your key in Settings."
-                    .to_string(),
-            ));
-        }
-        if status.as_u16() == 429 {
-            return Err(CoreError::RateLimit(
-                "TMDB API rate limit reached. Please wait a moment and retry.".to_string(),
-            ));
-        }
-        if !status.is_success() {
-            return Err(CoreError::SourceUnavailable(format!(
-                "TMDB metadata request failed with HTTP {}",
-                status.as_u16()
-            )));
-        }
-
-        let bytes = read_bounded_bytes(resp, MAX_TMDB_RESPONSE_BYTES, "TMDB response").await?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| CoreError::Internal("TMDB response was not valid UTF-8".to_string()))?;
-
-        let parsed: T = serde_json::from_str(&text)
-            .map_err(|_| CoreError::Internal("Unexpected TMDB response schema".to_string()))?;
-
-        // Short-lived cache (15 minutes) to minimize redundant requests without mirroring catalog
-        let _ = self.db.set_cache_entry(&cache_key, "tmdb", &text, 900);
-        Ok(parsed)
+        self.read(Service::Tmdb, path, ttl).await
     }
 
     pub async fn search(
@@ -262,10 +210,16 @@ impl TmdbMetadataProvider {
             ));
         }
         let q = query.trim();
-        if q.is_empty() {
+        if q.is_empty() || q.chars().count() > 300 {
             return Err(CoreError::InvalidInput(
-                "Search query cannot be empty".to_string(),
+                "Enter a search of 1 to 300 characters".to_string(),
             ));
+        }
+        if let Some(result) = self.search_identifier(q, kind, page).await? {
+            return Ok(result);
+        }
+        if !self.direct() {
+            return self.feed_search(q, kind, page.max(1)).await;
         }
         let encoded: String = url::form_urlencoded::byte_serialize(q.as_bytes()).collect();
         let endpoint = match kind {
@@ -311,13 +265,11 @@ impl TmdbMetadataProvider {
                     }
                 }
             };
-            if let Some(item) = self.normalize_and_upsert(r, inferred_kind)? {
-                items.push(item);
-            }
+            items.extend(Self::normalize(r, inferred_kind));
         }
 
         Ok(CatalogPage {
-            items,
+            items: self.db.upsert_media_items(&items)?,
             page: raw.page.max(1),
             total_pages: raw.total_pages.clamp(1, 500),
             total_results: raw.total_results,
@@ -341,6 +293,9 @@ impl TmdbMetadataProvider {
             return Err(CoreError::InvalidInput(
                 "TMDB does not support manga metadata".to_string(),
             ));
+        }
+        if !self.direct() {
+            return self.feed_browse(kind, mood, genre, page.max(1)).await;
         }
         let is_movie = kind == MediaKind::Movie;
         let path_prefix = if is_movie {
@@ -368,13 +323,11 @@ impl TmdbMetadataProvider {
                     continue;
                 }
             }
-            if let Some(item) = self.normalize_and_upsert(r, kind)? {
-                items.push(item);
-            }
+            items.extend(Self::normalize(r, kind));
         }
 
         Ok(CatalogPage {
-            items,
+            items: self.db.upsert_media_items(&items)?,
             page: raw.page.max(1),
             total_pages: raw.total_pages.clamp(1, 500),
             total_results: raw.total_results,
@@ -393,6 +346,9 @@ impl TmdbMetadataProvider {
             || !(0..=999).contains(&season)
         {
             return Err(CoreError::InvalidInput("Invalid series or season.".into()));
+        }
+        if !self.direct() {
+            return self.feed_season(tmdb_id, season).await.map(|v| v.0);
         }
         let show_path = format!("/tv/{tmdb_id}?language=en-US");
         let season_path = format!("/tv/{tmdb_id}/season/{season}?language=en-US");
@@ -423,6 +379,9 @@ impl TmdbMetadataProvider {
                 "Invalid TMDB movie identifier".into(),
             ));
         }
+        if !self.direct() {
+            return self.feed_collection(tmdb_id).await;
+        }
         let movie: MovieCollectionLookup = self
             .fetch_json(&format!("/movie/{tmdb_id}?language=en-US"))
             .await?;
@@ -448,14 +407,13 @@ impl TmdbMetadataProvider {
             if !seen.insert(part.id) {
                 continue;
             }
-            if let Some(item) = self.normalize_and_upsert(part, MediaKind::Movie)? {
-                items.push(item);
-            }
+            items.extend(Self::normalize(part, MediaKind::Movie));
         }
         Ok(Some(MovieCollection {
             id: raw.id,
             name: raw.name,
-            items,
+            items: self.db.upsert_media_items(&items)?,
+            source: "tmdb".into(),
         }))
     }
 
@@ -471,10 +429,18 @@ impl TmdbMetadataProvider {
                 "Invalid TMDB media identifier".to_string(),
             ));
         }
+        if !self.direct() {
+            return self.feed_details(clean_id, kind).await;
+        }
         let api_ns = tmdb_api_namespace(kind);
         let ext_ns = tmdb_external_namespace(kind);
         let endpoint = format!("/{}/{}?language=en-US", api_ns, clean_id);
         let raw: TmdbDetailResponse = self.fetch_json(&endpoint).await?;
+        if raw.adult || raw.id.to_string() != clean_id {
+            return Err(CoreError::SourceUnavailable(
+                "No matching catalog title.".into(),
+            ));
+        }
         let title = non_empty(raw.title)
             .or_else(|| non_empty(raw.name))
             .unwrap_or_else(|| format!("TMDB #{}", raw.id));
@@ -499,14 +465,8 @@ impl TmdbMetadataProvider {
         self.db.upsert_media_item(&new_item)
     }
 
-    fn normalize_and_upsert(
-        &self,
-        raw: TmdbRawItem,
-        kind: MediaKind,
-    ) -> CoreResult<Option<MediaItem>> {
-        let Some(title) = non_empty(raw.title).or_else(|| non_empty(raw.name)) else {
-            return Ok(None);
-        };
+    fn normalize(raw: TmdbRawItem, kind: MediaKind) -> Option<NewMediaItem> {
+        let title = non_empty(raw.title).or_else(|| non_empty(raw.name))?;
         let is_movie = kind == MediaKind::Movie;
         let ext_ns = tmdb_external_namespace(kind);
         let year = raw
@@ -526,7 +486,7 @@ impl TmdbMetadataProvider {
             .map(|s| s.to_string())
             .collect();
 
-        let item = self.db.upsert_media_item(&NewMediaItem {
+        Some(NewMediaItem {
             kind,
             title,
             original_title: non_empty(raw.original_title).or_else(|| non_empty(raw.original_name)),
@@ -538,8 +498,7 @@ impl TmdbMetadataProvider {
             genres,
             origin: MediaOrigin::Tmdb,
             external_ref: Some(("tmdb".to_string(), ext_ns.to_string(), raw.id.to_string())),
-        })?;
-        Ok(Some(item))
+        })
     }
 }
 
@@ -673,7 +632,10 @@ fn lookup_tmdb_genre_id(name: &str, is_movie: bool) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod api_tests {
     use super::*;
     use crate::credentials::MemoryTestVault;
     use crate::error::ErrorCode;
@@ -681,7 +643,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    async fn application_catalog_needs_no_user_key_and_never_forwards_one_to_the_proxy() {
+    async fn public_catalog_needs_no_user_key_and_never_receives_authorization() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -691,7 +653,7 @@ mod tests {
             assert!(!String::from_utf8_lossy(&buffer[..n])
                 .to_lowercase()
                 .contains("authorization:"));
-            let body = r#"{"page":1,"total_pages":1,"total_results":1,"results":[{"id":771,"title":"Public Movie","genre_ids":[]}]}"#;
+            let body = r#"{"results":[{"id":771,"mediaType":"movie","title":"Public Movie","genres":[]}]}"#;
             socket
                 .write_all(
                     format!(
@@ -710,7 +672,7 @@ mod tests {
             db.clone(),
         ));
         let mut provider = TmdbMetadataProvider::new(credentials, db);
-        provider.base_url = endpoint;
+        provider.transport.bases[Service::Feed as usize] = endpoint;
         let page = provider
             .search("Public", Some(MediaKind::Movie), 1)
             .await
@@ -892,6 +854,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(err_rl.code(), ErrorCode::RateLimit);
 
+        // A separate client can exercise the auth path without waiting for the 429 pause.
+        let provider = TmdbMetadataProvider::with_base_url(
+            provider.credentials.clone(),
+            provider.db.clone(),
+            format!("http://{addr}"),
+        );
         let err_auth = provider
             .search("InvalidKeyTrigger", Some(MediaKind::Movie), 1)
             .await
