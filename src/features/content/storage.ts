@@ -1,14 +1,25 @@
 // Durable per-chapter storage, shared by the desktop WebView and browser preview.
 // Downloads commit only after all page blobs have been verified.
 import { resources } from "../../lib/resources";
-import { getPlatform } from "../../platform";
+import { getPlatform, type HistoryCursor } from "../../platform";
+import { historyRows, removeHistoryRow } from "../../platform/historyIndex";
+import { MANGA_LIBRARY_PREFIX, migrateReadingHistory, type ReadingHistoryRow } from "./readingHistory";
 
 let opening: Promise<IDBDatabase> | undefined;
 function open() {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("ruvie-content", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("entries");
-    request.onsuccess = () => resolve(request.result);
+    const request = indexedDB.open("ruvie-content", 2);
+    request.onupgradeneeded = event => {
+      const db = request.result;
+      if (!event.oldVersion) db.createObjectStore("entries");
+      const history = db.createObjectStore("history", { keyPath: "key" });
+      history.createIndex("recent", ["updatedAt", "key"]);
+      if (event.oldVersion === 1) migrateReadingHistory(request.transaction!.objectStore("entries"), history);
+    };
+    request.onsuccess = () => {
+      request.result.onversionchange = () => { request.result.close(); opening = undefined; };
+      resolve(request.result);
+    };
     request.onerror = () => {
       opening = undefined;
       reject(new Error("Offline storage could not be opened."));
@@ -50,11 +61,17 @@ function notifyChange(key: string) {
     window.dispatchEvent(new Event("ruvie:reading-changed"));
   }
 }
-export async function contentPut<T>(key: string, value: T) {
+export async function contentPut<T>(key: string, value: T, history?: ReadingHistoryRow) {
   const db = await open();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("entries", "readwrite");
+    const tx = db.transaction(history ? ["entries", "history"] : "entries", "readwrite");
     tx.objectStore("entries").put(value, key);
+    if (history) {
+      tx.objectStore("history").put(history);
+      if ("manga" in history) {
+        tx.objectStore("entries").put(history.manga, MANGA_LIBRARY_PREFIX + history.manga.progress.mediaItemId);
+      }
+    }
     tx.oncomplete = () => resolve();
     tx.onabort = () =>
       reject(
@@ -65,6 +82,14 @@ export async function contentPut<T>(key: string, value: T) {
   });
   notifyChange(key);
 }
+export async function readingHistoryPage(before: HistoryCursor | undefined, limit: number) {
+  return historyRows<ReadingHistoryRow>(await open(), before, limit);
+}
+
+export async function removeReadingHistory(cursor: HistoryCursor) {
+  return removeHistoryRow(await open(), cursor);
+}
+
 export async function contentDelete(key: string) {
   const db = await open();
   await new Promise<void>((resolve, reject) => {
@@ -78,6 +103,7 @@ export async function contentDelete(key: string) {
 }
 export interface OfflineChapter {
   key: string;
+  coverUrl?: string | null;
   sourceChapterId?: string;
   title: string;
   chapter: string;
@@ -100,6 +126,7 @@ export async function listOfflineChapters(): Promise<OfflineChapter[]> {
         return;
       }
       const { meta, details } = row.value;
+      meta.coverUrl = meta.coverUrl || details?.coverImage || details?.cover || null;
       if (meta.kind === "novel") {
         const index = Number(meta.key.slice(meta.key.lastIndexOf(":") + 1));
         meta.sourceChapterId = details?.chapters?.[index]?.id;
