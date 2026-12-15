@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import html from "../../index.html?raw";
+import config from "../../src-tauri/tauri.conf.json";
+import { getThemeDefinition } from "../styles/themes";
 import { beginLaunch, holdLaunch, homeReady, launching } from "./launch";
 
 beforeEach(() => {
@@ -13,6 +16,19 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+});
+
+it("matches the native window and page to the default canvas before external styles load", () => {
+  const canvas = getThemeDefinition(null).palette.canvas;
+  expect(config.app.windows.find(window => window.label === "main")).toHaveProperty("backgroundColor", canvas);
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const styles = Array.from(page.head.querySelectorAll("style"));
+  document.head.append(...styles);
+  try {
+    expect(document.documentElement).toHaveStyle({ backgroundColor: canvas });
+  } finally {
+    styles.forEach(style => style.remove());
+  }
 });
 
 it("reveals Home after the selected images commit without a minimum wait", async () => {
