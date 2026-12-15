@@ -97,6 +97,20 @@ describe('SettingsPage Credentials & Visual Theme Gallery (T02.1 / R18–R19)', 
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove unused AniList key' })).not.toBeInTheDocument());
   });
 
+  it('starts with ambient light on and saves the appearance switch in both directions', async () => {
+    const updateSettings = vi.fn(async settings => settings);
+    const onSettingsChanged = vi.fn();
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, updateSettings });
+    renderSettings(<SettingsPage category="appearance" settings={DEFAULT_APP_SETTINGS} onSettingsChanged={onSettingsChanged} />);
+    const light = screen.getByRole('switch', { name: 'Ambient light' });
+    expect(light).toBeChecked();
+    for (const ambientLight of [false, true]) {
+      fireEvent.click(light);
+      await waitFor(() => expect(onSettingsChanged).toHaveBeenLastCalledWith({ ...DEFAULT_APP_SETTINGS, ambientLight }));
+      expect(updateSettings).toHaveBeenLastCalledWith({ ...DEFAULT_APP_SETTINGS, ambientLight });
+    }
+  });
+
   it('works without key entry and keeps theme preferences working', async () => {
     const updateSettings = vi.fn().mockImplementation(async (settings) => settings);
     const setCredential = vi.fn();
