@@ -12,6 +12,7 @@ export interface FollowedTitle {
   path: string;
   known: string[];
   lastChecked: number;
+  lastEpisodeCheck?: number;
   error?: string;
   originalTitle?: string;
   anilistId?: number;
@@ -78,15 +79,39 @@ export async function checkFollowing(force = false) {
   await loadFollowing();
   if (checking || isIncognito() || !navigator.onLine) return;
   checking = true;
+  let changed = false;
   try {
-    for (const snapshot of [...state.titles]
+    const now = Date.now();
+    const due = state.titles
+      .filter(t => force || now - t.lastChecked >= 15 * 60 * 1000)
       .sort((a, b) => a.lastChecked - b.lastChecked)
-      .slice(0, 20)) {
-      if (!force && Date.now() - snapshot.lastChecked < 15 * 60 * 1000)
-        continue;
-      if (isIncognito()) break;
+      .slice(0, 20);
+    // One bounded request. GraphQL can reorder or omit IDs.
+    const ids = [...new Set(due.flatMap(t => t.kind === "anime" && t.anilistId ? [t.anilistId] : []))].sort((a, b) => a - b);
+    const airing = ids.length ? await animeQuery("airing", 1, ids).catch(() => null) : null;
+    for (const snapshot of due) {
+      if (isIncognito() || !navigator.onLine) break;
+      if (!state.titles.includes(snapshot)) continue;
       try {
-        let nextAiring: FollowedTitle["nextAiring"];
+        const root = snapshot.kind === "anime" && snapshot.anilistId
+          ? airing?.data.Page.media.find(node => node.id === snapshot.anilistId && node.type === "ANIME")
+          : undefined;
+        const upcoming = root?.nextAiringEpisode;
+        const count = upcoming ? Math.max(0, upcoming.episode - 1)
+          : root?.status === "FINISHED" ? (root.episodes ?? 0) : 0;
+        // Recheck the episode source hourly even when the schedule looks complete,
+        // so specials and corrections can still be found. Manual refresh always checks.
+        if (!force && !snapshot.error && count > 0 && count <= 9999 &&
+          (!upcoming || upcoming.airingAt * 1000 > now) &&
+          now - (snapshot.lastEpisodeCheck ?? 0) < 60 * 60 * 1000) {
+          const known = new Set(snapshot.known);
+          if (known.size >= count && Array.from({ length: count }, (_, i) => String(i + 1)).every(id => known.has(id))) {
+            snapshot.nextAiring = upcoming;
+            snapshot.lastChecked = now;
+            changed = true;
+            continue;
+          }
+        }
         let units =
           snapshot.kind === "anime"
             ? (
@@ -103,31 +128,22 @@ export async function checkFollowing(force = false) {
                     .chapters,
                 ].reverse()
               : (await novelBinSource.getDetails(snapshot.sourceId)).chapters;
-        if (snapshot.kind === "anime" && snapshot.anilistId) {
-          const root = (await animeQuery("airing", 1, [snapshot.anilistId]))
-            .data.Page.media[0];
-          nextAiring = root?.nextAiringEpisode;
-          const count = root?.nextAiringEpisode
-            ? Math.max(0, root.nextAiringEpisode.episode - 1)
-            : root?.status === "FINISHED"
-              ? (root.episodes ?? 0)
-              : 0;
-          if (count > units.length)
-            units = Array.from({ length: Math.min(count, 9999) }, (_, i) => ({
-              id: String(i + 1),
-              title: `Episode ${i + 1}`,
-            }));
-        }
+        const foundEpisodes = snapshot.kind === "anime" && units.length > 0;
+        if (count > units.length)
+          units = Array.from({ length: Math.min(count, 9999) }, (_, i) => ({
+            id: String(i + 1),
+            title: `Episode ${i + 1}`,
+          }));
         if (!units.length)
           throw new Error("The source returned no chapters or episodes.");
         const current = state.titles.find((t) => t.id === snapshot.id);
-        if (!current || isIncognito()) continue;
+        if (current !== snapshot || isIncognito()) continue;
         const added = addedUnits(
           current.known,
           units.map((u) => u.id),
         );
         if (added.length) {
-          const last = units.filter((u) => added.includes(u.id)).at(-1)!;
+          const last = units.find(u => u.id === added.at(-1))!;
           const notice: TitleNotice = {
             id: `${current.id}:${last.id}`,
             followId: current.id,
@@ -143,20 +159,26 @@ export async function checkFollowing(force = false) {
         current.known = [
           ...new Set([...current.known, ...units.map((u) => u.id)]),
         ];
-        current.nextAiring = nextAiring;
+        if (root) current.nextAiring = upcoming;
+        if (foundEpisodes) current.lastEpisodeCheck = Date.now();
         current.error = undefined;
         current.lastChecked = Date.now();
-        await save();
+        changed = true;
+        if (added.length) {
+          await save();
+          changed = false;
+        }
       } catch {
         const current = state.titles.find((t) => t.id === snapshot.id);
-        if (current && !isIncognito()) {
+        if (current === snapshot && !isIncognito()) {
           current.error =
             "Could not check this source. Existing updates are preserved.";
           current.lastChecked = Date.now();
-          await save();
+          changed = true;
         }
       }
     }
+    if (changed && !isIncognito()) await save();
   } finally {
     checking = false;
   }
