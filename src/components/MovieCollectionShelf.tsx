@@ -31,7 +31,7 @@ function Collection({ tmdbId, currentId }: { tmdbId: string; currentId: string }
         <div>
           <p className="eyebrow">PART OF THE COLLECTION</p>
           <h2>{collection.name}</h2>
-          <p className="muted-copy">{collection.items.length} films in release order</p>
+          <p className="muted-copy">{collection.items.length} {collection.source === "wikidata" ? "films found in this series · Wikidata" : "films in release order"}</p>
         </div>
       </div>
       <MediaRail label={collection.name}>
