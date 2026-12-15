@@ -480,7 +480,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             </div>
           )}
 
-          {catalog.attribution && provider !== "tmdb" && (
+          {isSearchPage && catalog.attribution && provider !== "tmdb" && (
             <p className="attribution-footer">{catalog.attribution}</p>
           )}
         </>
