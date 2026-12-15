@@ -1150,7 +1150,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
     return (
       <section className="player-layout watch-screen" aria-busy="true">
         <div className="player-main">
-          <WatchHeading title={item?.title ?? "Now playing"} status="Opening video…"
+          <WatchHeading item={item} title={item?.title ?? "Now playing"} status="Opening video…"
             backTo={item ? `/details/${encodeURIComponent(item.id)}` : "/"} />
           <div className="player-stage stream-stage">
             {poster && <img className="watch-start-art" decoding="async" src={poster} alt="" />}
@@ -1240,7 +1240,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({ settings }) => {
   return (
     <section className="player-layout watch-screen">
       <div className="player-main">
-        <WatchHeading title={details?.item.title ?? "Now playing"} backTo={details ? `/details/${encodeURIComponent(details.item.id)}` : "/"}
+        <WatchHeading item={details?.item} title={details?.item.title ?? "Now playing"} backTo={details ? `/details/${encodeURIComponent(details.item.id)}` : "/"}
           subtitle={descriptor ? `${descriptor.isOffline ? "Saved on this device" : "Online stream"} · ${friendlyStreamFormat(descriptor.mimeType)}` : "Preparing video"}
           status={loading ? "Loading video…" : error ? "Playback unavailable" : isPlaying ? "Playing" : "Paused"} playing={isPlaying}>
           <div className="header-actions">
