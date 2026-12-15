@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { ICON_STROKE } from '../../components/Icons';
 import { Select } from '../../components/Select';
@@ -145,6 +145,11 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
 }) => {
   const [tab, setTab] = useState<'subtitles' | 'audio' | 'picture' | 'tools'>('subtitles');
   const [bmLabel, setBmLabel] = useState('');
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (open) closeButton.current?.focus({ preventScroll: true });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,6 +187,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
         <button
           type="button"
           className="btn btn-ghost btn-icon"
+          ref={closeButton}
           aria-label="Close playback studio"
           onClick={onClose}
         >
@@ -193,6 +199,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
         <button
           type="button"
           className={`underline-tab${tab === 'subtitles' ? ' active' : ''}`}
+          aria-pressed={tab === 'subtitles'}
           onClick={() => setTab('subtitles')}
         >
           Subtitles
@@ -200,6 +207,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
         <button
           type="button"
           className={`underline-tab${tab === 'audio' ? ' active' : ''}`}
+          aria-pressed={tab === 'audio'}
           onClick={() => setTab('audio')}
         >
           Audio
@@ -207,6 +215,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
         <button
           type="button"
           className={`underline-tab${tab === 'picture' ? ' active' : ''}`}
+          aria-pressed={tab === 'picture'}
           onClick={() => setTab('picture')}
         >
           Picture
@@ -214,6 +223,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
         <button
           type="button"
           className={`underline-tab${tab === 'tools' ? ' active' : ''}`}
+          aria-pressed={tab === 'tools'}
           onClick={() => setTab('tools')}
         >
           Tools

@@ -1,0 +1,700 @@
+/* Title and actions stay outside the video's hit area. */
+.watch-screen {
+  width: 100%;
+  max-width: 1440px;
+  min-width: 0;
+  margin-inline: auto;
+  --watch-height: max(200px, calc(100dvh - var(--desktop-header) - 202px));
+}
+.watch-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.watch-back {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.watch-back:hover {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.watch-title {
+  flex: 1;
+  min-width: 0;
+}
+.watch-title h1 {
+  margin: 0;
+  color: var(--text-primary);
+  font: 680 clamp(20px, 2vw, 28px) / 1.2 var(--font-display);
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.watch-meta,
+.watch-status,
+.watch-actions {
+  display: flex;
+  align-items: center;
+}
+.watch-meta {
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font: 450 12px/1.5 var(--font-sans);
+}
+.watch-status {
+  gap: 7px;
+}
+.watch-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.watch-status[data-playing="true"] .watch-status-dot {
+  background: var(--accent);
+}
+.watch-actions {
+  position: relative;
+  gap: 8px;
+}
+.watch-actions:empty,
+.watch-actions:has(> .header-actions:empty:only-child) {
+  display: none;
+}
+.watch-actions .btn {
+  font-size: 13px;
+}
+.watch-screen .stream-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  max-height: var(--watch-height);
+  min-height: 0;
+  margin: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--bg-stage);
+  overflow: hidden;
+}
+.watch-screen .stream-stage :is(iframe, video) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  object-fit: contain;
+}
+.watch-screen [data-window-full="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: black;
+}
+.player-stage[data-window-full="true"] .player-video {
+  height: 100%;
+  max-height: none;
+}
+.watch-screen .stream-stage:fullscreen {
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  background: black;
+}
+.stream-stage > .watch-fullscreen {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-popover);
+  box-shadow: var(--shadow-float);
+  opacity: 0.35;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+  transition: opacity var(--dur-fast);
+}
+.stream-stage > .watch-fullscreen:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+.watch-start-art, .stream-placeholder-art {
+  transform: translateZ(0);
+}
+.anime-stage:has(.watch-stage-message) video {
+  visibility: hidden;
+}
+.watch-start-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.watch-stage-message .watch-start-art {
+  z-index: -1;
+  opacity: 0.38;
+}
+.watch-stage-message {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+  color: var(--hero-ink);
+  background: var(--bg-stage);
+}
+.watch-stage-message > span {
+  font: 550 18px/1.4 var(--font-sans);
+}
+.watch-stage-message > p {
+  max-width: 38ch;
+  margin: 0;
+  color: var(--hero-muted);
+  font: 400 13px/1.6 var(--font-sans);
+}
+.watch-toolbar {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+.watch-screen .stream-controls,
+.watch-primary-controls {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.watch-screen .stream-field {
+  font-size: 12px;
+  line-height: 1.4;
+  gap: 6px;
+}
+.watch-screen .stream-server-field {
+  flex: 0 1 220px;
+  margin-inline-start: 0;
+}
+.watch-screen .stream-season-field {
+  flex: 0 1 140px;
+}
+.watch-screen .stream-episode-field {
+  flex: 1 1 220px;
+}
+.watch-screen .stream-controls .ruvie-select-trigger,
+.watch-screen .stream-field input,
+.watch-toolbar .btn {
+  min-height: 40px;
+  height: 40px;
+  font-size: 13px;
+}
+.watch-screen .stream-field input {
+  width: 100%;
+}
+.watch-screen .stream-episode-navigation .btn {
+  min-width: 36px;
+  padding: 8px;
+}
+.watch-screen .stream-controls-hint {
+  font-size: 12px;
+  margin: 0;
+}
+.watch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.watch-field > span {
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--text-secondary);
+}
+.watch-source {
+  flex: 0 1 220px;
+}
+.watch-field .ruvie-select,
+.watch-field .ruvie-select-trigger {
+  width: 100%;
+  min-width: 0;
+}
+.watch-field .ruvie-select-trigger {
+  min-height: 40px;
+  height: 40px;
+  font-size: 13px;
+}
+.watch-primary-controls .anime-episode-picker {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+  margin: 0;
+}
+.watch-primary-controls .anime-episode-picker label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.watch-primary-controls .anime-episode-picker input {
+  width: 70px;
+  min-height: 36px;
+  height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--r-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: 400 13px var(--font-sans);
+}
+.watch-episode-actions {
+  display: flex;
+  gap: 6px;
+  align-self: end;
+}
+
+.watch-options-trigger[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.watch-options-trigger[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.watch-options-panel {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  width: min(332px, calc(100vw - 108px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  background: var(--bg-popover);
+  color: var(--text-primary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-float);
+}
+.watch-options-heading {
+  font: 650 15px/1.4 var(--font-sans);
+  margin: 4px 8px 12px;
+}
+.watch-option-fields {
+  display: grid;
+  gap: 12px;
+  padding: 0 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 6px;
+}
+.watch-screen .watch-secondary-actions,
+.watch-screen .stream-recovery {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+.watch-options-panel .btn {
+  justify-content: flex-start;
+  gap: 12px;
+  font-weight: 500;
+  min-height: 40px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 8px;
+  white-space: normal;
+  text-align: left;
+}
+.watch-options-panel .btn:hover:not(:disabled) {
+  background: var(--bg-raised);
+}
+.watch-options-panel .btn svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.watch-provider-note {
+  padding: 12px 8px 2px;
+  border-top: 1px solid var(--border-hairline);
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.watch-screen > .notice-bar {
+  margin-block: 12px;
+  font-size: 13px;
+}
+.watch-context {
+  margin-top: 24px;
+}
+.watch-context > summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: 500 13px/1.5 var(--font-sans);
+  padding-block: 8px;
+}
+.watch-context > .anime-seasons {
+  margin-top: 12px;
+}
+.persistent-playback.is-mini .watch-heading {
+  display: none;
+}
+.persistent-playback.is-mini .watch-screen {
+  border: 0;
+  max-width: none;
+}
+.persistent-playback.is-mini .watch-screen .stream-stage {
+  border: 0;
+  border-radius: var(--r-md);
+}
+
+/* Local playback */
+.player-main {
+  min-width: 0;
+}
+.player-layout.watch-screen {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.player-layout .player-episode-rail {
+  min-width: 0;
+  padding: 14px 18px;
+}
+.player-main .player-stage {
+  container-type: inline-size;
+}
+.player-picture {
+  position: relative;
+  overflow: hidden;
+}
+.player-stage:is(:fullscreen, [data-window-full="true"]) .player-picture,
+.is-mini .player-picture {
+  height: 100%;
+}
+.player-stage:not(:fullscreen, [data-window-full="true"]) .player-video {
+  max-height: max(220px, calc(100dvh - var(--desktop-header) - 158px));
+}
+.player-overlay-top,
+.player-stats-card {
+  pointer-events: none;
+}
+.player-stage .player-controls {
+  gap: 4px;
+  padding: 32px 16px 14px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 72%) 58%, rgb(0 0 0 / 90%));
+}
+.player-stage.is-idle:has(:focus-visible, [aria-expanded="true"]) .player-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+.player-stage.is-idle:has(:focus-visible, [aria-expanded="true"]) {
+  cursor: auto;
+}
+.player-controls .player-seek {
+  height: 18px;
+  margin: 0;
+}
+.player-controls .player-seek-wrap {
+  padding: 0;
+}
+/* Keep native range input semantics without the first-use platform widget paint. */
+@supports selector(input::-webkit-slider-thumb) {
+  .player-controls input[type="range"] {
+    appearance: none;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .player-controls input[type="range"]::-webkit-slider-runnable-track {
+    height: 5px;
+    background: linear-gradient(var(--accent), var(--accent)) left / var(--filled) 100% no-repeat, rgb(255 255 255 / 40%);
+    border-radius: 5px;
+  }
+  .player-controls input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    margin-top: -5px;
+    background: var(--accent);
+    border-radius: 50%;
+  }
+}
+.player-transport,
+.player-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.player-controls .player-controls-row {
+  gap: 6px;
+}
+.player-tools {
+  margin-inline-start: auto;
+}
+.player-controls .btn {
+  padding: 6px 8px;
+  gap: 4px;
+  min-height: 38px;
+}
+.player-controls .btn-icon {
+  width: 38px;
+  min-width: 38px;
+}
+.player-controls .btn-primary {
+  border-radius: 50%;
+  margin-right: 4px;
+}
+.player-controls .btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.player-tools .player-speed-select {
+  min-width: 0;
+  width: 80px;
+}
+.player-tools .player-speed-select .ruvie-select-trigger {
+  min-height: 36px;
+}
+.player-volume {
+  width: clamp(50px, 9cqw, 96px);
+  accent-color: var(--accent);
+  margin: 0 6px 0 0;
+}
+.player-controls .player-time {
+  white-space: nowrap;
+  color: var(--hero-ink);
+}
+.player-shortcut-guide {
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.player-shortcut-guide summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 6px;
+}
+.player-drawer .reader-drawer-body {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.watch-screen .underline-tabs {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.watch-screen .underline-tab {
+  color: var(--text-secondary);
+  font: 550 13px/1.4 var(--font-sans);
+  cursor: pointer;
+  padding: 9px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+.watch-screen .underline-tab:hover {
+  background: var(--accent-soft);
+}
+.watch-screen .underline-tab.active {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.player-drawer .underline-tab {
+  flex: 1;
+}
+.player-drawer .reader-drawer-head {
+  align-items: center;
+  border: 0;
+  padding-bottom: 0;
+  margin-bottom: 4px;
+}
+.player-drawer .reader-drawer-row,
+.player-drawer .input-with-btn {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.player-drawer .reader-drawer-row .form-field {
+  min-width: min(130px, 100%);
+}
+.player-drawer .input-with-btn input {
+  flex: 1 1 145px;
+  min-width: 0;
+}
+.player-drawer .reader-drawer-body > * {
+  flex-shrink: 0;
+}
+.player-drawer .btn {
+  white-space: normal;
+}
+.player-drawer .reader-drawer-block {
+  background: var(--bg-canvas);
+}
+.player-drawer .eq-grid {
+  grid-template-columns: repeat(auto-fit, minmax(50px, 1fr));
+}
+.player-drawer .form-field .ruvie-select {
+  min-width: 0;
+}
+@container (max-width: 940px) {
+  .player-controls .player-tools .btn[aria-pressed] span {
+    display: none;
+  }
+  .player-controls .player-transport,
+  .player-controls .player-tools {
+    gap: 2px;
+  }
+}
+@container (max-width: 780px) {
+  .player-controls .player-tools {
+    margin: 0;
+  }
+  .player-stage:not(:fullscreen, [data-window-full="true"]) .player-controls:not([hidden]) {
+    position: static;
+    background: #090a0d;
+    padding: 8px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .player-stage:not(:fullscreen, [data-window-full="true"])
+    .player-picture
+    :is(.player-skip-btn, .player-upnext-card) {
+    bottom: 12px;
+    right: 12px;
+    max-width: calc(100% - 24px);
+  }
+  .player-stage .player-controls-row {
+    justify-content: center;
+  }
+  .player-stage .player-tools,
+  .player-stage .player-transport {
+    justify-content: center;
+  }
+  .player-stage .player-drawer {
+    padding: 12px;
+    inset: 4px 4px 4px auto;
+    max-width: calc(100% - 8px);
+  }
+}
+@container (max-width: 390px) {
+  .player-drawer .underline-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .player-drawer .underline-tab {
+    padding: 6px 2px;
+  }
+  .player-drawer .reader-drawer-block {
+    padding: 8px;
+  }
+  .player-tools .player-speed-select {
+    width: 70px;
+  }
+}
+@media (max-width: 760px) {
+  .watch-heading {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .watch-options-trigger svg:last-child {
+    display: none;
+  }
+  .watch-screen .stream-controls,
+  .watch-primary-controls {
+    flex-basis: 100%;
+  }
+  .watch-source,
+  .watch-screen .stream-server-field {
+    flex: 1 1 160px;
+  }
+}
+@media (max-width: 540px) {
+  .watch-heading {
+    flex-wrap: wrap;
+  }
+  .watch-title {
+    flex-basis: calc(100% - 54px);
+  }
+  .watch-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  .watch-options-panel {
+    width: 100%;
+  }
+  .watch-actions .watch-options-trigger {
+    width: auto;
+    padding-inline: 8px;
+  }
+  .watch-heading .header-actions {
+    flex-wrap: wrap;
+  }
+  .watch-screen .stream-controls .ruvie-select-trigger,
+  .watch-screen .stream-field input,
+  .watch-field .ruvie-select-trigger,
+  .watch-primary-controls .anime-episode-picker input {
+    font-size: 16px;
+  }
+  .watch-screen .stream-episode-field,
+  .watch-screen .stream-season-field {
+    flex-basis: 100%;
+  }
+  .watch-episode-actions {
+    flex-wrap: wrap;
+  }
+  .watch-screen .stream-placeholder {
+    min-height: 200px;
+    gap: 8px;
+    padding: 14px;
+  }
+  .watch-screen .stream-placeholder h2 {
+    font-size: 20px;
+  }
+  .watch-screen .stream-placeholder-play {
+    height: 40px;
+    width: 40px;
+    margin: 0;
+  }
+  .watch-stage-message {
+    padding: 12px;
+  }
+}

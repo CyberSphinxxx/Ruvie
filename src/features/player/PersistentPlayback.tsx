@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState } from "react";
+import { PlaybackPresentation } from "./PlaybackPresentation";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
   Link,
   Route,
@@ -13,6 +14,13 @@ import { PlayerPage } from "./PlayerPage";
 import { AnimePlayer } from "../content/AnimePlayer";
 export function PersistentPlayback({ settings }: { settings: AppSettings }) {
   const location = useLocation();
+  const [nativePip, setNativePip] = useState(Boolean(document.pictureInPictureElement));
+  useEffect(() => {
+    const sync = () => setNativePip(Boolean(document.pictureInPictureElement));
+    document.addEventListener("enterpictureinpicture", sync, true);
+    document.addEventListener("leavepictureinpicture", sync, true);
+    return () => { document.removeEventListener("enterpictureinpicture", sync, true); document.removeEventListener("leavepictureinpicture", sync, true); };
+  }, []);
   const playing = /^\/(?:stream(?:\/|$)|player\/|anime\/watch\/)/.test(
     location.pathname,
   );
@@ -25,8 +33,8 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
   const target = playing ? location : saved;
   if (!target) return null;
   return (
-    <div
-      className={`persistent-playback${playing ? "" : " is-mini"}`}
+    <PlaybackPresentation.Provider value={playing ? "full" : "mini"}><div
+      className={`persistent-playback${playing ? "" : " is-mini"}${nativePip ? " is-native-pip" : ""}`}
       aria-label={playing ? "Player" : "Mini player"}
     >
       {!playing && (
@@ -36,6 +44,7 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
             className="btn btn-ghost btn-icon"
             to={target.pathname + target.search}
             aria-label="Return to player"
+            onClick={() => { if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {}); }}
           >
             <Maximize2 size={16} />
           </Link>
@@ -48,13 +57,14 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
           </button>
         </div>
       )}
+      {!playing && nativePip && <div className="mini-native-pip" role="status">Playing in picture in picture</div>}
       <Routes location={target}>
         <Route
           path="/stream"
           element={
             <StreamPage
               autoPlayNext={settings.playerAutoPlayNext ?? true}
-              autoPictureInPicture={settings.autoPictureInPicture ?? true}
+              autoPictureInPicture={playing && (settings.autoPictureInPicture ?? true)}
             />
           }
         />
@@ -63,7 +73,7 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
           element={
             <StreamPage
               autoPlayNext={settings.playerAutoPlayNext ?? true}
-              autoPictureInPicture={settings.autoPictureInPicture ?? true}
+              autoPictureInPicture={playing && (settings.autoPictureInPicture ?? true)}
             />
           }
         />
@@ -76,6 +86,6 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
           element={<AnimePlayer settings={settings} />}
         />
       </Routes>
-    </div>
+    </div></PlaybackPresentation.Provider>
   );
 }

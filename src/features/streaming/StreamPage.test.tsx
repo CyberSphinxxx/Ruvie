@@ -1,17 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { automaticServers } from './providers';
 import { StreamPage } from './StreamPage';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
 import { setPlatformAdapterForTesting } from '../../platform';
+import { setIncognito } from '../../lib/privacy';
 
-afterEach(() => { cleanup(); setPlatformAdapterForTesting(null); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); setIncognito(false); setPlatformAdapterForTesting(null); });
 
 function mount(path = '/stream', autoPlayNext = true) {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/stream" element={<StreamPage autoPlayNext={autoPlayNext} />} />
     <Route path="/stream/:id" element={<StreamPage autoPlayNext={autoPlayNext} />} />
   </Routes></MemoryRouter>);
+}
+
+function openOptions() {
+  const trigger = screen.getByRole('button', { name: 'Player options' });
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
 }
 
 function catalogShow(getStreamOptions = vi.fn().mockResolvedValue({
@@ -32,16 +39,234 @@ function catalogShow(getStreamOptions = vi.fn().mockResolvedValue({
   return { prepareStream, saveWatchProgress, order };
 }
 
-function playback(frame: HTMLIFrameElement, season = 1, episode = 1, status = 'completed', origin = 'https://vidsrc.sh') {
-  fireEvent(window, new MessageEvent('message', { origin, source: frame.contentWindow,
-    data: { type: 'PLAYER_EVENT', data: {
-      player_info: { tmdb: 1399, mediaType: 'tv', season, episode },
-      player_status: status, player_progress: status === 'playing' ? 50 : 1000, player_duration: 1000,
-    } },
+function playback(frame: HTMLIFrameElement, season = 1, episode = 1, status = 'completed', origin = 'https://player.vidfast.vc') {
+  const send = (event: string, currentTime: number) => fireEvent(window, new MessageEvent('message', { origin, source: frame.contentWindow,
+    data: { type: 'PLAYER_EVENT', data: { tmdbId: 1399, mediaType: 'tv', season, episode, event, currentTime, duration: 1000 } },
   }));
+  send('play', 0);
+  send('timeupdate', 50);
+  if (status === 'completed') send('ended', 1000);
+  if (status === 'paused') send('pause', 50);
 }
 
 describe('online playback flow', () => {
+  it('recovers a missing IMDb movie using its verified TMDB ID without saving direct-ID progress', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ imdb_id: 'tt1234567', type: 'movie', tmdb_id: '42' }) });
+    vi.stubGlobal('fetch', fetch);
+    const saveWatchProgress = vi.fn();
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, saveWatchProgress });
+    const { container } = mount();
+    const input = screen.getByLabelText('TMDB or IMDb ID');
+    fireEvent.change(input, { target: { value: 'tt1234567' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    const first = container.querySelector('iframe')!;
+    expect(first.src).toContain('vidsrc.sh/embed/movie/tt1234567');
+    expect(fetch).not.toHaveBeenCalled();
+    const missing = () => fireEvent(window, new MessageEvent('message', {
+      origin: 'https://vidsrc.sh', source: first.contentWindow, data: { type: 'MEDIA_NOT_FOUND' },
+    }));
+    missing();
+    missing();
+    await waitFor(() => expect(container.querySelector('iframe')!.src).toContain('/movie/42?server=Bravo'));
+    expect(input).toHaveValue('42');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    for (const currentTime of [0, 2]) fireEvent(window, new MessageEvent('message', {
+      origin: 'https://player.vidfast.vc', source: container.querySelector('iframe')!.contentWindow,
+      data: { type: 'PLAYER_EVENT', data: { tmdbId: 42, mediaType: 'movie', event: 'timeupdate', currentTime, duration: 100 } },
+    }));
+    expect(screen.getByText('Playing')).toBeVisible();
+    expect(saveWatchProgress).not.toHaveBeenCalled();
+  });
+
+  it('leaves an IMDb title intact if the source cannot identify the same movie', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ type: 'movie', imdb_id: 'tt7654321', tmdb_id: '42' }),
+    }));
+    const { container } = mount();
+    const input = screen.getByLabelText('TMDB or IMDb ID');
+    fireEvent.change(input, { target: { value: 'tt1234567' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    const first = container.querySelector('iframe')!;
+    fireEvent(window, new MessageEvent('message', {
+      origin: 'https://vidsrc.sh', source: first.contentWindow, data: { type: 'MEDIA_NOT_FOUND' },
+    }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('numeric TMDB ID');
+    expect(container.querySelector('iframe')).toBe(first);
+    expect(input).toHaveValue('tt1234567');
+    fireEvent.change(input, { target: { value: '42' } });
+    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent('Bravo');
+  });
+
+  it('cancels an in-flight IMDb match when the viewer closes the player', async () => {
+    let finish!: (result: unknown) => void;
+    const fetch = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', fetch);
+    const { container } = mount();
+    fireEvent.change(screen.getByLabelText('TMDB or IMDb ID'), { target: { value: 'tt1234567' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+    const first = container.querySelector('iframe')!;
+    fireEvent(window, new MessageEvent('message', {
+      origin: 'https://vidsrc.sh', source: first.contentWindow, data: { type: 'MEDIA_NOT_FOUND' },
+    }));
+    openOptions();
+    fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    await act(async () => {
+      finish({ ok: true, json: async () => ({ type: 'movie', imdb_id: 'tt1234567', tmdb_id: '42' }) });
+    });
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(screen.getByLabelText('TMDB or IMDb ID')).toHaveValue('tt1234567');
+  });
+  it('does not flush throttled incognito events when closing a player after leaving incognito', async () => {
+    const { saveWatchProgress } = catalogShow();
+    const view = mount('/stream/show');
+    await waitFor(() => expect(view.container.querySelector('iframe')).not.toBeNull());
+    const frame = view.container.querySelector('iframe')!;
+    playback(frame, 1, 1, 'playing');
+    await waitFor(() => expect(saveWatchProgress).toHaveBeenCalledOnce());
+    act(() => setIncognito(true));
+    playback(frame, 1, 1, 'playing');
+    act(() => setIncognito(false));
+    view.unmount();
+    await act(async () => {});
+    expect(saveWatchProgress).toHaveBeenCalledOnce();
+  });
+
+  it('discloses secondary actions without remounting the active movie frame', async () => {
+    const { prepareStream } = catalogShow();
+    const { container } = mount('/stream/show');
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    const frame = container.querySelector('iframe');
+    expect(screen.queryByRole('button', { name: 'Reload player' })).not.toBeInTheDocument();
+    openOptions();
+    expect(screen.getByRole('button', { name: 'Reload player' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Reload player' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Player options' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Reload player' })).not.toBeInTheDocument();
+    expect(container.querySelector('iframe')).toBe(frame);
+    expect(prepareStream).toHaveBeenCalledTimes(1);
+  });
+  it('expands the same frame, handles Escape-style exits and reports fullscreen denial', async () => {
+    catalogShow();
+    const { container } = mount('/stream/show');
+    await screen.findByRole('button', { name: 'Player options' });
+    expect(screen.queryByRole('button', { name: 'Enter fullscreen' })).not.toBeInTheDocument();
+    const frame = container.querySelector('iframe')!;
+    expect(frame).toHaveAttribute('allowfullscreen');
+    const stage = frame.parentElement!;
+    const request = vi.fn().mockResolvedValue(undefined);
+    stage.requestFullscreen = request;
+    fireEvent.keyDown(window, { key: 'f' });
+    expect(request).toHaveBeenCalledOnce();
+
+    const original = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    try {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: stage });
+      fireEvent(document, new Event('fullscreenchange'));
+      expect(stage).toContainElement(screen.getByRole('button', { name: 'Exit fullscreen' }));
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+      fireEvent(document, new Event('fullscreenchange'));
+      expect(screen.queryByRole('button', { name: 'Exit fullscreen' })).not.toBeInTheDocument();
+      expect(container.querySelector('iframe')).toBe(frame);
+      request.mockRejectedValueOnce(new Error('denied'));
+      fireEvent.keyDown(window, { key: 'f' });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Fullscreen is unavailable');
+      expect(stage).toHaveAttribute('data-window-full', 'true');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(stage).toHaveAttribute('data-window-full', 'false');
+      expect(container.querySelector('iframe')).toBe(frame);
+    } finally {
+      if (original) Object.defineProperty(document, 'fullscreenElement', original);
+      else Reflect.deleteProperty(document, 'fullscreenElement');
+    }
+  });
+
+  it('keeps a focused movie interactive before the first progress event', async () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = mount();
+      const id = screen.getByLabelText('TMDB or IMDb ID');
+      fireEvent.change(id, { target: { value: '603' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
+      const frame = container.querySelector('iframe')!;
+      expect(frame.parentElement?.children).toHaveLength(1);
+      fireEvent.load(frame);
+      frame.focus();
+      await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
+      expect(container.querySelector('iframe')).toBe(frame);
+      id.focus();
+      const request = vi.fn();
+      frame.parentElement!.requestFullscreen = request;
+      fireEvent.keyDown(id, { key: 'f' });
+      expect(request).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
+      expect(container.querySelector('iframe')).not.toBe(frame);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([['Family Guy', '1434'], ['Law & Order', '549']])('offers all servers and retries %s S1E1 at the same position', async (title, id) => {
+    const prepareStream = vi.fn().mockResolvedValue({ mediaItemId: 'show', title, mediaType: 'tv', tmdbId: id,
+      season: 1, episode: 1, episodeId: 'ep11', resumePositionSeconds: 42 });
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, prepareStream,
+      getMediaDetails: vi.fn().mockResolvedValue({ item: { title, kind: 'series' }, externalRefs: [{ provider: 'tmdb', namespace: 'tv', externalId: id }] }),
+    });
+    const { container } = mount('/stream/show');
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    vi.useFakeTimers();
+    try {
+      expect(prepareStream).toHaveBeenCalledWith('show', 1, 1);
+      fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
+      expect(screen.getAllByRole('option')).toHaveLength(7);
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Streaming server' }), { key: 'Escape' });
+      openOptions();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reload player' })); });
+      fireEvent.load(container.querySelector('iframe')!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(21000); });
+      expect(container.querySelector('iframe')!.src).toBe('https://player.vidfast.vc/tv/' + id + '/1/1?server=vBlaze&autoPlay=true&autoNext=false&nextButton=false&startAt=42');
+      expect(prepareStream).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('switches to an independent server once when the active provider reports missing media', async () => {
+    const { saveWatchProgress } = catalogShow();
+    const { container } = mount('/stream/show');
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
+    fireEvent.click(screen.getByRole('option', { name: 'VidSrc' }));
+    await waitFor(() => expect(container.querySelector('iframe')!.src).toContain('vidsrc.sh/embed/tv/1399/1/1?autoplay=1&autonext=1'));
+    const first = container.querySelector('iframe')!;
+    const failure = (origin: string, source: Window | null) => fireEvent(window, new MessageEvent('message', { origin, source, data: { type: 'MEDIA_NOT_FOUND' } }));
+    failure('https://evil.example', first.contentWindow);
+    expect(first.src).toContain('vidsrc.sh');
+    failure('https://vidsrc.sh', first.contentWindow);
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/tv/1399/1/1?server=Bravo&autoPlay=true&autoNext=false&nextButton=false'));
+    expect(saveWatchProgress).not.toHaveBeenCalled();
+    failure('https://vidsrc.sh', first.contentWindow);
+    expect(container.querySelector('iframe')!.src).toContain('player.vidfast.vc');
+  });
+
+  it.each(['VidFast · Cobra', 'VidLink'])('recovers a stalled manual %s choice at the same resume point', async label => {
+    const { prepareStream, saveWatchProgress } = catalogShow();
+    prepareStream.mockResolvedValue({ mediaItemId: 'show', mediaType: 'tv', title: 'Test Series',
+      tmdbId: '1399', season: 1, episode: 1, episodeId: 'ep11', resumePositionSeconds: 42 });
+    const { container } = mount('/stream/show');
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('option', { name: label })); });
+      const requested = container.querySelector('iframe')!;
+      expect(requested.title).toContain(label);
+      fireEvent.load(requested);
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      const recovered = container.querySelector('iframe')!;
+      expect(recovered).not.toBe(requested);
+      expect(recovered.src).toContain('/tv/1399/1/1?server=Bravo');
+      expect(recovered.src).toContain('startAt=42');
+      expect(saveWatchProgress).not.toHaveBeenCalled();
+      expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
   it('advances once after a verified completion, saving the finished episode before autoplaying the next', async () => {
     const { prepareStream, saveWatchProgress, order } = catalogShow();
     const { container } = mount('/stream/show');
@@ -59,11 +284,12 @@ describe('online playback flow', () => {
     expect(order.indexOf('save')).toBeLessThan(order.indexOf('prepare:1:2'));
     expect(saveWatchProgress).toHaveBeenCalledWith(expect.objectContaining({ episodeId: 'ep11', completed: true }));
     expect(screen.getByRole('combobox', { name: 'Episode' })).toHaveTextContent('Second');
-    expect(container.querySelector('iframe')).toBe(first);
-    expect(first).toHaveAttribute('src', 'https://vidsrc.sh/embed/tv/1399/1/1?autoplay=0&autonext=1');
+    const second = container.querySelector('iframe')!;
+    expect(second).not.toBe(first);
+    expect(second.src).toContain('/tv/1399/1/2?server=Bravo&autoPlay=true');
     playback(first); // Late completion events for the old episode cannot advance again.
     expect(prepareStream).toHaveBeenCalledTimes(2);
-    playback(first, 1, 2, 'playing');
+    playback(second, 1, 2, 'playing');
     await waitFor(() => expect(saveWatchProgress).toHaveBeenCalledWith(expect.objectContaining({
       episodeId: 'ep12', positionSeconds: 50, completed: false,
     })));
@@ -96,7 +322,7 @@ describe('online playback flow', () => {
     await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
     playback(container.querySelector('iframe')!);
     await waitFor(() => expect(getStreamOptions).toHaveBeenCalledWith('1399', 2));
-    fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    openOptions(); fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
     await act(async () => { resolveNext({ seasons: [], episodes: [{ episodeNumber: 1, title: 'Next season' }] }); });
     await waitFor(() => expect(container.querySelector('iframe')).toBeNull());
     expect(prepareStream).toHaveBeenCalledTimes(1);
@@ -148,11 +374,11 @@ describe('online playback flow', () => {
     fireEvent.click(episodePicker);
     fireEvent.click(screen.getByRole('option', { name: 'E01 - A New Chapter' }));
     await waitFor(() => expect(prepareStream).toHaveBeenLastCalledWith('show', 2, 1));
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.sh/embed/tv/1399/2/1?autoplay=0&autonext=1'));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/tv/1399/2/1?server=Bravo&autoPlay=true&autoNext=false&nextButton=false'));
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
-    fireEvent.click(screen.getByRole('option', { name: 'VidSrc.to (alternate)' }));
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.to/embed/tv/1399/2/1'));
+    fireEvent.click(screen.getByRole('option', { name: 'VidLink' }));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidlink.pro/tv/1399/2/1?autoplay=true&nextbutton=false'));
     expect(getStreamOptions).toHaveBeenCalledTimes(2);
   });
 
@@ -170,6 +396,78 @@ describe('online playback flow', () => {
     await waitFor(() => expect(prepareStream).toHaveBeenLastCalledWith('show', 1, 12));
   });
 
+  it("moves through unresponsive movie frames once without opening Options or saving false starts", async () => {
+    const saveWatchProgress = vi.fn();
+    const prepareStream = vi.fn().mockResolvedValue({ mediaItemId: "film", title: "Film", mediaType: "movie", tmdbId: "771", resumePositionSeconds: 42 });
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, prepareStream, saveWatchProgress,
+      getMediaDetails: vi.fn().mockResolvedValue({ item: { title: "Film", kind: "movie" }, externalRefs: [{ provider: "tmdb", namespace: "movie", externalId: "771" }] }),
+    });
+    vi.useFakeTimers();
+    try {
+      let view!: ReturnType<typeof mount>;
+      await act(async () => { view = mount("/stream/film"); });
+      const current = () => view.container.querySelector("iframe")!;
+      const first = current();
+      expect(screen.getByText("Starting movie…")).toBeInTheDocument();
+      fireEvent.load(first);
+      const message = (frame: HTMLIFrameElement, event: string, position: number) => fireEvent(window, new MessageEvent("message", {
+        origin: "https://player.vidfast.vc", source: frame.contentWindow,
+        data: { type: "PLAYER_EVENT", data: { event, tmdbId: 771, currentTime: position, duration: 6200, mediaType: "movie" } },
+      }));
+      message(first, "play", 0);
+      message(first, "timeupdate", 0);
+      message(first, "pause", 0);
+      const seen = new Set<string>();
+      expect(automaticServers).toEqual(['vidfast-Bravo', 'vidfast-vBlaze', 'vidfast-Delta', 'vidfast-vRapid', 'vidlink']);
+      for (let i = 0; i < automaticServers.length; i++) {
+        const url = new URL(current().src);
+        expect(url.searchParams.get('server') ?? url.hostname).toBe(['Bravo', 'vBlaze', 'Delta', 'vRapid', 'vidlink.pro'][i]);
+        expect(url.searchParams.get("startAt")).toBe("42");
+        expect(seen.has(url.origin + url.searchParams.get('server'))).toBe(false);
+        seen.add(url.origin + url.searchParams.get('server'));
+        expect(view.container.querySelectorAll("iframe")).toHaveLength(1);
+        expect(screen.getByRole("button", { name: "Player options" })).toHaveAttribute("aria-expanded", "false");
+        await act(async () => { await vi.advanceTimersByTimeAsync(25000); });
+      }
+      const last = current();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(current()).toBe(last);
+      expect(prepareStream).toHaveBeenCalledTimes(1);
+      expect(saveWatchProgress).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Player options" })).toHaveAttribute("aria-expanded", "false");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+      expect(current().src).toBe(first.src);
+      expect(current()).not.toBe(first);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps a playing or paused movie and ignores stale failures from previous frames", async () => {
+    const { container } = mount();
+    fireEvent.change(screen.getByLabelText("TMDB or IMDb ID"), { target: { value: "771" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load player" }));
+    const first = container.querySelector("iframe")!;
+    const oldWindow = first.contentWindow;
+    vi.useFakeTimers();
+    try {
+      fireEvent.error(first);
+      const second = container.querySelector("iframe")!;
+      expect(second).not.toBe(first);
+      const event = (position: number, action: string) => fireEvent(window, new MessageEvent("message", {
+        origin: "https://player.vidfast.vc", source: second.contentWindow,
+        data: { type: "PLAYER_EVENT", data: { event: action, tmdbId: 771, mediaType: "movie", currentTime: position, duration: 6100 } },
+      }));
+      event(0, "play");
+      event(2, "timeupdate");
+      expect(screen.getByText("Playing")).toBeInTheDocument();
+      expect(screen.queryByText("Starting movie…")).toBeNull();
+      event(3, "pause");
+      fireEvent(window, new MessageEvent("message", { origin: "https://vidsrc.sh", source: oldWindow, data: { type: "MEDIA_NOT_FOUND" } }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(container.querySelector("iframe")).toBe(second);
+      expect(screen.getByText("Paused")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('automatically opens a catalog movie once and stays closed when dismissed', async () => {
     const prepareStream = vi.fn().mockResolvedValue({ mediaItemId: 'movie', title: 'Test Movie', mediaType: 'movie', tmdbId: '603', resumePositionSeconds: 120 });
     setPlatformAdapterForTesting({ ...browserPlatformAdapter,
@@ -177,12 +475,13 @@ describe('online playback flow', () => {
       prepareStream,
     });
     const { container } = mount('/stream/movie');
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.sh/embed/movie/603?autoplay=0&startAt=120'));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/movie/603?server=Bravo&autoPlay=true&startAt=120'));
+    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent(/^VidFast · Bravo$/);
     expect(prepareStream).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('combobox', { name: 'Season' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Episode' })).not.toBeInTheDocument();
     expect(container.querySelector('.stream-controls')).toHaveClass('stream-controls-movie');
-    fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    openOptions(); fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
     await waitFor(() => expect(container.querySelector('iframe')).toBeNull());
     expect(prepareStream).toHaveBeenCalledTimes(1);
   });
@@ -212,18 +511,22 @@ describe('online playback flow', () => {
     const { container } = mount();
     expect(container.querySelector('iframe')).toBeNull();
     fireEvent.change(screen.getByLabelText('TMDB or IMDb ID'), { target: { value: '603' } });
+    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent('Bravo');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
+    fireEvent.click(screen.getByRole('option', { name: 'VidSrc' }));
+    expect(container.querySelector('iframe')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Load player' }));
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.sh/embed/movie/603?autoplay=0'));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.sh/embed/movie/603?autoplay=1'));
     // The provider explicitly rejects sandboxed frames; Tauri blocks new windows
     // and does not grant remote origins any IPC capabilities.
     expect(container.querySelector('iframe')).not.toHaveAttribute('sandbox');
     const first = container.querySelector('iframe');
-    fireEvent.click(screen.getByRole('button', { name: 'Reload player' }));
+    openOptions(); fireEvent.click(screen.getByRole('button', { name: 'Reload player' }));
     await waitFor(() => expect(container.querySelector('iframe')).not.toBe(first));
-    fireEvent.click(screen.getByRole('button', { name: 'Try alternate server' }));
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.to/embed/movie/603'));
-    expect(screen.getByText(/does not provide verified progress/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    openOptions(); fireEvent.click(screen.getByRole('button', { name: 'Try alternate server' }));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/movie/603?server=Bravo&autoPlay=true'));
+    expect(screen.queryByText(/does not provide verified progress/)).not.toBeInTheDocument();
+    openOptions(); fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
     expect(container.querySelector('iframe')).toBeNull();
   });
 
@@ -237,15 +540,17 @@ describe('online playback flow', () => {
     const { container } = mount('/stream/show?season=2&episode=3');
     await screen.findByText('Test Series');
     await waitFor(() => expect(prepareStream).toHaveBeenCalledWith('show', 2, 3));
-    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://vidsrc.sh/embed/tv/1399/2/3?autoplay=0&autonext=1&startAt=60'));
-    const data = { type: 'PLAYER_EVENT', data: { player_info: { tmdb: 1399, mediaType: 'tv', season: 2, episode: 3 }, player_status: 'paused', player_progress: 100, player_duration: 2000 } };
-    fireEvent(window, new MessageEvent('message', { origin: 'https://evil.example', data, source: window }));
+    await waitFor(() => expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vidfast.vc/tv/1399/2/3?server=Bravo&autoPlay=true&autoNext=false&nextButton=false&startAt=60'));
+    const frame = container.querySelector('iframe')!;
+    playback(frame, 2, 3, 'playing', 'https://evil.example');
+    playback(frame, 2, 2, 'playing');
+    playback(frame, 1, 3, 'playing');
     expect(saveWatchProgress).not.toHaveBeenCalled();
-    fireEvent(window, new MessageEvent('message', { origin: 'https://vidsrc.sh', data, source: container.querySelector('iframe')!.contentWindow }));
-    await waitFor(() => expect(saveWatchProgress).toHaveBeenCalledWith({ mediaItemId: 'show', episodeId: 'ep23', positionSeconds: 100, durationSeconds: 2000, completed: false }));
+    playback(frame, 2, 3, 'playing');
+    await waitFor(() => expect(saveWatchProgress).toHaveBeenCalledWith({ mediaItemId: 'show', episodeId: 'ep23', positionSeconds: 50, durationSeconds: 1000, completed: false }));
   });
 
-  it('does not show 20s slow warning after iframe load and preserves server dropdown when switch fails', async () => {
+  it('preserves the server dropdown when switching fails', async () => {
     const { container } = mount('/stream/show?season=&episode=');
     // Re-test direct route with empty season & episode defaults -> 1 / 1
     expect(container).toBeTruthy();
@@ -283,18 +588,11 @@ describe('online playback flow', () => {
       expect(frame).not.toBeNull();
       return frame!;
     });
-    vi.useFakeTimers();
-    try {
-      fireEvent.load(iframe);
-      await vi.advanceTimersByTimeAsync(25000);
-      expect(screen.queryByText(/Having trouble loading\?/i)).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.load(iframe);
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Streaming server' }));
-    fireEvent.click(screen.getByRole('option', { name: 'VidSrc.to (alternate)' }));
+    fireEvent.click(screen.getByRole('option', { name: 'VidLink' }));
     await screen.findByText('Failed to switch server');
-    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent(/^VidSrc$/);
+    expect(screen.getByRole('combobox', { name: 'Streaming server' })).toHaveTextContent(/Bravo/);
   });
 });

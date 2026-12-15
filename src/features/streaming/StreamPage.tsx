@@ -1,11 +1,14 @@
+import { usePlayerFullscreen } from "../player/usePlayerFullscreen";
+import { isIncognito } from "../../lib/privacy";
+import { ExitFullscreenButton, WatchHeading, WatchOptions } from "../player/WatchChrome";
 import {usePresence} from '../discovery/presence';
 import { useActivity } from "../statistics/activity";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../platform";
 import { DownloadButton } from "../downloads/DownloadButton";
 import { MovieCollectionShelf } from "../../components/MovieCollectionShelf";
-import { FeaturedHero } from "../../components/FeaturedHero";
-import type { MediaItem, MediaDetails, StreamOptions } from "../../platform";
+import { loadTitle, seasonOptions, seasonSnapshot, titleItem, titleSnapshot, type TitleDetails } from "../../lib/titleCache";
+import type { StreamOptions } from "../../platform";
 import React, {
   useCallback,
   useEffect,
@@ -14,7 +17,6 @@ import React, {
   useState,
 } from "react";
 import {
-  Link,
   useLocation,
   useParams,
   useSearchParams,
@@ -22,6 +24,8 @@ import {
 import {
   Play,
   RefreshCw,
+  Repeat2,
+  X,
   SkipBack,
   SkipForward,
   PictureInPicture2,
@@ -29,9 +33,12 @@ import {
 import { Select } from "../../components/Select";
 import { getPlatform, type StreamDescriptor } from "../../platform";
 import {
+  automaticServers,
   buildEmbedUrl,
   catalogStreamTarget,
   readPlaybackEvent,
+  readPlayerFailure,
+  resolveVidSrcTarget,
   STREAM_PROVIDERS,
   validateTarget,
   type StreamProviderId,
@@ -45,6 +52,7 @@ interface Session {
   descriptor: StreamDescriptor | null;
   provider: StreamProviderId;
   url: string;
+  remaining: StreamProviderId[];
 }
 
 export const StreamPage: React.FC<{
@@ -68,41 +76,29 @@ const StreamScreen: React.FC<{
   const { id: mediaItemId } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const platform = getPlatform();
-  const [title, setTitle] = useState(
-    mediaItemId ? "Loading title…" : "Stream a title",
-  );
-  const [spotlight, setSpotlight] = useState<MediaItem[]>([]);
-  useEffect(() => {
-    if (mediaItemId) return;
-    let active = true;
-    void platform
-      .browseCatalog({ kind: "movie", page: 1 }, "tmdb")
-      .then((result) => {
-        if (active)
-          setSpotlight(
-            result.items.filter((item) => item.backdropUrl).slice(0, 5),
-          );
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [mediaItemId, platform]);
-  const [mediaDetails, setMediaDetails] = useState<MediaDetails | null>(null);
-  const [backdrop, setBackdrop] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
-  const [externalId, setExternalId] = useState("");
+  const [initial] = useState(() => {
+    const details = mediaItemId ? titleSnapshot(platform, mediaItemId) : undefined;
+    const item = details?.item ?? (mediaItemId ? titleItem(platform, mediaItemId) : undefined);
+    const target = details && catalogStreamTarget(details);
+    return { details, item, target };
+  });
+  const [title, setTitle] = useState(initial.item?.title ?? (mediaItemId ? "Loading title…" : "Stream a title"));
+  const [mediaDetails, setMediaDetails] = useState<TitleDetails | null>(initial.details ?? null);
+  const [backdrop, setBackdrop] = useState(initial.item?.backdropUrl ?? initial.item?.posterUrl ?? null);
+  const [mediaType, setMediaType] = useState<"movie" | "tv">(initial.target?.mediaType ?? "movie");
+  const [externalId, setExternalId] = useState(initial.target?.id ?? "");
   const [season, setSeason] = useState(params.get("season")?.trim() || "1");
   const [episode, setEpisode] = useState(params.get("episode")?.trim() || "1");
-  const [options, setOptions] = useState<StreamOptions | null>(null);
+  const [options, setOptions] = useState<StreamOptions | null>(() =>
+    initial.target?.mediaType === "tv" ? seasonSnapshot(platform, initial.target.id, Number(season)) ?? null : null);
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [optionsError, setOptionsError] = useState(false);
-  const optionsCache = useRef(new Map<string, StreamOptions>());
-  const [provider, setProvider] = useState<StreamProviderId>("vidsrc");
-  const [catalogReady, setCatalogReady] = useState(!mediaItemId);
+  const [provider, setProvider] = useState<StreamProviderId>(automaticServers[0]);
+  const [catalogReady, setCatalogReady] = useState(!mediaItemId || Boolean(initial.target));
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const { stageRef, isFullscreen, windowFull, toggleFullscreen, fullscreenError } = usePlayerFullscreen(Boolean(session));
   const [status, setStatus] = useState<
     | "loading"
     | "opened"
@@ -115,6 +111,7 @@ const StreamScreen: React.FC<{
   >("loading");
   usePresence({identity:(mediaItemId??externalId)+':'+season+':'+episode,title,kind:'watching',state:`${mediaType==='tv'?`Season ${season} · Episode ${episode} · `:''}${status==='playing'?'Playing':'Paused'}`,cover:backdrop,active:['playing','paused','seeked'].includes(status),paused:status!=='playing'});
   const [error, setError] = useState<string | null>(null);
+
   const [autoNextNotice, setAutoNextNotice] = useState<string | null>(null);
   const autoNextHandled = useRef(-1);
   const autoPlayNextRef = useRef(autoPlayNext);
@@ -126,6 +123,7 @@ const StreamScreen: React.FC<{
   const requestVersion = useRef(0);
   const sessionVersion = useRef(0);
   const writeQueue = useRef(Promise.resolve());
+  const started = useRef(false);
   const lastPosition = useRef(0);
   const lastDuration = useRef(0);
   const lastSavedAt = useRef(0);
@@ -134,10 +132,9 @@ const StreamScreen: React.FC<{
   sessionRef.current = session;
 
   useEffect(() => {
-    if (!mediaItemId) return;
+    if (!mediaItemId || initial.target) return;
     let active = true;
-    void platform
-      .getMediaDetails(mediaItemId)
+    void loadTitle(platform, mediaItemId)
       .then((details) => {
         if (!active) return;
         const target = catalogStreamTarget(details);
@@ -147,6 +144,7 @@ const StreamScreen: React.FC<{
         setTitle(details.item.title);
         setBackdrop(details.item.backdropUrl ?? details.item.posterUrl);
         setMediaType(target.mediaType);
+        setProvider(automaticServers[0]);
         setExternalId(target.id);
         setCatalogReady(true);
       })
@@ -161,7 +159,7 @@ const StreamScreen: React.FC<{
     return () => {
       active = false;
     };
-  }, [mediaItemId, platform]);
+  }, [mediaItemId, platform, initial]);
 
   useEffect(() => {
     if (
@@ -172,11 +170,14 @@ const StreamScreen: React.FC<{
       !Number.isInteger(Number(season)) ||
       Number(season) < 0 ||
       Number(season) > 999
-    )
+    ) {
+      setOptions(null);
+      setOptionsLoading(false);
+      setOptionsError(false);
       return;
+    }
     let active = true;
-    const cacheKey = `${externalId}:${season}`;
-    const cached = optionsCache.current.get(cacheKey);
+    const cached = seasonSnapshot(platform, externalId, Number(season));
     setOptionsError(false);
     if (cached) {
       setOptions(cached);
@@ -185,11 +186,9 @@ const StreamScreen: React.FC<{
     }
     setOptionsLoading(true);
     setOptions((previous) => (previous ? { ...previous, episodes: [] } : null));
-    void platform
-      .getStreamOptions(externalId, Number(season))
+    void seasonOptions(platform, externalId, Number(season))
       .then((result) => {
         if (!active) return;
-        optionsCache.current.set(cacheKey, result);
         setOptions(result);
       })
       .catch(() => {
@@ -213,12 +212,13 @@ const StreamScreen: React.FC<{
       return;
     }
     pendingFlushRef.current = false;
+    if (isIncognito()) return;
     const descriptor = cur.descriptor;
     const pos = lastPosition.current;
     const dur = lastDuration.current;
     writeQueue.current = writeQueue.current
       .then(() =>
-        platform.saveWatchProgress({
+        isIncognito() ? undefined : platform.saveWatchProgress({
           mediaItemId: descriptor.mediaItemId,
           episodeId: descriptor.episodeId,
           positionSeconds: pos,
@@ -237,6 +237,7 @@ const StreamScreen: React.FC<{
     window.addEventListener("offline", onOffline);
     return () => {
       requests.current++;
+      autoStarted.current = false;
       flushPendingProgress();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -249,10 +250,27 @@ const StreamScreen: React.FC<{
     if (!session) return;
     let active = true;
     const activeSessionVersion = sessionVersion.current;
-    const timeout = window.setTimeout(
-      () => setStatus((s) => (s === "loading" ? "slow" : s)),
-      20000,
-    );
+    let previousTime: number | undefined;
+    const player = frame.current;
+    const onFrameError = () => {
+      if (active && !started.current && sessionVersion.current === activeSessionVersion) setStatus("error");
+    };
+    player?.addEventListener("error", onFrameError);
+    let timeout: number;
+    const checkPlayback = () => {
+      // Defer automatic replacement while the viewer is using the player.
+      const stage = player?.parentElement;
+      if (player && stage && (
+        document.activeElement === player ||
+        stage.contains(document.fullscreenElement) ||
+        stage.dataset.windowFull === "true"
+      )) {
+        timeout = window.setTimeout(checkPlayback, 15000);
+        return;
+      }
+      if (!started.current) setStatus(s => s === "loading" || s === "opened" ? "slow" : s);
+    };
+    timeout = window.setTimeout(checkPlayback, 15000);
     const onMessage = (event: MessageEvent) => {
       if (sessionVersion.current !== activeSessionVersion) return;
       const progress = readPlaybackEvent(
@@ -262,6 +280,16 @@ const StreamScreen: React.FC<{
         session.provider,
       );
       if (!progress) return;
+      // A player can report "play" or "pause" while still buffering at zero.
+      // Require a moving clock before accepting playback history or ending recovery.
+      if (!started.current) {
+        if (progress.status !== "playing") return;
+        const advancing = previousTime !== undefined && progress.position > previousTime;
+        previousTime = progress.position;
+        if (!advancing) return;
+      }
+      started.current = true;
+      window.clearTimeout(timeout);
       activityAt.current = Date.now();
       setStatus(progress.status);
       lastPosition.current =
@@ -269,6 +297,13 @@ const StreamScreen: React.FC<{
       lastDuration.current = progress.duration;
       const descriptor = session.descriptor;
       if (!descriptor) return;
+      // Keep the live clock for retries, but never carry private progress
+      // into a later flush after the viewer switches privacy modes.
+      if (isIncognito()) {
+        pendingFlushRef.current = false;
+        lastSavedAt.current = 0;
+        return;
+      }
       const now = Date.now();
       if (progress.status === "playing" && now - lastSavedAt.current < 5000) {
         pendingFlushRef.current = true;
@@ -278,7 +313,7 @@ const StreamScreen: React.FC<{
       lastSavedAt.current = now;
       // Serialize SQLite writes so a delayed older save cannot overwrite newer progress.
       writeQueue.current = writeQueue.current.then(async () => {
-        if (sessionVersion.current !== activeSessionVersion) return;
+        if (sessionVersion.current !== activeSessionVersion || isIncognito()) return;
         try {
           const isCompleted =
             progress.status === "completed" ||
@@ -301,9 +336,10 @@ const StreamScreen: React.FC<{
     return () => {
       active = false;
       window.clearTimeout(timeout);
+      player?.removeEventListener("error", onFrameError);
       window.removeEventListener("message", onMessage);
     };
-  }, [session, attempt, platform]);
+  }, [session, attempt, platform, offline]);
 
   const activityAt = useRef(0);
   useActivity({
@@ -372,6 +408,7 @@ const StreamScreen: React.FC<{
         let target = requested;
         if (mediaItemId) {
           await writeQueue.current;
+          if (requestVersion.current !== version) return;
           descriptor = await platform.prepareStream(
             mediaItemId,
             requested.season,
@@ -386,10 +423,14 @@ const StreamScreen: React.FC<{
           });
         }
         if (requestVersion.current !== version) return;
-        sessionVersion.current += 1;
         const resume = retry
           ? lastPosition.current
           : (descriptor?.resumePositionSeconds ?? 0);
+        const url = preservePlayer && session
+          ? session.url
+          : buildEmbedUrl(nextProvider, target, resume, autoPlayNext, true);
+        sessionVersion.current += 1;
+        started.current = false;
         lastPosition.current = resume;
         lastDuration.current = 0;
         lastSavedAt.current = 0;
@@ -405,10 +446,9 @@ const StreamScreen: React.FC<{
           target,
           descriptor,
           provider: nextProvider,
-          url:
-            preservePlayer && session
-              ? session.url
-              : buildEmbedUrl(nextProvider, target, resume, autoPlayNext),
+          remaining: !target.id.startsWith("tt")
+            ? automaticServers.filter(server => server !== nextProvider) : [],
+          url,
         });
         if (!preservePlayer) setAttempt((a) => a + 1);
       } catch (err) {
@@ -434,6 +474,62 @@ const StreamScreen: React.FC<{
     ],
   );
 
+  useLayoutEffect(() => {
+    if (!session) return;
+    let handled = false;
+    const lookup = new AbortController();
+    let timeout: number | undefined;
+    const onFailure = (event: MessageEvent) => {
+      if (handled || started.current || !readPlayerFailure(event, frame.current?.contentWindow ?? null, session.provider)) return;
+      handled = true;
+      setStatus("error");
+      const target = session.target;
+      if (!target.id.startsWith("tt") || session.descriptor || target.id !== externalId.trim() ||
+          target.mediaType !== mediaType || (mediaType === "tv" &&
+            (target.season !== Number(season) || target.episode !== Number(episode)))) return;
+
+      const version = requestVersion.current;
+      const failed = () => {
+        if (version === requestVersion.current && !started.current)
+          setError("VidSrc couldn't play this title. Enter its numeric TMDB ID to try other servers.");
+      };
+      timeout = window.setTimeout(() => {
+        lookup.abort();
+        failed();
+      }, 5000);
+      void resolveVidSrcTarget(target, lookup.signal).catch(() => null).then(mapped => {
+        window.clearTimeout(timeout);
+        if (lookup.signal.aborted || version !== requestVersion.current || started.current) return;
+        if (!mapped) return failed();
+        setExternalId(mapped.id);
+        void start(automaticServers[0], false, mapped);
+      });
+    };
+    window.addEventListener('message', onFailure);
+    return () => {
+      lookup.abort();
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', onFailure);
+    };
+  }, [session, externalId, mediaType, season, episode, start]);
+
+  // Replace only the embedded frame. Keep one active player, one descriptor
+  // and the same resume point throughout this finite sequence of attempts.
+  useLayoutEffect(() => {
+    if (!session || busy || offline || started.current ||
+        (status !== "slow" && status !== "error")) return;
+    const [next, ...remaining] = session.remaining;
+    if (!next) return;
+    sessionVersion.current++;
+    setProvider(next);
+    setStatus("loading");
+    setSession({
+      ...session, provider: next, remaining,
+      url: buildEmbedUrl(next, session.target, lastPosition.current, autoPlayNext, true),
+    });
+    setAttempt(value => value + 1);
+  }, [session, status, busy, offline, autoPlayNext]);
+
   useEffect(() => {
     if (!mediaItemId || !catalogReady || offline || autoStarted.current) return;
     autoStarted.current = true;
@@ -458,14 +554,7 @@ const StreamScreen: React.FC<{
       requestVersion.current === request &&
       autoPlayNextRef.current;
     const { target } = session;
-    const loadOptions = async (seasonNumber: number) => {
-      const key = `${target.id}:${seasonNumber}`;
-      const cached = optionsCache.current.get(key);
-      if (cached) return cached;
-      const result = await platform.getStreamOptions(target.id, seasonNumber);
-      if (stillCurrent()) optionsCache.current.set(key, result);
-      return result;
-    };
+    const loadOptions = (seasonNumber: number) => seasonOptions(platform, target.id, seasonNumber);
     setAutoNextNotice("Preparing the next episode...");
     void (async () => {
       try {
@@ -501,8 +590,7 @@ const StreamScreen: React.FC<{
           setAutoNextNotice("You've reached the last listed episode.");
           return;
         }
-        // The provider advances within this iframe, preserving its playback permission.
-        // Update the canonical episode and descriptor without navigating the iframe again.
+        // Only VidSrc advances in place. Other servers need a fresh episode URL.
         await start(
           session.provider,
           false,
@@ -511,7 +599,7 @@ const StreamScreen: React.FC<{
             season: nextSeason,
             episode: next.episodeNumber,
           },
-          true,
+          session.provider === 'vidsrc',
         );
       } catch {
         if (stillCurrent())
@@ -543,230 +631,133 @@ const StreamScreen: React.FC<{
   const hasSeasonMenu = Boolean(options?.seasons.length);
   const hasEpisodeMenu = Boolean(options?.episodes.length) && !optionsError;
 
+  const movie = session?.target.mediaType === "movie";
+  const numericTarget = session && !session.target.id.startsWith("tt");
+  const exhausted = numericTarget && !session.remaining.length && (status === "slow" || status === "error");
   const providerLabel = STREAM_PROVIDERS.find(
     (p) => p.id === session?.provider,
   )?.label;
   return (
-    <section className="stream-screen" aria-labelledby="stream-title">
-      <div className="back-row">
-        <Link
-          className="btn btn-ghost btn-sm"
-          to={mediaItemId ? `/details/${mediaItemId}` : "/movies"}
-        >
-          Back to {mediaItemId ? "title" : "movies"}
-        </Link>
-      </div>
-      <div className="page-header">
-        <div>
-          <p className="eyebrow">YOUR PRIVATE SCREENING</p>
-          <h1 id="stream-title" className="page-title">
-            {title}
-          </h1>
-          <p className="page-subtitle">Watch online</p>
-        </div>
-      </div>
-      {!mediaItemId && !session && (
-        <FeaturedHero
-          items={spotlight}
-          compact
-          label="Tonight on your screen"
-        />
-      )}
-      <form
-        className={`stream-controls${mediaItemId && mediaType === "movie" ? " stream-controls-movie" : ""}`}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void start();
-        }}
+    <section className="stream-screen watch-screen" aria-labelledby="stream-title">
+      <WatchHeading
+        titleId="stream-title"
+        title={title}
+        backTo={mediaItemId ? `/details/${encodeURIComponent(mediaItemId)}` : "/movies"}
+        subtitle={
+          session
+            ? `${session.target.mediaType === "movie" ? "Movie" : `Season ${session.target.season} · Episode ${session.target.episode}`} · ${providerLabel}`
+            : "Movies & series"
+        }
+        playing={status === "playing"}
+        status={
+          offline
+            ? "Offline"
+            : !session
+              ? busy
+                ? "Opening player…"
+                : "Ready to watch"
+              : status === "loading"
+                ? movie
+                  ? "Starting movie…"
+                  : "Starting episode…"
+                : status === "opened"
+                  ? "Press play in the player"
+                  : status === "slow" || status === "error"
+                    ? "Having trouble loading?"
+                    : status === "seeked"
+                      ? "Position updated"
+                      : status[0].toUpperCase() + status.slice(1)
+        }
       >
-        {!mediaItemId && (
-          <>
-            <label className="stream-field">
-              Type
-              <Select
-                ariaLabel="Media type"
-                value={mediaType}
-                options={[
-                  { value: "movie", label: "Movie" },
-                  { value: "tv", label: "TV series" },
-                ]}
-                onChange={(value) => setMediaType(value as "movie" | "tv")}
-              />
-            </label>
-            <label className="stream-field stream-id">
-              TMDB or IMDb ID
-              <input
-                value={externalId}
-                onChange={(e) => setExternalId(e.target.value)}
-                placeholder="603 or tt0133093"
-                maxLength={14}
-                required
-                aria-describedby={error ? "stream-error" : undefined}
-              />
-            </label>
-          </>
-        )}
-        {mediaType === "tv" && (
-          <>
-            <div className="stream-field stream-season-field">
-              <label htmlFor="stream-season">Season</label>
-              {hasSeasonMenu || optionsLoading ? (
-                <Select
-                  id="stream-season"
-                  ariaLabel="Season"
-                  value={season}
-                  disabled={controlsDisabled || optionsLoading}
-                  placeholder="Loading seasons..."
-                  options={(options?.seasons ?? []).map((item) => ({
-                    value: String(item.seasonNumber),
-                    label:
-                      item.seasonNumber === 0
-                        ? "Specials"
-                        : `Season ${item.seasonNumber}`,
-                  }))}
-                  onChange={(value) => {
-                    if (value === season) return;
-                    setSeason(value);
-                    setEpisode("");
-                  }}
-                />
-              ) : (
-                <input
-                  id="stream-season"
-                  type="number"
-                  min="0"
-                  max="999"
-                  step="1"
-                  required
-                  disabled={controlsDisabled || optionsLoading}
-                  value={season}
-                  onChange={(e) => setSeason(e.target.value)}
-                />
-              )}
-            </div>
-            <div className="stream-field stream-episode-field">
-              <label htmlFor="stream-episode">Episode</label>
-              {hasEpisodeMenu || optionsLoading ? (
-                <Select
-                  id="stream-episode"
-                  ariaLabel="Episode"
-                  value={episode}
-                  disabled={controlsDisabled || optionsLoading}
-                  placeholder={
-                    optionsLoading ? "Loading episodes..." : "Choose an episode"
-                  }
-                  options={[
-                    ...(episode && !optionsLoading && episodeIndex < 0
-                      ? [
-                          {
-                            value: episode,
-                            label: `Episode ${episode} (current)`,
-                          },
-                        ]
-                      : []),
-                    ...(options?.episodes ?? []).map((item) => ({
-                      value: String(item.episodeNumber),
-                      label: `E${String(item.episodeNumber).padStart(2, "0")}${item.title ? ` - ${item.title}` : ""}`,
-                    })),
-                  ]}
-                  onChange={changeEpisode}
-                />
-              ) : (
-                <input
-                  id="stream-episode"
-                  type="number"
-                  min="1"
-                  max="9999"
-                  step="1"
-                  required
-                  disabled={controlsDisabled}
-                  value={episode}
-                  onChange={(e) => setEpisode(e.target.value)}
-                />
-              )}
-            </div>
-            {hasEpisodeMenu && (
-              <div
-                className="stream-episode-navigation"
-                role="group"
-                aria-label="Episode navigation"
+        {session && (
+          <WatchOptions>
+            <div className="stream-recovery">
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={!isTauriRuntime()}
+                onClick={() => void openPip()}
               >
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  aria-label="Previous episode"
-                  data-tooltip="Previous episode"
-                  disabled={
-                    controlsDisabled || optionsLoading || !previousEpisode
+                <PictureInPicture2 size={15} />
+                Picture in picture
+              </button>
+              {params.get("download") === "1" && lastDuration.current === 0 && (
+                <p className="muted-copy" role="status">
+                  Start the video. Your download will be added once the stream is ready.
+                </p>
+              )}
+              {session.descriptor && (
+                <DownloadButton
+                  key={session.descriptor.episodeId ?? session.descriptor.mediaItemId}
+                  autoStart={params.get("download") === "1" && lastDuration.current > 0}
+                  mediaItemId={session.descriptor.mediaItemId}
+                  episodeId={session.descriptor.episodeId}
+                  player={() => ({
+                    mediaItemId: session.descriptor!.mediaItemId,
+                    season: session.target.season,
+                    episode: session.target.episode,
+                    embedUrl: session.url,
+                    expectedDuration: lastDuration.current,
+                  })}
+                  title={
+                    session.target.mediaType === "tv"
+                      ? `${session.descriptor.title} - S${session.target.season} E${session.target.episode}`
+                      : session.descriptor.title
                   }
-                  onClick={() =>
-                    previousEpisode &&
-                    changeEpisode(String(previousEpisode.episodeNumber))
-                  }
-                >
-                  <SkipBack size={17} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  aria-label="Next episode"
-                  data-tooltip="Next episode"
-                  disabled={controlsDisabled || optionsLoading || !nextEpisode}
-                  onClick={() =>
-                    nextEpisode &&
-                    changeEpisode(String(nextEpisode.episodeNumber))
-                  }
-                >
-                  <SkipForward size={17} aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </>
+                />
+              )}
+
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={busy || offline}
+                onClick={() => void start(provider, true)}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                Reload player
+              </button>
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={busy || offline || !numericTarget}
+                onClick={() => {
+                  const index = automaticServers.findIndex(id => id === session.provider);
+                  const next = automaticServers[(index + 1) % automaticServers.length];
+                  void start(next, true);
+                }}
+              >
+                <Repeat2 size={15} aria-hidden="true" />
+                Try alternate server
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                type="button"
+                onClick={() => {
+                  flushPendingProgress();
+                  requestVersion.current++;
+                  sessionVersion.current++;
+                  setBusy(false);
+                  setError(null);
+                  setSaveError(false);
+                  setStatus("loading");
+                  setSession(null);
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+                Close player
+              </button>
+            </div>
+            <p className="watch-provider-note">
+              The selected server runs its own player and may show ads. Video, subtitles and quality
+              are controlled inside the video.{" "}
+              {session.descriptor
+                ? "Progress is saved on this device when the server reports it."
+                : "Direct ID sessions do not save history."}
+            </p>
+          </WatchOptions>
         )}
-        <div className="stream-field stream-server-field">
-          <label htmlFor="stream-server">Server</label>
-          <Select
-            id="stream-server"
-            ariaLabel="Streaming server"
-            value={provider}
-            disabled={controlsDisabled}
-            options={STREAM_PROVIDERS.map((p) => ({
-              value: p.id,
-              label: p.label,
-            }))}
-            onChange={(value) => {
-              if (value === provider) return;
-              if (session) void start(value as StreamProviderId, true);
-              else setProvider(value as StreamProviderId);
-            }}
-          />
-        </div>
-        {(!session ||
-          !mediaItemId ||
-          (mediaType === "tv" && !hasEpisodeMenu && !optionsLoading)) && (
-          <button
-            className="btn btn-primary stream-open"
-            type="submit"
-            disabled={
-              controlsDisabled || (mediaType === "tv" && episode === "")
-            }
-          >
-            <Play size={15} aria-hidden="true" />
-            {busy ? "Opening..." : session ? "Play episode" : "Load player"}
-          </button>
-        )}
-        {mediaType === "tv" && (
-          <p className="stream-controls-hint" role="status">
-            {optionsLoading
-              ? "Loading episode list..."
-              : optionsError
-                ? "Episode list unavailable. Enter the season and episode numbers to keep watching."
-                : hasEpisodeMenu
-                  ? "Choose an episode to play. Switch servers if playback stalls."
-                  : "No episodes listed for this season. Enter an episode number to play."}
-          </p>
-        )}
-      </form>
+      </WatchHeading>
+
       {error && (
         <p id="stream-error" className="notice-bar tone-danger" role="alert">
           {error}
@@ -779,26 +770,7 @@ const StreamScreen: React.FC<{
       )}
       {session ? (
         <>
-          <div className="stream-now" aria-live="polite">
-            <span>
-              {providerLabel} ·{" "}
-              {session.target.mediaType === "movie"
-                ? "Movie"
-                : `Season ${session.target.season} · Episode ${session.target.episode}`}
-            </span>
-            <span>
-              {status === "loading"
-                ? "Opening player…"
-                : status === "opened"
-                  ? "Press play in the player"
-                  : status === "slow" || status === "error"
-                    ? "Having trouble loading?"
-                    : status === "seeked"
-                      ? "Position updated"
-                      : status[0].toUpperCase() + status.slice(1)}
-            </span>
-          </div>
-          <div className="stream-stage">
+          <div ref={stageRef} data-window-full={windowFull} className="stream-stage">
             <iframe
               ref={frame}
               key={attempt}
@@ -807,105 +779,37 @@ const StreamScreen: React.FC<{
               allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
               allowFullScreen
               referrerPolicy="strict-origin-when-cross-origin"
-              onLoad={() =>
-                setStatus((s) =>
-                  s === "loading" || s === "slow" ? "opened" : s,
-                )
-              }
-              onError={() => setStatus("error")}
+              onLoad={() => setStatus((s) => (s === "loading" ? "opened" : s))}
             />
+            {status === "loading" && backdrop && (
+              <img className="watch-start-art" decoding="async" src={wideArtwork(backdrop, "original")} alt="" />
+            )}
+            {isFullscreen && <ExitFullscreenButton onExit={toggleFullscreen} />}
+            {fullscreenError && (
+              <div className="player-osd" role="alert">
+                {fullscreenError}
+              </div>
+            )}
           </div>
-          <div className="stream-recovery">
-            <button
-              className="btn btn-sm"
-              type="button"
-              disabled={!isTauriRuntime()}
-              onClick={() => void openPip()}
-            >
-              <PictureInPicture2 size={15} />
-              Picture in picture
-            </button>
-            {params.get("download") === "1" && lastDuration.current === 0 && (
-              <p className="muted-copy" role="status">
-                Start the video. Your download will be added once the stream is
-                ready.
+          {exhausted ? (
+            <div className="notice-bar tone-warning" role="status">
+              <span>Playback hasn't started. Choose another server below, press play in the player or try again.</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy || offline}
+                onClick={() => void start(automaticServers[0], true)}
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            (status === "slow" || status === "error") && (
+              <p className="notice-bar tone-warning" role="status">
+                If playback has not started, reload or try the alternate server. The provider may be
+                unavailable or may block embedded playback.
               </p>
-            )}
-            {session.descriptor && (
-              <DownloadButton
-                key={
-                  session.descriptor.episodeId ?? session.descriptor.mediaItemId
-                }
-                autoStart={
-                  params.get("download") === "1" && lastDuration.current > 0
-                }
-                mediaItemId={session.descriptor.mediaItemId}
-                episodeId={session.descriptor.episodeId}
-                player={() => ({
-                  mediaItemId: session.descriptor!.mediaItemId,
-                  season: session.target.season,
-                  episode: session.target.episode,
-                  embedUrl: session.url,
-                  expectedDuration: lastDuration.current,
-                })}
-                title={
-                  session.target.mediaType === "tv"
-                    ? `${session.descriptor.title} - S${session.target.season} E${session.target.episode}`
-                    : session.descriptor.title
-                }
-              />
-            )}
-
-            <button
-              className="btn btn-sm"
-              type="button"
-              disabled={busy || offline}
-              onClick={() => void start(provider, true)}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              Reload player
-            </button>
-            <button
-              className="btn btn-sm"
-              type="button"
-              disabled={busy || offline}
-              onClick={() => {
-                const next =
-                  session.provider === "vidsrc" ? "vidsrc-to" : "vidsrc";
-                void start(next, true);
-              }}
-            >
-              Try alternate server
-            </button>
-            <button
-              className="btn btn-ghost btn-sm"
-              type="button"
-              onClick={() => {
-                flushPendingProgress();
-                requestVersion.current++;
-                sessionVersion.current++;
-                setBusy(false);
-                setError(null);
-                setSaveError(false);
-                setStatus("loading");
-                setSession(null);
-              }}
-            >
-              Close player
-            </button>
-          </div>
-          {(status === "slow" || status === "error") && (
-            <p className="notice-bar tone-warning" role="status">
-              If playback has not started, reload or try the alternate server.
-              The provider may be unavailable or may block embedded playback.
-            </p>
-          )}
-          {session.provider === "vidsrc-to" && (
-            <p className="muted-copy">
-              The alternate server does not provide verified progress events.
-              Resume tracking and automatic next-episode playback are available
-              on the main VidSrc server.
-            </p>
+            )
           )}
           {autoNextNotice && (
             <p className="muted-copy" role="status">
@@ -914,8 +818,7 @@ const StreamScreen: React.FC<{
           )}
           {saveError && (
             <p className="notice-bar tone-warning" role="status">
-              Playback can continue, but your latest position could not be
-              saved.
+              Playback can continue, but your latest position could not be saved.
             </p>
           )}
         </>
@@ -923,7 +826,8 @@ const StreamScreen: React.FC<{
         <div className="stream-stage stream-placeholder">
           {backdrop && (
             <Artwork
-              src={wideArtwork(backdrop) ?? null}
+              src={wideArtwork(backdrop, "original") ?? null}
+              eager
               title={title}
               className="stream-placeholder-art"
             />
@@ -939,13 +843,200 @@ const StreamScreen: React.FC<{
           </p>
         </div>
       )}
+      <div className="watch-toolbar">
+        <form
+          className={`stream-controls${mediaItemId && mediaType === "movie" ? " stream-controls-movie" : ""}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
+          {!mediaItemId && (
+            <>
+              <label className="stream-field">
+                Type
+                <Select
+                  ariaLabel="Media type"
+                  value={mediaType}
+                  options={[
+                    { value: "movie", label: "Movie" },
+                    { value: "tv", label: "TV series" },
+                  ]}
+                  onChange={(value) => {
+                    setMediaType(value as "movie" | "tv");
+                  }}
+                />
+              </label>
+              <label className="stream-field stream-id">
+                TMDB or IMDb ID
+                <input
+                  value={externalId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setExternalId(id);
+                    if (id.trim().startsWith("tt")) setProvider("vidsrc");
+                    else if (externalId.trim().startsWith("tt")) setProvider(automaticServers[0]);
+                  }}
+                  placeholder="603 or tt0133093"
+                  maxLength={14}
+                  required
+                  aria-describedby={error ? "stream-error" : undefined}
+                />
+              </label>
+            </>
+          )}
+          {mediaType === "tv" && (
+            <>
+              <div className="stream-field stream-season-field">
+                <label htmlFor="stream-season">Season</label>
+                {hasSeasonMenu || optionsLoading ? (
+                  <Select
+                    id="stream-season"
+                    ariaLabel="Season"
+                    value={season}
+                    disabled={controlsDisabled || optionsLoading}
+                    placeholder="Loading seasons..."
+                    options={(options?.seasons ?? []).map((item) => ({
+                      value: String(item.seasonNumber),
+                      label: item.seasonNumber === 0 ? "Specials" : `Season ${item.seasonNumber}`,
+                    }))}
+                    onChange={(value) => {
+                      if (value === season) return;
+                      setSeason(value);
+                      setEpisode("");
+                    }}
+                  />
+                ) : (
+                  <input
+                    id="stream-season"
+                    type="number"
+                    min="0"
+                    max="999"
+                    step="1"
+                    required
+                    disabled={controlsDisabled || optionsLoading}
+                    value={season}
+                    onChange={(e) => setSeason(e.target.value)}
+                  />
+                )}
+              </div>
+              <div className="stream-field stream-episode-field">
+                <label htmlFor="stream-episode">Episode</label>
+                {hasEpisodeMenu || optionsLoading ? (
+                  <Select
+                    id="stream-episode"
+                    ariaLabel="Episode"
+                    value={episode}
+                    disabled={controlsDisabled || optionsLoading}
+                    placeholder={optionsLoading ? "Loading episodes..." : "Choose an episode"}
+                    options={[
+                      ...(episode && !optionsLoading && episodeIndex < 0
+                        ? [
+                            {
+                              value: episode,
+                              label: `Episode ${episode} (current)`,
+                            },
+                          ]
+                        : []),
+                      ...(options?.episodes ?? []).map((item) => ({
+                        value: String(item.episodeNumber),
+                        label: `E${String(item.episodeNumber).padStart(2, "0")}${item.title ? ` - ${item.title}` : ""}`,
+                      })),
+                    ]}
+                    onChange={changeEpisode}
+                  />
+                ) : (
+                  <input
+                    id="stream-episode"
+                    type="number"
+                    min="1"
+                    max="9999"
+                    step="1"
+                    required
+                    disabled={controlsDisabled}
+                    value={episode}
+                    onChange={(e) => setEpisode(e.target.value)}
+                  />
+                )}
+              </div>
+              {hasEpisodeMenu && (
+                <div
+                  className="stream-episode-navigation"
+                  role="group"
+                  aria-label="Episode navigation"
+                >
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label="Previous episode"
+                    data-tooltip="Previous episode"
+                    disabled={controlsDisabled || optionsLoading || !previousEpisode}
+                    onClick={() =>
+                      previousEpisode && changeEpisode(String(previousEpisode.episodeNumber))
+                    }
+                  >
+                    <SkipBack size={17} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label="Next episode"
+                    data-tooltip="Next episode"
+                    disabled={controlsDisabled || optionsLoading || !nextEpisode}
+                    onClick={() => nextEpisode && changeEpisode(String(nextEpisode.episodeNumber))}
+                  >
+                    <SkipForward size={17} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          <div className="stream-field stream-server-field">
+            <label htmlFor="stream-server">Server</label>
+            <Select
+              id="stream-server"
+              ariaLabel="Streaming server"
+              value={provider}
+              disabled={controlsDisabled}
+              options={STREAM_PROVIDERS.filter(
+                (p) => p.id === "vidsrc" || !externalId.trim().startsWith("tt"),
+              ).map((p) => ({
+                value: p.id,
+                label: p.label,
+              }))}
+              onChange={(value) => {
+                if (value === provider) return;
+                if (session) void start(value as StreamProviderId, true);
+                else setProvider(value as StreamProviderId);
+              }}
+            />
+          </div>
+          {(!session ||
+            !mediaItemId ||
+            (mediaType === "tv" && !hasEpisodeMenu && !optionsLoading)) && (
+            <button
+              className="btn btn-primary stream-open"
+              type="submit"
+              disabled={controlsDisabled || (mediaType === "tv" && episode === "")}
+            >
+              <Play size={15} aria-hidden="true" />
+              {busy ? "Opening..." : session && mediaType === "tv" ? "Play episode" : "Load player"}
+            </button>
+          )}
+          {mediaType === "tv" && (
+            <p className="stream-controls-hint" role="status">
+              {optionsLoading
+                ? "Loading episode list..."
+                : optionsError
+                  ? "Episode list unavailable. Enter the season and episode numbers to keep watching."
+                  : hasEpisodeMenu
+                    ? "Choose an episode to play. Switch servers if playback stalls."
+                    : "No episodes listed for this season. Enter an episode number to play."}
+            </p>
+          )}
+        </form>
+      </div>
       <MovieCollectionShelf details={mediaDetails} />
-      <p className="stream-footnote">
-        The selected server runs its own player and may show ads. Video,
-        subtitles, quality, and availability come from that server. Catalog
-        titles save watch progress on this device when the server reports it.
-        Direct ID sessions do not save history.
-      </p>
     </section>
   );
 };

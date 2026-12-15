@@ -3,9 +3,19 @@ import type { MediaDetails } from '../../platform';
 // Keep this list aligned with frame-src in tauri.conf.json. No user-supplied origins.
 export const STREAM_PROVIDERS = [
   { id: 'vidsrc', label: 'VidSrc', origin: 'https://vidsrc.sh', events: true },
-  { id: 'vidsrc-to', label: 'VidSrc.to (alternate)', origin: 'https://vidsrc.to', events: false },
+  { id: 'vidlink', label: 'VidLink', origin: 'https://vidlink.pro', events: true },
+  ...(['Bravo', 'vBlaze', 'Delta', 'Cobra', 'vRapid'] as const).map(server => ({
+    id: `vidfast-${server}` as const, label: `VidFast · ${server}`, server,
+    origin: 'https://player.vidfast.vc', events: true,
+  })),
 ] as const;
 export type StreamProviderId = typeof STREAM_PROVIDERS[number]['id'];
+export const streamServers: readonly StreamProviderId[] = [
+  ...STREAM_PROVIDERS.filter(provider => 'server' in provider).map(provider => provider.id), 'vidlink', 'vidsrc',
+];
+// Keep every configured server available in the picker. Cobra stalls before
+// metadata on the tested titles, and VidSrc's public embed requires a click.
+export const automaticServers = streamServers.filter(id => id !== 'vidfast-Cobra' && id !== 'vidsrc');
 export interface StreamTarget {
   mediaType: 'movie' | 'tv';
   id: string;
@@ -29,24 +39,65 @@ export function validateTarget(target: StreamTarget): StreamTarget {
   return { mediaType: 'movie', id };
 }
 
-export function buildEmbedUrl(providerId: StreamProviderId, target: StreamTarget, startAt = 0, autoNext = false): string {
+// Only an exact match can turn a direct IMDb session into a numeric session.
+// Never navigate to an embed URL supplied by the metadata response.
+export async function resolveVidSrcTarget(target: StreamTarget, signal: AbortSignal): Promise<StreamTarget | null> {
+  const clean = validateTarget(target);
+  if (!clean.id.startsWith('tt')) return null;
+  const tv = clean.mediaType === 'tv';
+  const path = tv ? `tv/${clean.id}/${clean.season}/${clean.episode}` : `movie/${clean.id}`;
+  const response = await fetch(`https://vidsrc.sh/info/${path}.json`, {
+    signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+  });
+  if (!response.ok) return null;
+  const info = await response.json();
+  if (info?.imdb_id !== clean.id || info.type !== (tv ? 'episode' : 'movie')) return null;
+  if (tv && (String(info.season) !== String(clean.season) || String(info.episode) !== String(clean.episode))) return null;
+  const id = info.tmdb_id;
+  if ((typeof id !== 'string' && typeof id !== 'number') || !/^[1-9]\d{0,11}$/.test(String(id))) return null;
+  return { ...clean, id: String(id) };
+}
+
+export function buildEmbedUrl(providerId: StreamProviderId, target: StreamTarget, startAt = 0, autoNext = false, autoplay = false): string {
   const provider = STREAM_PROVIDERS.find((p) => p.id === providerId);
   if (!provider) throw new Error('Unknown streaming provider.');
   const clean = validateTarget(target);
+  if (providerId === 'vidlink' && clean.id.startsWith('tt')) {
+    throw new Error('VidLink needs a numeric TMDB ID. Choose VidSrc for an IMDb ID.');
+  }
+  if ('server' in provider) {
+    if (clean.id.startsWith('tt')) throw new Error('This server needs a numeric TMDB ID.');
+    const path = clean.mediaType === 'tv'
+      ? '/tv/' + clean.id + '/' + clean.season + '/' + clean.episode
+      : '/movie/' + clean.id;
+    const url = new URL(path, provider.origin);
+    url.searchParams.set('server', provider.server);
+    url.searchParams.set('autoPlay', String(autoplay));
+    if (clean.mediaType === 'tv') {
+      // Ruvie prepares each new episode with its own progress and resume point.
+      url.searchParams.set('autoNext', 'false');
+      url.searchParams.set('nextButton', 'false');
+    }
+    if (Number.isFinite(startAt) && startAt > 0)
+      url.searchParams.set('startAt', String(Math.floor(startAt)));
+    return url.href;
+  }
+  const prefix = providerId === 'vidlink' ? '' : '/embed';
   const path = clean.mediaType === 'tv'
-    ? `/embed/tv/${clean.id}/${clean.season}/${clean.episode}`
-    : `/embed/movie/${clean.id}`;
+    ? `${prefix}/tv/${clean.id}/${clean.season}/${clean.episode}`
+    : `${prefix}/movie/${clean.id}`;
   const url = new URL(path, provider.origin);
   if (provider.events) {
-    url.searchParams.set('autoplay', '0');
+    url.searchParams.set('autoplay', providerId === 'vidlink' ? String(autoplay) : autoplay ? '1' : '0');
     // Keep the same player alive for continuous playback; Ruvie follows verified completion events.
-    if (clean.mediaType === 'tv') url.searchParams.set('autonext', autoNext ? '1' : '0');
+    if (clean.mediaType === 'tv' && providerId === 'vidsrc') url.searchParams.set('autonext', autoNext ? '1' : '0');
+    if (providerId === 'vidlink') url.searchParams.set('nextbutton', 'false');
     if (Number.isFinite(startAt) && startAt > 0) url.searchParams.set('startAt', String(Math.floor(startAt)));
   }
   return url.href;
 }
 
-export function catalogStreamTarget(details: MediaDetails): StreamTarget | null {
+export function catalogStreamTarget(details: Pick<MediaDetails, "item" | "externalRefs">): StreamTarget | null {
   const { kind } = details.item;
   if (kind !== 'movie' && kind !== 'series') return null;
   const mediaType = kind === 'movie' ? 'movie' : 'tv';
@@ -81,10 +132,13 @@ export function readPlaybackEvent(
   }
   if (!payload || payload.type !== 'PLAYER_EVENT') return null;
   const data = payload.data;
-  const info = data?.player_info;
+  const legacy = providerId === 'vidsrc';
+  const info = legacy ? data?.player_info : data;
   if (!info || info.mediaType !== target.mediaType) return null;
-  const expected = target.id.startsWith('tt') ? info.imdb : info.tmdb;
-  if (String(expected) !== target.id) return null;
+  const expected = providerId === 'vidlink' ? info.mtmdbId
+    : 'server' in provider ? info.tmdbId
+    : target.id.startsWith('tt') ? info.imdb : info.tmdb;
+  if ((typeof expected !== 'number' && typeof expected !== 'string') || String(expected) !== target.id) return null;
   if (target.mediaType === 'tv') {
     const rawSeason = info.season;
     const rawEpisode = info.episode;
@@ -102,10 +156,20 @@ export function readPlaybackEvent(
       return null;
     }
   }
-  const { player_status: status, player_progress: position, player_duration: duration } = data;
+  const statuses: Record<string, PlaybackEvent['status']> = { play: 'playing', timeupdate: 'playing', pause: 'paused', seeked: 'seeked', ended: 'completed' };
+  const status = legacy ? data.player_status : statuses[data.event];
+  const position = legacy ? data.player_progress : data.currentTime;
+  const duration = legacy ? data.player_duration : data.duration;
   if (!['playing', 'paused', 'completed', 'seeked'].includes(status) ||
       typeof position !== 'number' || !Number.isFinite(position) || position < 0 ||
       typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 ||
       duration > 7 * 24 * 3600 || position > duration + 5) return null;
   return { status, position: Math.min(position, duration), duration };
+}
+
+/** Failure notices have no title identity, so trust only the active frame and origin. */
+export function readPlayerFailure(event: MessageEvent, frameWindow: Window | null, providerId: StreamProviderId): boolean {
+  const provider = STREAM_PROVIDERS.find((item) => item.id === providerId);
+  return Boolean(providerId === 'vidsrc' && frameWindow && event.source === frameWindow &&
+    event.origin === provider?.origin && event.data?.type === 'MEDIA_NOT_FOUND');
 }

@@ -8,6 +8,7 @@ import {
   setPlatformAdapterForTesting,
 } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
+import { setIncognito } from '../../lib/privacy';
 
 import {
   convertClientAssFallbackToVtt,
@@ -18,10 +19,67 @@ import {
 } from './subtitleEngine';
 
 afterEach(() => {
+  setIncognito(false);
   setPlatformAdapterForTesting(null);
 });
 
 describe('PlayerPage controls, captions, next episode, and progress persistence (T03.1–Phase 13)', () => {
+  it('does not save the last private frame when closing after switching off incognito', async () => {
+    const saveWatchProgress = vi.fn().mockResolvedValue({});
+    const url = 'http://ruvie-media.localhost/item/private';
+    setPlatformAdapterForTesting({ ...browserPlatformAdapter, supportsNativeFeatures: true, saveWatchProgress,
+      getPlaybackDescriptor: vi.fn().mockResolvedValue({
+        sourceId: 'source', mediaItemId: 'film', mimeType: 'video/mp4', streamUrl: url,
+        isOffline: true, subtitles: [], chapters: [], durationSeconds: 80, resumePositionSeconds: 0,
+      }),
+      getPlaybackSkipSegments: vi.fn().mockResolvedValue([]),
+    });
+    setIncognito(true);
+    const view = render(<MemoryRouter initialEntries={['/player/source']}>
+      <Routes><Route path="/player/:sourceId" element={<PlayerPage settings={DEFAULT_APP_SETTINGS} />} /></Routes>
+    </MemoryRouter>);
+    await waitFor(() => expect(view.container.querySelector('.player-video')).toHaveAttribute('src', url));
+    const video = view.container.querySelector('video')!;
+    Object.defineProperty(video, 'duration', { value: 80 });
+    fireEvent.loadedMetadata(video);
+    video.currentTime = 24;
+    fireEvent.timeUpdate(video);
+    fireEvent.pause(video);
+    saveWatchProgress.mockClear();
+    setIncognito(false);
+    view.unmount();
+    expect(saveWatchProgress).not.toHaveBeenCalled();
+  });
+
+  it('attaches a local source while metadata and bookmarks are still pending', async () => {
+    const create = vi.spyOn(document, 'createElement');
+    try {
+      const url = 'http://ruvie-media.localhost/item/live';
+      const pending = vi.fn(() => new Promise<never>(() => {}));
+      setPlatformAdapterForTesting({
+        ...browserPlatformAdapter,
+        getPlaybackDescriptor: vi.fn().mockResolvedValue({
+          sourceId: 'source', mediaItemId: 'film', mimeType: 'video/mp4', streamUrl: url,
+          isOffline: true, subtitles: [], chapters: [], durationSeconds: 60, resumePositionSeconds: 0,
+        }),
+        listVideoBookmarks: pending,
+        getMediaDetails: pending,
+        getPlaybackSkipSegments: vi.fn().mockResolvedValue([]),
+      });
+      const { container } = render(<MemoryRouter initialEntries={['/player/source']}>
+        <Routes><Route path="/player/:sourceId" element={<PlayerPage settings={DEFAULT_APP_SETTINGS} />} /></Routes>
+      </MemoryRouter>);
+      await waitFor(() => expect(container.querySelector('.player-video')).toHaveAttribute('src', url));
+      expect(pending).toHaveBeenCalledTimes(2);
+      const videos = () => create.mock.calls.filter(([tag]) => tag === 'video');
+      expect(videos()).toHaveLength(1);
+      const seek = container.querySelector('.player-seek-wrap')!;
+      fireEvent.mouseMove(seek, { clientX: 24 });
+      fireEvent.mouseMove(seek, { clientX: 32 });
+      expect(videos()).toHaveLength(2);
+    } finally { create.mockRestore(); }
+  });
+
   it('parses cues and applies positive/negative subtitle sync offset accurately', () => {
     const cues = parseVttOrSrtCues('WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nLine A\n');
     expect(cues).toHaveLength(1);
@@ -239,6 +297,8 @@ describe('PlayerPage controls, captions, next episode, and progress persistence 
     fireEvent.keyDown(speedTrigger, { key: ' ' });
     expect(screen.getByRole('listbox', { name: 'Playback speed' })).toBeInTheDocument();
     expect(playSpy).not.toHaveBeenCalled();
+    fireEvent.keyDown(speedTrigger, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
     // Skip intro button appears and jumps timeline past intro
     expect(await screen.findByRole('button', { name: /Skip intro/i })).toBeInTheDocument();
@@ -258,6 +318,12 @@ describe('PlayerPage controls, captions, next episode, and progress persistence 
     expect(screen.getByLabelText(/Volume boost/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Picture' }));
     expect(screen.getByLabelText(/Contrast/i)).toBeInTheDocument();
+    const beforeAdjust = videoEl.currentTime;
+    fireEvent.keyDown(screen.getByLabelText(/Contrast/i), { key: 'ArrowRight' });
+    expect(videoEl.currentTime).toBe(beforeAdjust);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Picture' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Playback studio settings' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Playback studio settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     expect(screen.getByRole('button', { name: 'Mark A' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save scene bookmark' }));
