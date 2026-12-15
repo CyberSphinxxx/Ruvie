@@ -28,6 +28,13 @@ export function humanizeError(err: unknown): {
         needsSettings: false,
       };
     }
+    if (lower.includes('tmdb') && lower.includes('token') && lower.includes('remove')) {
+      return {
+        title: 'Check your TMDB token',
+        message: 'Replace the token or remove it in Settings → Online catalogs to use public feeds.',
+        needsSettings: true,
+      };
+    }
     if (lower.includes('download') || lower.includes('media server')) {
       return {
         title: 'Access denied',
