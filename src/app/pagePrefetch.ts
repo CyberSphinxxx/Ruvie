@@ -1,10 +1,8 @@
 import { wideArtwork } from "../components/Artwork";
 import { animeQuery, youtubeId } from "../features/discovery/anilist";
-import { titlePresentation } from "../features/discovery/titleMetadata";
 import { firstCatalogPage, novelCatalog } from "../lib/catalogCache";
 import { canPrefetch } from "../lib/canPrefetch";
 import { detailPrefetch } from "../lib/detailPrefetch";
-import { launching } from "./launch";
 import { publicResources, resources } from "../lib/resources";
 import type { MediaKind, PlatformAdapter } from "../platform";
 
@@ -23,17 +21,6 @@ export async function prefetchPage(platform: PlatformAdapter, path: string) {
     const { items } = await firstCatalogPage(platform, kind, provider);
     if (provider === "anilist" && cache === publicResources(platform) && canPrefetch()) detailPrefetch(platform).addLanding(items);
     artwork = [items[0]?.backdropUrl ?? items[0]?.posterUrl, ...items.slice(0, 6).map(item => item.posterUrl)];
-    if (platform.runtime === "tauri" && kind !== "manga" && cache === publicResources(platform) && canPrefetch()) {
-      // One decoration at a time per shelf. Give the active page priority.
-      void cache.load("logos:" + path, async () => {
-        for (const item of items.slice(0, kind === "anime" ? 2 : 5)) {
-          if (launching() && item !== items[0]) await new Promise(resolve => window.setTimeout(resolve, 350));
-          if (cache !== publicResources(platform) || !canPrefetch()) break;
-          if (item.origin === provider) await titlePresentation(item).catch(() => {});
-        }
-        return true;
-      }, 300_000).catch(() => {});
-    }
   } else if (path === "/novels") {
     const { books } = await novelCatalog(platform, "", 1);
     if (cache === publicResources(platform) && canPrefetch()) detailPrefetch(platform).addLanding(books);
@@ -70,32 +57,20 @@ export async function prefetchPage(platform: PlatformAdapter, path: string) {
 }
 
 export function schedulePagePrefetch(platform: PlatformAdapter, current: string) {
-  const queue = [...sections.keys(), "/novels", "/explore", "/library", "/settings"].filter(path => path !== current);
-  let cancelled = false;
-  let active = 0;
+  // Only local work runs unprompted. Navigation intent can still warm one catalog.
+  const queue = ["/library", "/settings"].filter(path => path !== current);
   let timer: number | undefined;
-  const next = () => {
-    timer = undefined;
-    if (cancelled || !canPrefetch() || !queue.length || active >= 2) return;
-    active++;
-    const path = queue.shift()!;
-    void prefetchPage(platform, path).catch(() => {}).finally(() => {
-      active--;
-      if (!cancelled && queue.length && timer === undefined) timer = window.setTimeout(next, 150);
-    });
-    if (queue.length && active < 2) timer = window.setTimeout(next, 150);
-  };
   const schedule = () => {
-    if (!canPrefetch() || !queue.length || timer !== undefined) return;
+    if (!canPrefetch() || timer !== undefined) return;
     timer = window.setTimeout(() => {
-      if (canPrefetch()) void publicResources(platform).load("moods", () => platform.listMoods(), 300_000).catch(() => {});
-      next();
+      if (!canPrefetch()) { timer = undefined; return; }
+      void publicResources(platform).load("moods", () => platform.listMoods(), 300_000).catch(() => {});
+      for (const path of queue) void prefetchPage(platform, path).catch(() => {});
     }, 500);
   };
   schedule();
   document.addEventListener("visibilitychange", schedule);
   return () => {
-    cancelled = true;
     window.clearTimeout(timer);
     document.removeEventListener("visibilitychange", schedule);
   };
