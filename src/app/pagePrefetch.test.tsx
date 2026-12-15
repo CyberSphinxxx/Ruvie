@@ -71,7 +71,7 @@ it("retains public pages on local changes and drops them when privacy settings c
   expect(platform.browseCatalog).toHaveBeenCalledTimes(2);
 });
 
-it("skips offline requests, continues after a failed prefetch and stops when cancelled", async () => {
+it("avoids background catalog requests and retries failed navigation intent", async () => {
   vi.useFakeTimers();
   const platform = adapter();
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -83,7 +83,9 @@ it("skips offline requests, continues after a failed prefetch and stops when can
   await vi.advanceTimersByTimeAsync(660);
   stop();
   await vi.advanceTimersByTimeAsync(5000);
-  expect(platform.browseCatalog.mock.calls.map(([query]) => query.kind)).toEqual(["movie", "anime"]);
+  expect(platform.browseCatalog).not.toHaveBeenCalled();
+  expect(platform.searchNovels).not.toHaveBeenCalled();
+  await expect(prefetchPage(platform, "/movies")).rejects.toThrow("Unavailable");
   await firstCatalogPage(platform, "movie", "tmdb");
-  expect(platform.browseCatalog).toHaveBeenCalledTimes(3);
+  expect(platform.browseCatalog).toHaveBeenCalledTimes(2);
 });
