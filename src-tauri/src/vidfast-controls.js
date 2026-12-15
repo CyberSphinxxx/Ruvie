@@ -5,6 +5,22 @@
       location.origin !== "https://player.vidfast.vc" ||
       !/^\/(?:movie\/[1-9]\d{0,11}|tv\/[1-9]\d{0,11}\/(?:0|[1-9]\d{0,2})\/[1-9]\d{0,3})\/?$/.test(location.pathname)) return;
 
+  // The parent owns the fullscreen element so changing episodes keeps the
+  // stage expanded and WebView2 can use the same fallback as local video.
+  const toggleFullscreen = () => window.parent.postMessage("ruvie:toggle-fullscreen", "*");
+  window.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey ||
+        event.shiftKey || event.metaKey ||
+        event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]')) return;
+    if (event.key === "Escape") {
+      window.parent.postMessage("ruvie:exit-fullscreen", "*");
+    } else if (event.key.toLowerCase() === "f" && document.querySelector(".vf-player")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toggleFullscreen();
+    }
+  }, true);
+
   window.addEventListener("click", event => {
     if (event.button !== 0 || event.defaultPrevented || event.ctrlKey ||
         event.altKey || event.shiftKey || event.metaKey) return;
@@ -24,14 +40,14 @@
       return;
     }
 
-    // The fullscreen toggle has no label or dedicated class. It is the
-    // unmarked final button after Settings, distinct from the PiP button.
-    if (document.fullscreenEnabled &&
-        button.matches(".vf-settings-button ~ button:not(.vf-button):last-child")) {
+    // Current embeds put a spacer after the labeled fullscreen button.
+    // Older embeds use an unmarked final button after Settings and PiP.
+    const label = button.getAttribute("aria-label") || button.title;
+    if (button.matches(".vf-fullscreen-button") || /full[\s-]?screen/i.test(label) ||
+        (!label && button.matches(".vf-settings-button ~ button:not(.vf-button):last-of-type"))) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      const change = document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen();
-      void change.catch(() => {});
+      toggleFullscreen();
       return;
     }
 
