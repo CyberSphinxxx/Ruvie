@@ -170,6 +170,7 @@ describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth g
   it.each(["anime", "manga"] as const)("opens the public %s catalog without a key or opt-in", async (kind) => {
     const browseCatalog = vi.fn().mockResolvedValue({
       items: [], page: 1, totalPages: 1, totalResults: 0, provider: "anilist",
+      attribution: "Anime and manga metadata by AniList (public, read-only catalog).",
     });
     const listCredentials = vi.fn().mockResolvedValue([]);
     setPlatformAdapterForTesting({ ...browserPlatformAdapter, browseCatalog, listCredentials });
@@ -182,6 +183,8 @@ describe("DiscoverPage moods, offline vs info-only clarity, and humanized auth g
       expect.objectContaining({ kind }), "anilist",
     ));
     expect(listCredentials).not.toHaveBeenCalled();
+    await screen.findByText("Nothing here yet");
+    expect(screen.queryByText(/metadata by AniList/i)).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Catalog source" })).not.toBeInTheDocument();
   });
 
