@@ -252,7 +252,8 @@ impl DownloadManager {
             r#"
             SELECT id, media_item_id, episode_id, chapter_id, source_id, title,
                    job_kind, state, received_bytes, total_bytes, completed_units, total_units,
-                   supports_range, managed_rel_path, error_code, error_message, created_at, updated_at
+                   supports_range, managed_rel_path, error_code, error_message, created_at, updated_at,
+                   (SELECT poster_url FROM media_items WHERE id = downloads.media_item_id) AS poster_url
             FROM downloads
             ORDER BY created_at DESC
             "#,
@@ -269,7 +270,8 @@ impl DownloadManager {
             r#"
             SELECT id, media_item_id, episode_id, chapter_id, source_id, title,
                    job_kind, state, received_bytes, total_bytes, completed_units, total_units,
-                   supports_range, managed_rel_path, error_code, error_message, created_at, updated_at
+                   supports_range, managed_rel_path, error_code, error_message, created_at, updated_at,
+                   (SELECT poster_url FROM media_items WHERE id = downloads.media_item_id) AS poster_url
             FROM downloads WHERE id = ?1
             "#,
             params![job_id],
@@ -700,7 +702,7 @@ impl DownloadManager {
                 SELECT id, media_item_id, episode_id, chapter_id, source_id, title,
                        job_kind, state, received_bytes, total_bytes, completed_units, total_units,
                        supports_range, managed_rel_path, error_code, error_message, created_at, updated_at,
-                       source_url, etag, last_modified, request_context
+                       source_url, etag, last_modified, request_context, NULL AS poster_url
                 FROM downloads WHERE id = ?1
                 "#,
                 params![job_id],
@@ -1380,6 +1382,7 @@ fn row_to_download_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJob> {
         chapter_id: r.get(3)?,
         source_id: r.get(4)?,
         title: r.get(5)?,
+        poster_url: r.get("poster_url")?,
         job_kind: DownloadJobKind::parse(&kind_str).unwrap_or(DownloadJobKind::DirectVideo),
         state: DownloadState::parse(&state_str).unwrap_or(DownloadState::Failed),
         received_bytes: received.max(0) as u64,
@@ -1443,7 +1446,7 @@ mod tests {
                 overview: None,
                 release_year: None,
                 runtime_minutes: None,
-                poster_url: None,
+                poster_url: Some("https://example.com/poster.jpg".into()),
                 backdrop_url: None,
                 genres: vec![],
                 origin: MediaOrigin::Tmdb,
@@ -1472,6 +1475,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(job.id, same.id);
+        assert_eq!(job.poster_url, item.poster_url);
+        assert_eq!(manager.list_jobs().unwrap()[0].poster_url, item.poster_url);
         let completed = wait_for_terminal(&manager, &job.id).await;
         assert_eq!(
             completed.state,
