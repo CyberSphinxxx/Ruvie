@@ -34,7 +34,7 @@ impl ApiError {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum CoreError {
     #[error("{0}")]
     InvalidInput(String),
