@@ -54,10 +54,11 @@ describe("DetailsPage resilience and playlist dropdown stability (Deep Audit)", 
       screen.queryByRole("link", { name: "Play now" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Attach a source")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
-      "href",
-      "/stream/catalog-film?download=1",
-    );
+    const download = screen.getByRole("link", { name: "Download" });
+    expect(download).toHaveAttribute("href", "/stream/catalog-film?download=1");
+    const list = screen.getByRole("button", { name: "My list" });
+    expect(screen.getByRole("button", { name: "Favorite" })).toAppearBefore(list);
+    expect(list).toAppearBefore(download);
   });
 
   it("switches playlists without reloading details and preserves view on inline action errors", async () => {
