@@ -12,13 +12,26 @@ export function DiscoveryServices({ settings }: { settings: AppSettings }) {
   }, []);
   useEffect(() => {
     if (settings.titleNotifications === false || settings.incognitoMode) return;
-    const check = () => void checkFollowing().catch(() => {});
-    check();
-    const timer = setInterval(check, 15 * 60 * 1000);
-    window.addEventListener("online", check);
+    // Spread automatic checks across devices after launch and reconnection.
+    let pending: number | undefined;
+    let active = true;
+    const run = async () => {
+      await checkFollowing().catch(() => {});
+      if (active) {
+        clearTimeout(pending);
+        pending = window.setTimeout(run, 15 * 60 * 1000);
+      }
+    };
+    const schedule = () => {
+      clearTimeout(pending);
+      if (navigator.onLine) pending = window.setTimeout(run, 5000 + Math.random() * 25000);
+    };
+    schedule();
+    window.addEventListener("online", schedule);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("online", check);
+      active = false;
+      clearTimeout(pending);
+      window.removeEventListener("online", schedule);
     };
   }, [settings.titleNotifications, settings.incognitoMode]);
   return null;
