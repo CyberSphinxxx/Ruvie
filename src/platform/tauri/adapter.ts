@@ -92,6 +92,8 @@ export const tauriPlatformAdapter: PlatformAdapter = {
   removeCredential: (provider) =>
     callCommand<CredentialStatus>("credential_remove", { provider }),
 
+  catalogMetadata: (request) => callCommand("catalog_metadata", { request }),
+  clearCatalogCache: () => callCommand<void>("catalog_clear_cache"),
   listMoods: () => callCommand<MoodDefinition[]>("moods_list"),
   browseCatalog: (query, provider) =>
     callCommand<CatalogPage>("catalog_browse", {
