@@ -322,6 +322,29 @@ CREATE TABLE activity_completions (
 );
 "#,
     },
+    Migration {
+        version: 7,
+        name: "paged_history",
+        sql: r#"
+ALTER TABLE watch_progress ADD COLUMN history_hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE read_progress ADD COLUMN history_hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE novel_progress ADD COLUMN history_hidden INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX history_watch ON watch_progress(updated_at DESC, id DESC) WHERE history_hidden = 0;
+CREATE INDEX history_manga ON read_progress(updated_at DESC, id DESC) WHERE history_hidden = 0;
+CREATE INDEX library_manga ON read_progress(media_item_id, updated_at DESC, id DESC);
+CREATE INDEX history_novels ON novel_progress(updated_at DESC, book_id DESC) WHERE history_hidden = 0;
+CREATE INDEX history_episode_sources ON sources(media_item_id, COALESCE(episode_id, ''));
+CREATE INDEX history_chapter_sources ON sources(media_item_id, chapter_id);
+
+-- A later save restores the row, including saves from a library import.
+CREATE TRIGGER watch_again AFTER UPDATE OF updated_at ON watch_progress WHEN OLD.history_hidden
+BEGIN UPDATE watch_progress SET history_hidden = 0 WHERE id = NEW.id; END;
+CREATE TRIGGER read_again AFTER UPDATE OF updated_at ON read_progress WHEN OLD.history_hidden
+BEGIN UPDATE read_progress SET history_hidden = 0 WHERE id = NEW.id; END;
+CREATE TRIGGER novel_again AFTER UPDATE OF updated_at ON novel_progress WHEN OLD.history_hidden
+BEGIN UPDATE novel_progress SET history_hidden = 0 WHERE book_id = NEW.book_id; END;
+"#,
+    },
 ];
 
 #[cfg(test)]
