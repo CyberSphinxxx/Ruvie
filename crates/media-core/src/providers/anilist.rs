@@ -1,4 +1,7 @@
+use super::requests::{Cooldown, Requests};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 use serde::Deserialize;
 
@@ -80,6 +83,9 @@ pub struct AniListMetadataProvider {
     db: Arc<Database>,
     http: reqwest::Client,
     endpoint: String,
+    requests: Requests,
+    permits: Semaphore,
+    cooldown: Cooldown,
 }
 
 impl AniListMetadataProvider {
@@ -88,7 +94,73 @@ impl AniListMetadataProvider {
             db,
             http: build_credential_safe_http_client(),
             endpoint: ANILIST_GRAPHQL_URL.to_string(),
+            requests: Requests::default(),
+            permits: Semaphore::new(2),
+            cooldown: Cooldown::default(),
         }
+    }
+
+    /// Anime, manga, discovery and novel metadata share one per-device budget.
+    /// Only fixed queries constructed in Rust reach this method.
+    pub(crate) async fn graphql(&self, body: serde_json::Value) -> CoreResult<Arc<str>> {
+        let payload = body.to_string();
+        let key = Sha256::digest(payload.as_bytes()).into();
+        self.requests
+            .share(key, async || {
+                self.cooldown.check()?;
+                let _permit = tokio::time::timeout(
+                    std::time::Duration::from_secs(12),
+                    self.permits.acquire(),
+                )
+                .await
+                .map_err(|_| {
+                    CoreError::RateLimit("AniList is busy. Please try again later.".into())
+                })?
+                .map_err(|_| CoreError::SourceUnavailable("AniList is unavailable.".into()))?;
+                self.cooldown.check()?;
+                let response = self
+                    .http
+                    .post(&self.endpoint)
+                    .header("Content-Type", "application/json")
+                    .header(
+                        "User-Agent",
+                        "Ruvie/1 (https://github.com/CyberSphinxxx/Ruvie)",
+                    )
+                    .body(payload)
+                    .send()
+                    .await
+                    .map_err(|_| {
+                        CoreError::Offline(
+                            "Unable to reach AniList. Imported media still works offline.".into(),
+                        )
+                    })?;
+                self.cooldown.observe(&response)?;
+                match response.status().as_u16() {
+                    200..=299 => (),
+                    408 | 500..=599 => {
+                        return Err(CoreError::Offline(
+                            "AniList is temporarily unavailable.".into(),
+                        ))
+                    }
+                    401 | 403 => {
+                        return Err(CoreError::SourceUnavailable(
+                            "AniList is temporarily refusing catalog requests. Try again later."
+                                .into(),
+                        ))
+                    }
+                    status => {
+                        return Err(CoreError::SourceUnavailable(format!(
+                            "AniList metadata request failed with HTTP {status}"
+                        )))
+                    }
+                }
+                let bytes =
+                    read_bounded_bytes(response, MAX_ANILIST_RESPONSE_BYTES, "AniList response")
+                        .await?;
+                String::from_utf8(bytes)
+                    .map_err(|_| CoreError::SourceUnavailable("Invalid AniList response.".into()))
+            })
+            .await
     }
 
     pub async fn search(
@@ -136,41 +208,18 @@ impl AniListMetadataProvider {
         "#;
 
         // Public metadata never needs an account token, including any saved by older versions.
-        let req = self.http.post(&self.endpoint).json(&serde_json::json!({
-            "query": gql,
-            "variables": {
-                "search": clean_search,
-                "type": media_type,
-                "page": page.max(1),
-                "genreIn": genre_in,
-            }
-        }));
-
-        let resp = req.send().await.map_err(|_| {
-            CoreError::Offline("Unable to reach AniList GraphQL endpoint".to_string())
-        })?;
-
-        let status = resp.status().as_u16();
-        if status == 401 || status == 403 {
-            return Err(CoreError::SourceUnavailable(
-                "AniList is temporarily refusing catalog requests. Try again later.".to_string(),
-            ));
-        }
-        if status == 429 {
-            return Err(CoreError::RateLimit(
-                "AniList API rate limit reached; please wait before retrying.".to_string(),
-            ));
-        }
-        if !resp.status().is_success() {
-            return Err(CoreError::SourceUnavailable(format!(
-                "AniList metadata request failed with HTTP {}",
-                status
-            )));
-        }
-
-        let bytes =
-            read_bounded_bytes(resp, MAX_ANILIST_RESPONSE_BYTES, "AniList response").await?;
-        let parsed: GqlResp = serde_json::from_slice(&bytes)
+        let body = self
+            .graphql(serde_json::json!({
+                "query": gql,
+                "variables": {
+                    "search": clean_search,
+                    "type": media_type,
+                    "page": page.max(1),
+                    "genreIn": genre_in,
+                }
+            }))
+            .await?;
+        let parsed: GqlResp = serde_json::from_str(&body)
             .map_err(|_| CoreError::Internal("Failed to parse AniList response".to_string()))?;
         let page_obj = parsed.data.and_then(|d| d.page);
         if page_obj.is_none() {
@@ -197,7 +246,8 @@ impl AniListMetadataProvider {
                 }));
             }
         }
-        let mut items = Vec::new();
+        let mut inputs = Vec::new();
+        let mut secondary = Vec::new();
         let (cur_page, total_pages, total_results) = if let Some(p) = page_obj {
             let cp = p
                 .page_info
@@ -237,7 +287,7 @@ impl AniListMetadataProvider {
                     })
                     .unwrap_or_else(|| format!("AniList #{}", m.id));
                 let orig = m.title.and_then(|t| t.native);
-                let item = self.db.upsert_media_item(&NewMediaItem {
+                inputs.push(NewMediaItem {
                     kind,
                     title,
                     original_title: orig,
@@ -253,21 +303,14 @@ impl AniListMetadataProvider {
                         media_type.to_ascii_lowercase(),
                         m.id.to_string(),
                     )),
-                })?;
-                if let Some(mal_id) = m.id_mal {
-                    let _ = self.db.conn().execute(
-                        "INSERT INTO external_refs (id, media_item_id, provider, namespace, external_id)
-                         VALUES (?1, ?2, 'mal', ?3, ?4)
-                         ON CONFLICT(provider, namespace, external_id) DO NOTHING",
-                        rusqlite::params![
-                            uuid::Uuid::new_v4().to_string(),
-                            item.id,
-                            media_type.to_ascii_lowercase(),
-                            mal_id.to_string(),
-                        ],
-                    );
-                }
-                items.push(item);
+                });
+                secondary.push(m.id_mal.map(|id| {
+                    (
+                        "mal".to_string(),
+                        media_type.to_ascii_lowercase(),
+                        id.to_string(),
+                    )
+                }));
             }
             (cp, lp, tot)
         } else {
@@ -277,7 +320,7 @@ impl AniListMetadataProvider {
         };
 
         Ok(CatalogPage {
-            items,
+            items: self.db.upsert_media_items_with_refs(&inputs, &secondary)?,
             page: cur_page,
             total_pages,
             total_results,
@@ -309,27 +352,10 @@ impl AniListMetadataProvider {
             "airing" if !ids.is_empty() => format!("query($ids:[Int]) {{ Page(perPage:50) {{ media(id_in:$ids,isAdult:false) {{ {fields} }} }} }}"),
             _ => return Err(CoreError::InvalidInput("Unknown discovery operation".into())),
         };
-        let response = self
-            .http
-            .post(&self.endpoint)
-            .json(&serde_json::json!({"query":query,"variables":{"page":page,"ids":ids}}))
-            .send()
-            .await
-            .map_err(|_| CoreError::Offline("AniList could not be reached. Try again.".into()))?;
-        if response.status().as_u16() == 429 {
-            return Err(CoreError::RateLimit(
-                "AniList is busy. Please wait before refreshing.".into(),
-            ));
-        }
-        if !response.status().is_success() {
-            return Err(CoreError::SourceUnavailable(format!(
-                "AniList returned HTTP {}",
-                response.status()
-            )));
-        }
-        let bytes =
-            read_bounded_bytes(response, MAX_ANILIST_RESPONSE_BYTES, "Anime discovery").await?;
-        let mut value: serde_json::Value = serde_json::from_slice(&bytes)
+        let body = self
+            .graphql(serde_json::json!({"query":query,"variables":{"page":page,"ids":ids}}))
+            .await?;
+        let mut value: serde_json::Value = serde_json::from_str(&body)
             .map_err(|_| CoreError::SourceUnavailable("Invalid anime metadata".into()))?;
         if value.get("errors").is_some_and(|errors| {
             !errors.is_null() && errors.as_array().is_none_or(|errors| !errors.is_empty())
@@ -344,48 +370,70 @@ impl AniListMetadataProvider {
             .ok_or_else(|| {
                 CoreError::SourceUnavailable("Incomplete anime metadata. Try again.".into())
             })?;
-        for node in media {
-            self.ingest_discovery_node(node)?;
-            if let Some(edges) = node
-                .pointer_mut("/relations/edges")
-                .and_then(|v| v.as_array_mut())
-            {
-                for edge in edges {
-                    if let Some(related) = edge.get_mut("node") {
-                        self.ingest_discovery_node(related)?;
+        self.ingest_discovery_nodes(media)?;
+        Ok(value)
+    }
+
+    fn ingest_discovery_nodes(&self, media: &mut [serde_json::Value]) -> CoreResult<()> {
+        // Visit roots and nested seasons in the same order before and after the
+        // transaction. Never infer a related title's identity from its position.
+        fn visit(
+            media: &mut [serde_json::Value],
+            mut apply: impl FnMut(&mut serde_json::Value) -> CoreResult<()>,
+        ) -> CoreResult<()> {
+            for node in media {
+                if node["type"] == "ANIME" {
+                    apply(node)?;
+                }
+                if let Some(edges) = node
+                    .pointer_mut("/relations/edges")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    for edge in edges {
+                        if let Some(other) = edge.get_mut("node").filter(|v| v["type"] == "ANIME") {
+                            apply(other)?;
+                        }
                     }
                 }
             }
+            Ok(())
         }
-        Ok(value)
-    }
-    fn ingest_discovery_node(&self, node: &mut serde_json::Value) -> CoreResult<()> {
-        if node["type"] != "ANIME" {
-            return Ok(());
-        }
-        let m: GqlMedia = serde_json::from_value(node.clone())
-            .map_err(|_| CoreError::SourceUnavailable("Incomplete anime metadata".into()))?;
-        let title = m
-            .title
-            .as_ref()
-            .and_then(|t| t.english.clone().or(t.romaji.clone()))
-            .unwrap_or_else(|| format!("Anime {}", m.id));
-        let item = self.db.upsert_media_item(&NewMediaItem {
-            kind: MediaKind::Anime,
-            title,
-            original_title: m.title.and_then(|t| t.romaji.or(t.native)),
-            overview: m.description,
-            release_year: m.season_year,
-            runtime_minutes: None,
-            poster_url: m.cover_image.and_then(|c| c.extra_large.or(c.large)),
-            backdrop_url: m.banner_image,
-            genres: m.genres,
-            origin: MediaOrigin::Anilist,
-            external_ref: Some(("anilist".into(), "anime".into(), m.id.to_string())),
+        let mut inputs = Vec::new();
+        let mut ids = std::collections::HashMap::new();
+        visit(media, |node| {
+            let m = GqlMedia::deserialize(&*node)
+                .map_err(|_| CoreError::SourceUnavailable("Incomplete anime metadata".into()))?;
+            if ids.contains_key(&m.id) {
+                return Ok(());
+            }
+            ids.insert(m.id, inputs.len());
+            let title = m
+                .title
+                .as_ref()
+                .and_then(|t| t.english.clone().or(t.romaji.clone()))
+                .unwrap_or_else(|| format!("Anime {}", m.id));
+            inputs.push(NewMediaItem {
+                kind: MediaKind::Anime,
+                title,
+                original_title: m.title.and_then(|t| t.romaji.or(t.native)),
+                overview: m.description,
+                release_year: m.season_year,
+                runtime_minutes: None,
+                poster_url: m.cover_image.and_then(|c| c.extra_large.or(c.large)),
+                backdrop_url: m.banner_image,
+                genres: m.genres,
+                origin: MediaOrigin::Anilist,
+                external_ref: Some(("anilist".into(), "anime".into(), m.id.to_string())),
+            });
+            Ok(())
         })?;
-        node["ruvieId"] = serde_json::Value::String(item.id);
-        // The exact AniList identity also resolves MAL in the stream adapter, avoiding title-only season guesses.
-        Ok(())
+        let items = self.db.upsert_media_items(&inputs)?;
+        visit(media, |node| {
+            if let Some(index) = node["id"].as_u64().and_then(|id| ids.get(&id)) {
+                node["ruvieId"] = serde_json::Value::String(items[*index].id.clone());
+            }
+            Ok(())
+        })
     }
 }
 
@@ -408,7 +456,7 @@ mod discovery_tests {
                 let request = String::from_utf8_lossy(&buffer[..count]).to_ascii_lowercase();
                 assert!(!request.contains("authorization:"));
                 assert!(!request.contains("expired_test_token"));
-                let body = r#"{"data":{"Page":{"pageInfo":{"currentPage":1,"hasNextPage":true,"lastPage":1,"total":1},"media":[{"id":123,"type":"ANIME","title":{"english":"Public Story"},"genres":[],"trailer":{"id":"abcdefgh_12","site":"youtube"}}]}}}"#;
+                let body = r#"{"data":{"Page":{"pageInfo":{"currentPage":1,"hasNextPage":true,"lastPage":1,"total":1},"media":[{"id":123,"idMal":456,"type":"ANIME","title":{"english":"Public Story"},"genres":[],"trailer":{"id":"abcdefgh_12","site":"youtube"}}]}}}"#;
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}", body.len(), body);
                 socket.write_all(response.as_bytes()).await.unwrap();
             }
@@ -432,6 +480,12 @@ mod discovery_tests {
                 .await
                 .unwrap();
             assert_eq!(page.items[0].title, "Public Story");
+            assert!(db
+                .get_media_details(&page.items[0].id)
+                .unwrap()
+                .external_refs
+                .iter()
+                .any(|r| r.provider == "mal" && r.namespace == "anime" && r.external_id == "456"));
             assert_eq!(
                 page.total_pages, 2,
                 "hasNextPage must keep browsing available even when lastPage is inaccurate"
@@ -450,10 +504,27 @@ mod discovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let core = crate::MediaCore::new(Some(dir.path().to_path_buf())).unwrap();
         let mut root = serde_json::json!({"id":123,"type":"ANIME","title":{"english":"Example Part Two","romaji":"Example 2"},"seasonYear":2026,"genres":["Drama"]});
-        core.anilist.ingest_discovery_node(&mut root).unwrap();
+        core.anilist
+            .ingest_discovery_nodes(std::slice::from_mut(&mut root))
+            .unwrap();
         let first = root["ruvieId"].as_str().unwrap().to_string();
-        core.anilist.ingest_discovery_node(&mut root).unwrap();
+        root["relations"] = serde_json::json!({"edges":[
+            {"node":{"type":"MANGA","id":123}},
+            {"node":{"type":"ANIME","id":222,"title":{"english":"Prequel"}}},
+            {"node":{"type":"ANIME","id":123,"title":{"english":"Duplicate"}}}
+        ]});
+        core.anilist
+            .ingest_discovery_nodes(std::slice::from_mut(&mut root))
+            .unwrap();
         assert_eq!(root["ruvieId"], first);
+        let edges = &root["relations"]["edges"];
+        assert!(edges[0]["node"]["ruvieId"].is_null());
+        assert_ne!(edges[1]["node"]["ruvieId"], first);
+        assert_eq!(edges[2]["node"]["ruvieId"], first);
+        assert_eq!(
+            core.db.get_media_item(&first).unwrap().unwrap().title,
+            "Example Part Two"
+        );
         let details = core.db.get_media_details(&first).unwrap();
         assert!(details
             .external_refs
@@ -465,5 +536,80 @@ mod discovery_tests {
             .discovery("relations", 1, vec![1, 2])
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn novel_discovery_and_search_share_limits_and_identical_requests() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut provider = AniListMetadataProvider::new(db.clone());
+        provider.endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let anilist = Arc::new(provider);
+        let novels = crate::novels::NovelService::with_provider(db.clone(), anilist.clone());
+        let server = tokio::spawn(async move {
+            for (status, body) in [
+                (
+                    "200 OK",
+                    r#"{"data":{"Page":{"media":[{"id":12,"type":"ANIME","title":{"english":"One"}}]}}}"#,
+                ),
+                (
+                    "200 OK",
+                    r#"{"data":{"Page":{"media":[{"id":19,"title":{"english":"Novel"}}]}}}"#,
+                ),
+                ("429 Too Many Requests", ""),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0; 16384];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(!String::from_utf8_lossy(&buf[..n])
+                    .to_lowercase()
+                    .contains("authorization:"));
+                let reply=format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nRetry-After: 10\r\nConnection: close\r\n\r\n{body}",body.len());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let burst = (0..40).map(|_| anilist.discovery("airing", 1, vec![12]));
+        let values = futures_util::future::try_join_all(burst).await.unwrap();
+        assert!(values
+            .iter()
+            .all(|v| v["data"]["Page"]["media"][0]["id"] == 12));
+        let page = novels.search(Some("test phrase"), 1).await.unwrap();
+        assert_eq!(page.books[0].title, "Novel");
+        let key: String = db
+            .conn()
+            .query_row(
+                "SELECT cache_key FROM provider_cache WHERE provider='anilist'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!key.contains("test phrase"));
+        novels
+            .import(crate::novels::NovelImport {
+                book_id: Some(page.books[0].id.clone()),
+                title: "Novel".into(),
+                author: None,
+                text: "Chapter 1\n\nPage".into(),
+            })
+            .unwrap();
+        assert!(matches!(
+            anilist.search(None, MediaKind::Manga, 1, None, None).await,
+            Err(CoreError::RateLimit(_))
+        ));
+        assert!(matches!(
+            anilist.discovery("feed", 1, vec![]).await,
+            Err(CoreError::RateLimit(_))
+        ));
+        assert!(matches!(
+            novels.search(None, 1).await,
+            Err(CoreError::RateLimit(_))
+        ));
+        let saved = novels.search(Some("test phrase"), 1).await.unwrap();
+        assert_eq!(saved.books[0].chapter_count, 1);
+        assert!(saved.books[0].imported_at.is_some());
+        novels.clear_catalog_cache().unwrap();
+        assert!(db.get_cache_entry(&key).unwrap().is_none());
+        assert_eq!(novels.list().unwrap().len(), 1);
+        server.await.unwrap();
     }
 }
