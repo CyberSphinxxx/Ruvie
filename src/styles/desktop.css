@@ -45,7 +45,7 @@
 .explore-popular { gap: 28px; }
 .explore-popular .title-card-kind, .explore-popular .card-provenance { display: none; }
 .library-page .empty-block { min-height: 180px; padding: 24px; }
-:is(.window-controls, .window-menu-only) { position: fixed; top: 0; left: 100vw; transform: translateX(-100%); height: 34px; padding-left: 8px; display: flex; border-radius: 0 0 0 14px; background: var(--bg-surface); z-index: 110; }
+:is(.window-controls, .window-menu-only) { position: fixed; top: 0; right: 0; height: 34px; padding-left: 8px; display: flex; border-radius: 0 0 0 14px; background: var(--bg-surface); z-index: 10001; }
 :is(.window-controls, .window-menu-only) > button { width: 32px; border: 0; background: transparent; color: var(--text-primary); cursor: pointer; display: grid; place-items: center; }
 :is(.window-controls, .window-menu-only) > button:hover { background: var(--accent-soft); }
 .window-controls .window-close:hover { background: var(--tone-danger); color: var(--bg-stage); }
@@ -103,13 +103,13 @@ button.quick-menu-trigger[aria-disabled="true"] { cursor: default; opacity: .45;
   .quick-menu button { min-height: 34px; padding-block: 6px; }
   .quick-menu [role="separator"] { margin-block: 4px; }
 }
-.window-resize { position: fixed; z-index: 120; }
+.window-resize { position: fixed; z-index: 10002; }
 .resize-North, .resize-South { height: 5px; left: 14px; right: 14px; cursor: ns-resize; }
 .resize-North { top: 0; } .resize-South { bottom: 0; }
 .resize-East, .resize-West { width: 5px; top: 14px; bottom: 14px; cursor: ew-resize; }
 .resize-East { right: 0; } .resize-West { left: 0; }
 .resize-NorthEast, .resize-NorthWest, .resize-SouthEast, .resize-SouthWest { width: 12px; height: 12px; }
-.resize-NorthEast { top: 0; right: 0; cursor: nesw-resize; } .resize-NorthWest { top: 0; left: 0; cursor: nwse-resize; }
+.resize-NorthEast { top: 0; right: 0; width: 8px; height: 8px; cursor: nesw-resize; } .resize-NorthWest { top: 0; left: 0; cursor: nwse-resize; }
 .resize-SouthEast { bottom: 0; right: 0; cursor: nwse-resize; } .resize-SouthWest { bottom: 0; left: 0; cursor: nesw-resize; }
 .window-error { position: fixed; top: 56px; right: 8px; z-index: 130; padding: 12px; background: var(--bg-surface); }
 @keyframes desktop-route { from { opacity: .88; } to { opacity: 1; } }
@@ -186,9 +186,10 @@ button.quick-menu-trigger[aria-disabled="true"] { cursor: default; opacity: .45;
 .downloads-page .offline-reading h2, .downloads-page .batch-queue h2 { font-size:18px; margin-bottom:12px; }
 .downloads-page .download-row { padding:16px; }
 .downloads-page .content-chapter-list li { border-radius:var(--r-sm); padding:8px 12px; }
-:root[data-native-fullscreen="true"], .reader-root:fullscreen { --desktop-header: 0px; }
-:root[data-native-fullscreen="true"] .ruvie-shell { padding-top:0; }
-:root[data-native-fullscreen="true"] .ruvie-sidebar { top:0; height:100dvh; }
+/* A late native resize notification must never hide the controls after exit.
+   The browser's fullscreen layer already covers the ordinary window chrome. */
+:root:has(:fullscreen, .watch-screen [data-window-full="true"]) { --desktop-header: 0px; }
+:root:has(:fullscreen, .watch-screen [data-window-full="true"]) .window-chrome-layer { display: none; }
 
 .downloads-page .content-chapter-list > .download-chapter-group { display:block; padding:12px; }
 .download-chapter-group h3 { margin:0 0 8px; font-size:15px; }
@@ -240,6 +241,18 @@ button.quick-menu-trigger[aria-disabled="true"] { cursor: default; opacity: .45;
 .reader-drawer-head h3 { font-size: 16px; font-weight: 650; }
 .cinema-dialog { transform: none; }
 .window-chrome-layer { display: contents; }
+.window-chrome-layer[popover] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  background: transparent;
+}
+.window-chrome-layer:popover-open { display: block; }
 .modal-backdrop { padding: calc(var(--desktop-header) + 16px) 16px 16px; }
 .modal-card { max-height: calc(100dvh - var(--desktop-header) - 32px); overflow-y: auto; border-radius: var(--r-md); }
 .modal-card h2 { font: 650 22px/28px var(--font-sans); }
