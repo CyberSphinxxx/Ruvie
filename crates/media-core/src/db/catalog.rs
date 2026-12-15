@@ -8,7 +8,8 @@ use crate::domain::{
     SourceKind,
 };
 use crate::error::{CoreError, CoreResult};
-use crate::providers::moods::find_mood;
+mod paging;
+pub(super) use paging::register_functions;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,25 +50,60 @@ pub struct MediaDetails {
     pub sources: Vec<MediaSource>,
 }
 
+const MEDIA_SELECT: &str = r#"
+            SELECT
+                m.id, m.kind, m.title, m.original_title, m.overview,
+                m.release_year, m.runtime_minutes, m.poster_url, m.backdrop_url,
+                m.genres_json, m.origin, m.created_at, m.updated_at,
+                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.allow_play = 1 AND s.file_missing = 0) AS has_playable,
+                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.source_kind IN ('local_video','local_hls','local_cbz','local_manga_dir') AND s.file_missing = 0) AS has_offline
+            FROM media_items m
+            "#;
+
 impl Database {
     pub fn upsert_media_item(&self, input: &NewMediaItem) -> CoreResult<MediaItem> {
-        let title = input.title.trim();
-        if title.is_empty() {
-            return Err(CoreError::InvalidInput(
-                "Media title cannot be empty".to_string(),
-            ));
+        self.upsert_media_items(std::slice::from_ref(input))?
+            .pop()
+            .ok_or_else(|| CoreError::Internal("Failed to read saved media item".to_string()))
+    }
+
+    /// One transaction per catalog page. Reading the rows in the same transaction
+    /// preserves local source flags and identity without reacquiring the DB lock.
+    pub(crate) fn upsert_media_items(&self, inputs: &[NewMediaItem]) -> CoreResult<Vec<MediaItem>> {
+        self.upsert_media_items_with_refs(inputs, &[])
+    }
+
+    // Secondary identifiers (e.g. MAL) are stored alongside their primary item
+    // and never determine its identity.
+    pub(crate) fn upsert_media_items_with_refs(
+        &self,
+        inputs: &[NewMediaItem],
+        secondary: &[Option<(String, String, String)>],
+    ) -> CoreResult<Vec<MediaItem>> {
+        debug_assert!(secondary.is_empty() || inputs.len() == secondary.len());
+        if inputs.is_empty() {
+            return Ok(Vec::new());
         }
-
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut read = tx.prepare_cached(&format!("{MEDIA_SELECT} WHERE m.id = ?1"))?;
         let now = now_utc_iso();
-        let genres_json = serde_json::to_string(&input.genres).unwrap_or_else(|_| "[]".to_string());
+        let mut items = Vec::with_capacity(inputs.len());
+        for (index, input) in inputs.iter().enumerate() {
+            let title = input.title.trim();
+            if title.is_empty() {
+                return Err(CoreError::InvalidInput(
+                    "Media title cannot be empty".to_string(),
+                ));
+            }
 
-        let id = {
-            let mut conn = self.conn();
-            let tx = conn.transaction()?;
+            let genres_json =
+                serde_json::to_string(&input.genres).unwrap_or_else(|_| "[]".to_string());
+
             let existing_id: Option<String> = if let Some((prov, ns, ext_id)) = &input.external_ref
             {
-                tx.query_row(
-                    "SELECT media_item_id FROM external_refs WHERE provider = ?1 AND namespace = ?2 AND external_id = ?3",
+                tx.prepare_cached(
+                    "SELECT media_item_id FROM external_refs WHERE provider = ?1 AND namespace = ?2 AND external_id = ?3")?.query_row(
                     params![prov, ns, ext_id],
                     |r| r.get(0),
                 )
@@ -75,8 +111,9 @@ impl Database {
             } else {
                 None
             };
+            let new_ref = existing_id.is_none();
             let id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            tx.execute(
+            tx.prepare_cached(
                 r#"
                 INSERT INTO media_items (
                     id, kind, title, original_title, overview, release_year, runtime_minutes,
@@ -92,7 +129,16 @@ impl Database {
                     backdrop_url = COALESCE(excluded.backdrop_url, media_items.backdrop_url),
                     genres_json = CASE WHEN excluded.genres_json != '[]' THEN excluded.genres_json ELSE media_items.genres_json END,
                     updated_at = excluded.updated_at
-                "#,
+                WHERE media_items.origin NOT IN ('tmdb','anilist')
+                   OR excluded.title IS NOT media_items.title
+                   OR (excluded.original_title IS NOT NULL AND excluded.original_title IS NOT media_items.original_title)
+                   OR (excluded.overview IS NOT NULL AND excluded.overview IS NOT media_items.overview)
+                   OR (excluded.release_year IS NOT NULL AND excluded.release_year IS NOT media_items.release_year)
+                   OR (excluded.runtime_minutes IS NOT NULL AND excluded.runtime_minutes IS NOT media_items.runtime_minutes)
+                   OR (excluded.poster_url IS NOT NULL AND excluded.poster_url IS NOT media_items.poster_url)
+                   OR (excluded.backdrop_url IS NOT NULL AND excluded.backdrop_url IS NOT media_items.backdrop_url)
+                   OR (excluded.genres_json != '[]' AND excluded.genres_json IS NOT media_items.genres_json)
+                "#)?.execute(
                 params![
                     id,
                     input.kind.as_str(),
@@ -110,37 +156,35 @@ impl Database {
                 ],
             )?;
 
-            if let Some((prov, ns, ext_id)) = &input.external_ref {
-                tx.execute(
+            let primary = input.external_ref.as_ref().filter(|_| new_ref);
+            let extra = secondary.get(index).and_then(Option::as_ref);
+            for (prov, ns, ext_id) in primary.into_iter().chain(extra) {
+                tx.prepare_cached(
                     r#"
                     INSERT INTO external_refs (id, media_item_id, provider, namespace, external_id)
                     VALUES (?1, ?2, ?3, ?4, ?5)
                     ON CONFLICT(provider, namespace, external_id) DO NOTHING
                     "#,
-                    params![Uuid::new_v4().to_string(), id, prov, ns, ext_id],
-                )?;
+                )?
+                .execute(params![
+                    Uuid::new_v4().to_string(),
+                    id,
+                    prov,
+                    ns,
+                    ext_id
+                ])?;
             }
-            tx.commit()?;
-            id
-        };
-
-        self.get_media_item(&id)?
-            .ok_or_else(|| CoreError::Internal("Failed to read saved media item".to_string()))
+            items.push(read.query_row([id], row_to_media_item)?);
+        }
+        drop(read);
+        tx.commit()?;
+        Ok(items)
     }
 
     pub fn get_media_item(&self, id: &str) -> CoreResult<Option<MediaItem>> {
         let conn = self.conn();
         conn.query_row(
-            r#"
-            SELECT
-                m.id, m.kind, m.title, m.original_title, m.overview,
-                m.release_year, m.runtime_minutes, m.poster_url, m.backdrop_url,
-                m.genres_json, m.origin, m.created_at, m.updated_at,
-                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.allow_play = 1 AND s.file_missing = 0) AS has_playable,
-                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.source_kind IN ('local_video','local_hls','local_cbz','local_manga_dir') AND s.file_missing = 0) AS has_offline
-            FROM media_items m
-            WHERE m.id = ?1
-            "#,
+            &format!("{MEDIA_SELECT} WHERE m.id = ?1"),
             params![id],
             row_to_media_item,
         )
@@ -148,92 +192,54 @@ impl Database {
         .map_err(Into::into)
     }
 
+    pub(crate) fn known_movies(
+        &self,
+        ids: &[u64],
+    ) -> CoreResult<std::collections::BTreeMap<u64, MediaItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT m.*, r.external_id FROM ({MEDIA_SELECT}) m
+             JOIN external_refs r ON r.media_item_id = m.id
+             WHERE r.provider = 'tmdb' AND r.namespace = 'movie' AND m.kind = 'movie'
+             AND r.external_id IN (SELECT CAST(value AS TEXT) FROM json_each(?1))"
+        ))?;
+        let rows = stmt.query_map([serde_json::json!(ids).to_string()], |r| {
+            Ok((r.get::<_, String>("external_id")?, row_to_media_item(r)?))
+        })?;
+        let mut movies = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, item) = row?;
+            if let Ok(id) = id.parse() {
+                movies.insert(id, item);
+            }
+        }
+        Ok(movies)
+    }
+
+    /// Only previously identified catalog titles. Never mix imported files or
+    /// the separate Anime namespace into public movie and series results.
+    pub(crate) fn known_movie_tv_matches(
+        &self,
+        query: &str,
+        kind: Option<MediaKind>,
+    ) -> CoreResult<Vec<MediaItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "{MEDIA_SELECT}
+             WHERE m.origin = 'tmdb' AND m.kind IN ('movie', 'series')
+               AND (?2 IS NULL OR m.kind = ?2)
+               AND (instr(ruvie_lower(m.title),ruvie_lower(?1)) > 0 OR instr(ruvie_lower(m.original_title),ruvie_lower(?1)) > 0)
+               AND EXISTS (SELECT 1 FROM external_refs r WHERE r.media_item_id = m.id
+                 AND r.provider = 'tmdb' AND r.namespace = CASE m.kind WHEN 'series' THEN 'tv' ELSE 'movie' END)
+             ORDER BY (ruvie_lower(m.title) = ruvie_lower(?1)) DESC, m.updated_at DESC, m.id LIMIT 20"
+        ))?;
+        let rows = stmt.query_map(params![query, kind.map(|k| k.as_str())], row_to_media_item)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     pub fn query_local_catalog(&self, q: &CatalogQuery) -> CoreResult<Vec<MediaItem>> {
         let (items, _) = self.query_local_catalog_paged(q)?;
         Ok(items)
-    }
-
-    pub fn query_local_catalog_paged(
-        &self,
-        q: &CatalogQuery,
-    ) -> CoreResult<(Vec<MediaItem>, usize)> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT
-                m.id, m.kind, m.title, m.original_title, m.overview,
-                m.release_year, m.runtime_minutes, m.poster_url, m.backdrop_url,
-                m.genres_json, m.origin, m.created_at, m.updated_at,
-                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.allow_play = 1 AND s.file_missing = 0) AS has_playable,
-                EXISTS(SELECT 1 FROM sources s WHERE s.media_item_id = m.id AND s.source_kind IN ('local_video','local_hls','local_cbz','local_manga_dir') AND s.file_missing = 0) AS has_offline
-            FROM media_items m
-            ORDER BY m.updated_at DESC
-            "#,
-        )?;
-
-        let mut items: Vec<MediaItem> = stmt
-            .query_map([], row_to_media_item)?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        if let Some(kind) = q.kind {
-            items.retain(|i| i.kind == kind);
-        }
-        if let Some(query) = q.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let needle = query.to_lowercase();
-            items.retain(|i| {
-                i.title.to_lowercase().contains(&needle)
-                    || i.original_title
-                        .as_deref()
-                        .is_some_and(|o| o.to_lowercase().contains(&needle))
-                    || i.overview
-                        .as_deref()
-                        .is_some_and(|o| o.to_lowercase().contains(&needle))
-                    || i.genres.iter().any(|g| g.to_lowercase().contains(&needle))
-            });
-        }
-        if let Some(genre) = q.genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let g_low = genre.to_lowercase();
-            items.retain(|i| i.genres.iter().any(|g| g.to_lowercase() == g_low));
-        }
-        if let Some(mood_id) = q.mood.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some(mood) = find_mood(mood_id) {
-                let mood_genres: Vec<String> =
-                    mood.genres.iter().map(|g| g.to_lowercase()).collect();
-                items.retain(|i| {
-                    i.genres
-                        .iter()
-                        .any(|g| mood_genres.contains(&g.to_lowercase()))
-                });
-            } else {
-                items.clear();
-            }
-        }
-        if let Some(avail) = q.availability.as_deref() {
-            match avail {
-                "playable" => items.retain(|i| i.has_playable_source),
-                "offline" => items.retain(|i| i.has_offline_copy),
-                "metadata_only" => items.retain(|i| !i.has_playable_source),
-                _ => {}
-            }
-        }
-
-        match q.sort.as_deref() {
-            Some("title") => items.sort_by_key(|a| a.title.to_lowercase()),
-            Some("year") => items.sort_by_key(|a| std::cmp::Reverse(a.release_year)),
-            _ => items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at)),
-        }
-
-        let total_count = items.len();
-        let page = q.page.unwrap_or(1).max(1) as usize;
-        let page_size = q.page_size.unwrap_or(40).clamp(1, 100) as usize;
-        let start = (page - 1).saturating_mul(page_size);
-        if start >= total_count {
-            return Ok((Vec::new(), total_count));
-        }
-        Ok((
-            items.into_iter().skip(start).take(page_size).collect(),
-            total_count,
-        ))
     }
 
     pub fn add_episode(
@@ -575,6 +581,28 @@ impl Database {
         })
     }
 
+    /// Allow a short offline grace period for public movie metadata only.
+    pub(crate) fn catalog_response(&self, key: &str) -> CoreResult<Option<(String, bool)>> {
+        let now = chrono::Utc::now().timestamp();
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT payload_json, fetched_at + ttl_seconds > ?2 FROM provider_cache
+             WHERE cache_key = ?1 AND fetched_at <= ?2 AND fetched_at + ttl_seconds + 604800 > ?2",
+                params![key, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn clear_catalog_responses(&self) -> CoreResult<()> {
+        self.conn().execute(
+            "DELETE FROM provider_cache WHERE provider IN ('tmdb','flickledger','tvmaze')",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn get_cache_entry(&self, key: &str) -> CoreResult<Option<String>> {
         let now_secs = chrono::Utc::now().timestamp();
         let conn = self.conn();
@@ -603,12 +631,14 @@ impl Database {
         ttl_seconds: i64,
     ) -> CoreResult<()> {
         let now_secs = chrono::Utc::now().timestamp();
-        let conn = self.conn();
-        let _ = conn.execute(
-            "DELETE FROM provider_cache WHERE fetched_at + ttl_seconds <= ?1",
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM provider_cache WHERE fetched_at + ttl_seconds +
+             CASE WHEN provider IN ('tmdb','flickledger','tvmaze') THEN 604800 ELSE 0 END <= ?1",
             params![now_secs],
-        );
-        conn.execute(
+        )?;
+        tx.execute(
             r#"
             INSERT INTO provider_cache (cache_key, provider, payload_json, fetched_at, ttl_seconds)
             VALUES (?1, ?2, ?3, ?4, ?5)
@@ -619,6 +649,31 @@ impl Database {
             "#,
             params![key, provider, payload_json, now_secs, ttl_seconds],
         )?;
+        // Keep separate budgets so one catalog cannot evict another. The
+        // provider filters are fixed SQL, never strings supplied by a caller.
+        let budget = match provider {
+            "tmdb" | "flickledger" | "tvmaze" => Some((
+                "provider IN ('tmdb','flickledger','tvmaze')",
+                512,
+                32 * 1024 * 1024,
+            )),
+            "anilist" => Some(("provider='anilist'", 128, 8 * 1024 * 1024)),
+            _ => None,
+        };
+        if let Some((filter, entries, bytes)) = budget {
+            tx.prepare_cached(&format!(
+                "DELETE FROM provider_cache WHERE rowid IN (
+                 SELECT rowid FROM (
+                   SELECT rowid, row_number() OVER recent AS position,
+                     sum(octet_length(payload_json)) OVER recent AS bytes
+                   FROM provider_cache WHERE {filter}
+                   WINDOW recent AS (ORDER BY fetched_at DESC, rowid DESC)
+                 ) WHERE position > ?1 OR bytes > ?2
+                )"
+            ))?
+            .execute(params![entries, bytes])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 }
