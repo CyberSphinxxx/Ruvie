@@ -5,8 +5,8 @@ import { contentGet } from "../content/storage";
 
 export const CONTINUE_LIMIT = 50;
 
-// Home and History use the same saved positions, including completed episodes
-// and chapters. Opening History never starts a separate activity log.
+// Home needs a bounded set of recent positions, including completed chapters.
+// History pages through its own indexes without the Home shelf limits.
 export async function recentProgress(platform: PlatformAdapter, limit: number) {
   const [watch, manga, books, progress, onlineManga, novelSessions] = await Promise.allSettled([
     platform.listContinueWatching(limit),
