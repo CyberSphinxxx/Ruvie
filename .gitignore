@@ -29,6 +29,7 @@ Thumbs.db
 .idea/
 
 # Test outputs & temporary DBs
+/output/
 coverage/
 *.db
 *.db-wal

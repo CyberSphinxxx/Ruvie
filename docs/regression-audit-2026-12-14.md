@@ -2,10 +2,6 @@
 
 Reviewed the Windows working tree on 14 December 2026, including the uncommitted desktop changes on top of `a2b5d46`. The audit used synthetic files, temporary databases, local HTTP fixtures and mocked provider events. No release was created.
 
-## Reusable audit prompt
-
-> Audit the current Ruvie working tree, including uncommitted work. Establish a passing baseline or document existing failures. Trace the highest-risk flows across React, Tauri, SQLite and browser storage. Prioritize lost progress, private activity becoming visible, damaged offline copies, interrupted playback and changes that affect hidden items. Exercise offline operation, overlapping requests, navigation, settings changes, failed writes and restart recovery. Reproduce each defect with a failing test, make the smallest compatible fix, then rerun the affected tests and the full suites. Verify the desktop app with isolated fixture data. Preserve existing work, user data and release settings. Report what changed, what passed, any warnings and the limits of the evidence.
-
 ## Findings and fixes
 
 | Priority | Reproduction | Result after the fix |

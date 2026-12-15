@@ -28,7 +28,7 @@ The previous [Netflix, Crunchyroll, Apple TV, TMDB and accessibility research](u
 
 Semantic colors/fonts remain in `themes.ts` and `tokens.css`; `premium.css` owns the new components and compositional refinements. Photographic controls use shared media-control roles. No theme-specific component branches were added. The same mascot illustration retains its original colors in every theme.
 
-Rui’s production PNG is `public/mascot/rui.png` (1312 × 1199, 1.32 MB). It has genuine transparency; the corner alpha value was checked as zero. The original image is preserved. Display uses stable dimensions, containment and lazy loading, rather than recoloring or replacing it per theme. See [mascot asset and final generation prompt](mascot.md).
+Rui’s production PNG is `public/mascot/rui.png` (1312 × 1199, 1.32 MB). It has genuine transparency; the corner alpha value was checked as zero. The original image is preserved. Display uses stable dimensions, containment and lazy loading, rather than recoloring or replacing it per theme. See [mascot artwork notes](mascot.md).
 
 ## Feature notes for later work
 

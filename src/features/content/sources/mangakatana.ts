@@ -1,4 +1,4 @@
-// Adapted from Yorumi (MIT), copyright 2026 Daven Austhine Sumagang. See THIRD_PARTY_NOTICES.md.
+// Adapted from Yorumi under the MIT license. See licenses/Yorumi.txt.
 import type { MangaChapter, MangaPage } from "../types";
 import { getText } from "../transport";
 import { sourceCache } from "./detailsCache";

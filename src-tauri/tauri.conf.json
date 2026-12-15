@@ -39,6 +39,7 @@
     ],
     "resources": {
       "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "../licenses/Yorumi.txt": "licenses/Yorumi.txt",
       "resources/ffmpeg/": "licenses/ffmpeg/"
     },
     "active": true,

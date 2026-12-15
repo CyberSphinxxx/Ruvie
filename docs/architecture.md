@@ -100,7 +100,6 @@ src/
     global.css                   # Base typography, focus, reduced-motion, layout
 fixtures/                        # Self-generated synthetic MP4/WebM/HLS/VTT/CBZ fixtures
 docs/                            # Audit, architecture, policy, design, spike, verification, cloud
-.looptilldone/                   # Protocol v0.4 state and evidence records
 ```
 
 ---

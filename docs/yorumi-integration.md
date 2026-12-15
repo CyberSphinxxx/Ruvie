@@ -4,7 +4,7 @@ Reviewed 2026-12-06 (Asia/Manila). This implements the requested online-first fl
 
 ## Yorumi research
 
-Reference: [davenarchives/Yorumi](https://github.com/davenarchives/Yorumi), revision [`e28b33b`](https://github.com/davenarchives/Yorumi/tree/e28b33b1cefe5714363d619e9ec5d047b66a534f). The repository uses the MIT license. Adapted source attribution and the full license are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and Settings → Credits in the app.
+Reference: [davenarchives/Yorumi](https://github.com/davenarchives/Yorumi), revision [`e28b33b`](https://github.com/davenarchives/Yorumi/tree/e28b33b1cefe5714363d619e9ec5d047b66a534f). The [MIT license and copyright notice](../licenses/Yorumi.txt) ship with Ruvie.
 
 | Area examined in Yorumi | Finding and Ruvie implementation |
 | --- | --- |

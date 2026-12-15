@@ -1,6 +1,6 @@
 # Discovery, followed-title updates, batches, and Discord
 
-Implemented 2026-12-06 (Asia/Manila), extending the [Yorumi integration](yorumi-integration.md). Adaptations remain covered by [third-party notices](../THIRD_PARTY_NOTICES.md), also bundled in Settings → Credits.
+Implemented 2026-12-06 (Asia/Manila), extending the [Yorumi integration](yorumi-integration.md). Adaptations remain covered by [third-party notices](../THIRD_PARTY_NOTICES.md), bundled in the app’s licenses directory.
 
 ## Batch downloads
 

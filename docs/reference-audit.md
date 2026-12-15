@@ -1,36 +1,15 @@
-# Reference Audit & Workspace Discovery (T00.1)
+# Reference audit
 
-**Date:** 2026-12-03 (+08:00)  
-**Target Workspace:** `d:\GithubRepository\RuvieMoviePlayer`  
-**Project Name:** Ruvie (Rust + Movie)
+Reviewed 2026-12-03.
 
----
+## Primary architecture reference
 
-## 1. Target Workspace Baseline
-
-- **Initial state before extraction:** Empty directory (`d:\GithubRepository\RuvieMoviePlayer`), not a Git repository (`git status --short` returned `fatal: not a git repository`).
-- **Kit extraction:** Extracted `media-player-looptilldone-kit.zip` (`media-player-kit/*`) directly into workspace root, preserving `.looptilldone/`, `LOOP.md`, `PROJECT.md`, `SETUP.md`, `MANIFEST.md`, `START-HERE.md`, and `STARTING-PROMPT.txt`.
-- **Host environment observed:**
-  - OS: Microsoft Windows NT 10.0.19045.0 (Windows 10 AMD64)
-  - Git: `2.54.0.windows.1`
-  - Node.js / npm: `v24.16.0` / `11.13.0`
-  - Visual Studio Build Tools: `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools` (with `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`)
-  - WebView2 Runtime: `158.0.4370.45` (`Microsoft Edge WebView2 Runtime`)
-  - Python: `C:\Python314\python.exe` (Python 3.14)
-  - Disk space: `D:` 248.82 GB free, `C:` 20.11 GB free
-  - **Missing on global PATH:** `rustc`, `cargo`, `rustup`, and `ffmpeg` (to be resolved in Phase 01 via isolated project-local toolchain setup without global OS modification).
-- **No existing target project was overwritten.** Reference repositories were cloned read-only into the conversation scratch directory outside the target workspace.
-
----
-
-## 2. Primary Architecture Reference: the reference application
-
-- **Repository:** `the reviewed reference`
+- **Repository:** [Yorumi](https://github.com/davenarchives/Yorumi)
 - **Pinned Commit Verified:** `e28b33b1cefe5714363d619e9ec5d047b66a534f` (`git rev-parse HEAD`)
 - **Working Tree Status:** Clean (`git status --short` empty; zero modifications)
-- **License Verified:** MIT License (`LICENSE`, `Copyright (c) 2026 Daven Austhine Sumagang`). README also notes educational/non-commercial intent. Ruvie is written from scratch as an independent codebase with proper attribution and zero copied UI/code.
+- **License:** [MIT](../licenses/Yorumi.txt). See [Yorumi integration](yorumi-integration.md) for the code later adapted for Ruvie.
 
-### 2.1 Inspected Files & Observed Patterns
+### Inspected Files & Observed Patterns
 
 | File(s) | Observed Architecture | Ruvie Decision |
 | --- | --- | --- |
@@ -48,14 +27,14 @@
 
 ---
 
-## 3. Secondary Feature Reference: Vibeo
+## Secondary Feature Reference: Vibeo
 
 - **Repository:** `https://github.com/ADET-AI-Assistant/Vibeo`
 - **Pinned Commit Verified:** `9283cf04413a97633a2d8bd3bcadf5ade8f0289b` (`git rev-parse HEAD`)
 - **Working Tree Status:** Clean (`git status --short` empty; zero modifications)
 - **License Verified:** MIT License (`LICENSE`, `Copyright (c) 2026 Vibeo`).
 
-### 3.1 Inspected Files & Observed Features
+### Inspected Files & Observed Features
 
 | File(s) | Observed Feature / Pattern | Ruvie Decision |
 | --- | --- | --- |
@@ -67,8 +46,8 @@
 
 ---
 
-## 4. Reference Attribution & Compliance Summary
+## Reference Attribution & Compliance Summary
 
-- Both reference repositories (`the reference application` and `Vibeo`) are MIT-licensed and inspected read-only at pinned commits.
+- Both reference repositories (Yorumi and Vibeo) are MIT-licensed and inspected read-only at pinned commits.
 - Neither repository was modified (`git status --short` verified empty on both).
-- Ruvie will maintain an original codebase, original visual identity, strict source permission policy (no unlicensed scrapers, no DRM bypass, no arbitrary proxies), and preserve attribution notices in `docs/reference-audit.md` and `README.md`.
+- The [third-party notices](../THIRD_PARTY_NOTICES.md) list the bundled licenses.
