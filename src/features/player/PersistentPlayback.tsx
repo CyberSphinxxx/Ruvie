@@ -63,6 +63,7 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
           path="/stream"
           element={
             <StreamPage
+              settings={settings}
               autoPlayNext={settings.playerAutoPlayNext ?? true}
               autoPictureInPicture={playing && (settings.autoPictureInPicture ?? true)}
             />
@@ -72,6 +73,7 @@ export function PersistentPlayback({ settings }: { settings: AppSettings }) {
           path="/stream/:id"
           element={
             <StreamPage
+              settings={settings}
               autoPlayNext={settings.playerAutoPlayNext ?? true}
               autoPictureInPicture={playing && (settings.autoPictureInPicture ?? true)}
             />
