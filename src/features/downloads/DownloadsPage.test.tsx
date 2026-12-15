@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DownloadsPage } from './DownloadsPage';
+import { OfflineChapters } from '../content/OfflineChapters';
 import { type PlatformAdapter, setPlatformAdapterForTesting } from '../../platform';
 import { browserPlatformAdapter } from '../../platform/browser/adapter';
 
@@ -10,6 +11,19 @@ afterEach(() => {
 });
 
 describe('DownloadsPage queue controls and delete confirmation (T04.3 / R19)', () => {
+  it('groups saved chapters and distinguishes actions for matching chapter names', () => {
+    const shared = { kind: 'manga' as const, chapter: 'Chapter 1', bytes: 512, savedAt: '', path: '/library' };
+    render(<MemoryRouter><OfflineChapters items={[
+      { ...shared, key: 'a1', title: 'Lantern' },
+      { ...shared, key: 'b1', title: 'Cloud' },
+      { ...shared, key: 'a2', title: 'Lantern', chapter: 'Chapter 2' },
+    ]} /></MemoryRouter>);
+    expect(screen.getByText('Lantern').closest('summary')).toHaveTextContent('2 chapters');
+    expect(screen.getByText('Cloud').closest('summary')).toHaveTextContent('1 chapter');
+    expect(screen.getByRole('button', { name: 'Delete Chapter 1 from Cloud' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Read offline Lantern Chapter 2' })).toHaveAttribute('href', '/library');
+  });
+
   it('opens the managed file belonging to the completed job for offline playback', async () => {
     setPlatformAdapterForTesting({ ...browserPlatformAdapter,
       listDownloads: vi.fn().mockResolvedValue([{

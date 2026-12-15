@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Trash2 } from "lucide-react";
+import { BookOpen, ChevronRight, Trash2 } from "lucide-react";
 import { Dialog } from "../../components/Dialog";
 import { formatFileSize } from "../../lib/humanize";
+import { offlineChapterKey } from "./online";
+import { openedLinkProps, useOpenedChapters } from "./openedChapters";
 import {
   contentDelete,
   listOfflineChapters,
   type OfflineChapter,
 } from "./storage";
-export function OfflineChapters() {
+export function OfflineChapters({ items }: { items?: OfflineChapter[] }) {
   const [chapters, setChapters] = useState<OfflineChapter[]>([]);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<OfflineChapter | null>(null);
   useEffect(() => {
+    if (items) return;
     let active = true;
     const load = () => {
       void listOfflineChapters()
@@ -29,36 +32,50 @@ export function OfflineChapters() {
       active = false;
       window.removeEventListener("ruvie:offline-changed", load);
     };
-  }, []);
-  if (!chapters.length && !error) return null;
+  }, [items]);
+  const visible = items ?? chapters;
+  const opened = useOpenedChapters(visible.length ? "opened:" : undefined);
+  const groups = new Map<string, OfflineChapter[]>();
+  for (const chapter of visible) {
+    const group = groups.get(chapter.title);
+    if (group) group.push(chapter);
+    else groups.set(chapter.title, [chapter]);
+  }
+  if (!visible.length && !error) return null;
   return (
     <section className="offline-reading">
       <h2>Saved chapters</h2>
-      <p className="muted-copy">
-        Manga and novels, ready to read without a connection.
-      </p>
       {error && <p role="alert">{error}</p>}
       <ul className="content-chapter-list">
-        {chapters.map((chapter) => (
-          <li key={chapter.key}>
-            <Link className="content-chapter-link" to={chapter.path}>
-              <BookOpen size={18} />
-              <span>
-                <strong>{chapter.title}</strong>
-                <small>
-                  {chapter.chapter} ·{" "}
-                  {chapter.kind === "manga" ? "Manga" : "Novel"} ·{" "}
-                  {formatFileSize(chapter.bytes)}
-                </small>
-              </span>
-            </Link>
-            <button
-              className="btn btn-ghost btn-icon"
-              aria-label={`Delete ${chapter.chapter}`}
-              onClick={() => setDeleting(chapter)}
-            >
-              <Trash2 size={16} />
-            </button>
+        {Array.from(groups, ([title, saved]) => (
+          <li className="download-chapter-group" key={title}>
+            <details open>
+              <summary>
+                <ChevronRight size={16} aria-hidden="true" />
+                <strong>{title}</strong>
+                <span>{saved.length} {saved.length === 1 ? "chapter" : "chapters"}</span>
+              </summary>
+              <ul className="content-chapter-list">
+                {saved.map((chapter) => (
+                  <li key={chapter.key}>
+                    <Link className="content-chapter-link" to={chapter.path}
+                      {...openedLinkProps(opened.has(offlineChapterKey(chapter) ?? ""))}
+                      aria-label={`Read offline ${chapter.title} ${chapter.chapter}`}>
+                      <BookOpen size={18} aria-hidden="true" />
+                      <span>
+                        <strong>{chapter.chapter}</strong>
+                        <small>{chapter.kind === "manga" ? "Manga" : "Novel"} · {formatFileSize(chapter.bytes)}</small>
+                      </span>
+                    </Link>
+                    <button className="btn btn-ghost btn-icon"
+                      aria-label={`Delete ${chapter.chapter} from ${title}`}
+                      onClick={() => setDeleting(chapter)}>
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
           </li>
         ))}
       </ul>

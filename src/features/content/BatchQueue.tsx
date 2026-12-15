@@ -1,3 +1,4 @@
+import { matchesBatchTask, type DownloadFilter, type DownloadMedia } from "../downloads/downloadFilters";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   batchSnapshot,
@@ -7,13 +8,15 @@ import {
   retryBatches,
   clearFinishedBatches,
 } from "./batches";
-export function BatchQueue() {
+export function BatchQueue({ filter = "all", media = "all" }: { filter?: DownloadFilter; media?: DownloadMedia }) {
   const [error, setError] = useState("");
-  const tasks = useSyncExternalStore(subscribeBatches, batchSnapshot);
+  const allTasks = useSyncExternalStore(subscribeBatches, batchSnapshot);
   useEffect(() => {
     void startBatches().catch(() => {});
   }, []);
+  const tasks = allTasks.filter(task => matchesBatchTask(task, filter, media));
   if (!tasks.length && !error) return null;
+  const visibleIds = new Set(tasks.map(task => task.id));
   const pending = tasks.filter((t) => ["working", "pending"].includes(t.state));
   const failed = tasks.filter((t) => t.state === "failed");
   return (
@@ -21,29 +24,25 @@ export function BatchQueue() {
       {error && <p role="alert">{error}</p>}
       <div className="section-header">
         <div>
-          <p className="eyebrow">YOUR NEXT CHAPTERS</p>
           <h2>Batch downloads</h2>
-          <p className="muted-copy">
-            Reading chapters save here. Video episodes transfer to the video
-            queue below.
-          </p>
+
         </div>
         <div className="content-player-actions">
           <button
             className="btn btn-sm"
             onClick={() =>
-              void cancelBatches().catch(() =>
+              void cancelBatches(visibleIds).catch(() =>
                 setError("Could not stop queued items. Try again."),
               )
             }
-            disabled={!pending.length}
+            disabled={!tasks.some(task => task.state === "pending")}
           >
             Stop after current item
           </button>
           <button
             className="btn btn-sm"
             onClick={() =>
-              void retryBatches().catch(() =>
+              void retryBatches(visibleIds).catch(() =>
                 setError(
                   "Could not restart the queue. Check available storage.",
                 ),
@@ -56,10 +55,11 @@ export function BatchQueue() {
           <button
             className="btn btn-sm"
             onClick={() =>
-              void clearFinishedBatches().catch(() =>
+              void clearFinishedBatches(visibleIds).catch(() =>
                 setError("Could not clear finished items. Try again."),
               )
             }
+            disabled={!tasks.some(task => task.state === "done" || task.state === "cancelled")}
           >
             Clear finished
           </button>

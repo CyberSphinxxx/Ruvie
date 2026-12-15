@@ -1,8 +1,13 @@
+import { matchesBatchTask, matchesDownload, type DownloadFilter } from "./downloadFilters";
+import { usePageState } from "../../lib/usePageState";
+import { listOfflineChapters, type OfflineChapter } from "../content/storage";
+import { batchSnapshot, subscribeBatches } from "../content/batches";
+import { resources } from "../../lib/resources";
 import {BatchQueue} from '../content/BatchQueue';
 import { OfflineChapters } from "../content/OfflineChapters";
 import { offlinePlaybackPath } from "./offlinePlayback";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Download,
@@ -42,12 +47,28 @@ const TABS: Array<{
 export const DownloadsPage: React.FC = () => {
   const platform = getPlatform();
   const navigate = useNavigate();
-  const [jobs, setJobs] = useState<DownloadJob[]>([]);
+  const [media, setMedia] = usePageState<"all" | "video" | "manga" | "novel">(platform, "download-media", "all");
+  const [chapterItems, setChapterItems] = useState<OfflineChapter[]>(() => resources(platform).snapshot<OfflineChapter[]>("chapters") ?? []);
+  const tasks = useSyncExternalStore(subscribeBatches, batchSnapshot);
+  useEffect(() => {
+    let active = true;
+    const load = () => { void resources(platform).load("chapters", listOfflineChapters).then(items => { if (active) setChapterItems(items); }).catch(() => { if (active) setError("Saved chapters could not be loaded. Refresh to try again."); }); };
+    load();
+    window.addEventListener("ruvie:offline-changed", load);
+    return () => { active = false; window.removeEventListener("ruvie:offline-changed", load); };
+  }, [platform]);
+  const [jobs, setJobs] = useState<DownloadJob[]>(() => resources(platform).snapshot<DownloadJob[]>("downloads") ?? []);
   const [speeds, setSpeeds] = useState<Record<string, number>>({});
-  const [filter, setFilter] = useState<
+  const [filter, setFilter] = usePageState<
     "all" | "active" | "completed" | "failed"
-  >("all");
-  const [loading, setLoading] = useState(true);
+  >(platform, "download-filter", "all");
+  const { state, key } = useLocation();
+  useLayoutEffect(() => {
+    if (!state?.showQueue) return;
+    setFilter("active");
+    setMedia("all");
+  }, [key, state, setFilter, setMedia]);
+  const [loading, setLoading] = useState(!resources(platform).snapshot("downloads"));
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteJob, setConfirmDeleteJob] = useState<DownloadJob | null>(
     null,
@@ -61,10 +82,10 @@ export const DownloadsPage: React.FC = () => {
   const loadJobs = useCallback(
     async (silent = false) => {
       const ver = ++loadVersionRef.current;
-      if (!silent) setLoading(true);
+      if (!silent && !resources(platform).snapshot("downloads")) setLoading(true);
       setError(null);
       try {
-        const list = await platform.listDownloads();
+        const list = await resources(platform).load("downloads", () => platform.listDownloads(), 3000);
         if (ver !== loadVersionRef.current) return;
         jobsRef.current = list;
         setJobs(list);
@@ -85,6 +106,7 @@ export const DownloadsPage: React.FC = () => {
     platform
       .onDownloadProgress((evt: DownloadProgressEvent) => {
         if (!active) return;
+        resources(platform).invalidate("downloads");
         setSpeeds((prev) => ({ ...prev, [evt.jobId]: evt.speedBytesPerSec }));
         if (!jobsRef.current.some((j) => j.id === evt.jobId)) {
           void loadJobs(true);
@@ -148,6 +170,7 @@ export const DownloadsPage: React.FC = () => {
     });
     try {
       await fn();
+      resources(platform).invalidate("downloads");
       await loadJobs(true);
     } catch (err) {
       setError(humanizeError(err).message);
@@ -164,39 +187,16 @@ export const DownloadsPage: React.FC = () => {
     navigate(await offlinePlaybackPath(platform, job));
   };
 
-  const countFor = (tab: "all" | "active" | "completed" | "failed") => {
-    if (tab === "all") return jobs.length;
-    if (tab === "active") {
-      return jobs.filter(
-        (j) =>
-          j.state === "queued" ||
-          j.state === "downloading" ||
-          j.state === "paused" ||
-          j.state === "verifying",
-      ).length;
-    }
-    if (tab === "completed")
-      return jobs.filter((j) => j.state === "completed").length;
-    return jobs.filter((j) => j.state === "failed" || j.state === "cancelled")
-      .length;
-  };
-
-  const filteredJobs = jobs.filter((j) => {
-    if (filter === "active") {
-      return (
-        j.state === "queued" ||
-        j.state === "downloading" ||
-        j.state === "paused" ||
-        j.state === "verifying"
-      );
-    }
-    if (filter === "completed") return j.state === "completed";
-    if (filter === "failed")
-      return j.state === "failed" || j.state === "cancelled";
-    return true;
-  });
-
-  const totalCompletedBytes = jobs
+  const matchingChapters = chapterItems.filter(chapter => media === "all" || chapter.kind === media);
+  const visibleChapters = filter === "all" || filter === "completed" ? matchingChapters : [];
+  const filteredJobs = jobs.filter(job => matchesDownload(job, filter, media));
+  // Finished batch entries already appear as saved chapters or native jobs.
+  const countFor = (tab: DownloadFilter) =>
+    jobs.filter(job => matchesDownload(job, tab, media)).length +
+    (tab === "all" || tab === "completed" ? matchingChapters.length : 0) +
+    tasks.filter(task => task.state !== "done" && matchesBatchTask(task, tab, media)).length;
+  const readingBytes = chapterItems.reduce((sum, chapter) => sum + chapter.bytes, 0);
+  const totalCompletedBytes = readingBytes + jobs
     .filter((j) => j.state === "completed")
     .reduce((sum, j) => sum + j.receivedBytes, 0);
 
@@ -206,7 +206,7 @@ export const DownloadsPage: React.FC = () => {
         <div>
           <h1 className="page-title">Downloads</h1>
           <p className="page-subtitle">
-            Videos and manga chapters saved on this computer for offline viewing
+            Videos, manga, and novels saved for offline use
           </p>
         </div>
 
@@ -217,7 +217,7 @@ export const DownloadsPage: React.FC = () => {
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void loadJobs()}
+            onClick={() => { resources(platform).invalidate(); void loadJobs(); window.dispatchEvent(new Event("ruvie:offline-changed")); }}
           >
             <RefreshCw size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
             Refresh
@@ -236,7 +236,7 @@ export const DownloadsPage: React.FC = () => {
         </div>
       )}
 
-      <BatchQueue /><OfflineChapters />
+
       <div className="tab-bar" role="tablist" aria-label="Filter downloads" onKeyDown={(event) => {
         const index = TABS.findIndex((tab) => tab.id === filter);
         const next = event.key === 'ArrowRight' ? (index + 1) % TABS.length : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : -1;
@@ -265,11 +265,16 @@ export const DownloadsPage: React.FC = () => {
         })}
       </div>
 
+      <div className="download-media-filter" role="group" aria-label="Download media type">
+        {(["all", "video", "manga", "novel"] as const).map(value => <button key={value} className="btn btn-sm" type="button" aria-pressed={media === value} onClick={() => setMedia(value)}>{value === "all" ? "All media" : value === "novel" ? "Novels" : value === "video" ? "Videos" : "Manga"}</button>)}
+      </div>
+      <BatchQueue filter={filter} media={media} />
+      <OfflineChapters items={visibleChapters} />
       {loading ? (
         <div className="muted-copy" aria-busy="true">
           Loading downloads…
         </div>
-      ) : filteredJobs.length === 0 ? (
+      ) : filteredJobs.length === 0 && visibleChapters.length === 0 && !tasks.some(task => matchesBatchTask(task, filter, media)) ? (
         <div className="empty-block">
           <div className="empty-block-icon" aria-hidden="true">
             <Download size={18} strokeWidth={ICON_STROKE} />
@@ -279,6 +284,7 @@ export const DownloadsPage: React.FC = () => {
             Choose Download on a title or player to save it for later.
             Completed copies appear here for offline playback.
           </p>
+          <Link className="btn btn-sm" to="/explore">Browse titles</Link>
         </div>
       ) : (
         <div className="hairline-list">
@@ -334,7 +340,7 @@ export const DownloadsPage: React.FC = () => {
                         type="button"
                         className="btn btn-primary btn-sm"
                         disabled={busyJobIds.has(job.id)}
-                        aria-label={`Play offline ${job.title}`}
+                        aria-label={`${job.jobKind === "manga_chapter" ? "Read" : "Play"} offline ${job.title}`}
                         onClick={() =>
                           void runAction(job.id, () => playOffline(job))
                         }
@@ -456,9 +462,9 @@ export const DownloadsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="progress-track" aria-label={`Progress ${pct}%`}>
+                {job.state !== "completed" && <div className="progress-track" aria-label={`Progress ${pct}%`}>
                   <div className="progress-fill" style={{ width: `${pct}%` }} />
-                </div>
+                </div>}
 
                 <div className="download-row-foot mono">
                   <span>
@@ -542,9 +548,12 @@ export const DownloadsPage: React.FC = () => {
                 onClick={async () => {
                   const target = confirmDeleteJob;
                   setConfirmDeleteJob(null);
-                  await runAction(target.id, () =>
-                    platform.deleteDownload(target.id),
-                  );
+                    await runAction(target.id, async () => {
+                      const removed = await platform.deleteDownload(target.id);
+                      resources(platform).invalidate("library");
+                      resources(platform).invalidate("home-result");
+                      return removed;
+                    });
                 }}
               >
                 Remove copy

@@ -124,20 +124,20 @@ async function pump() {
     working = false;
   }
 }
-export async function cancelBatches() {
+export async function cancelBatches(ids?: ReadonlySet<string>) {
   tasks = tasks.map((t) =>
-    t.state === "pending" ? { ...t, state: "cancelled" } : t,
+    t.state === "pending" && (!ids || ids.has(t.id)) ? { ...t, state: "cancelled" } : t,
   );
   await save();
 }
-export async function retryBatches() {
+export async function retryBatches(ids?: ReadonlySet<string>) {
   tasks = tasks.map((t) =>
-    t.state === "failed" ? { ...t, state: "pending", error: undefined } : t,
+    t.state === "failed" && (!ids || ids.has(t.id)) ? { ...t, state: "pending", error: undefined } : t,
   );
   await save();
   void pump();
 }
-export async function clearFinishedBatches() {
-  tasks = tasks.filter((t) => !["done", "cancelled"].includes(t.state));
+export async function clearFinishedBatches(ids?: ReadonlySet<string>) {
+  tasks = tasks.filter((t) => !["done", "cancelled"].includes(t.state) || (ids && !ids.has(t.id)));
   await save();
 }
