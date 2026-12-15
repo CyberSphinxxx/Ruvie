@@ -48,6 +48,9 @@ function createQueue(platform: PlatformAdapter) {
   let priority: Element | undefined;
   let lastInput = -500;
   let nextStart = 0;
+  // A large visible grid should not gradually trigger source lookups for every
+  // card. Keep a rolling budget for guesses. Hover and keyboard intent bypass it.
+  let speculative: number[] = [];
   let generation = 0;
 
   function allowed() {
@@ -70,19 +73,23 @@ function createQueue(platform: PlatformAdapter) {
     idle = undefined;
     if (!allowed()) { schedule(2000); return; }
     const dialog = document.querySelector("dialog[open]");
-    const candidates = priority ? [priority, ...visible] : visible;
+    speculative = speculative.filter(time => Date.now() - time < 300_000);
+    const limited = speculative.length >= 2;
+    const requested = priority;
+    const candidates = limited ? (requested ? [requested] : []) : requested ? [requested, ...visible] : visible;
     priority = undefined;
     const node = Array.from(candidates).find(element => {
       const item = cards.get(element);
       return item && (!dialog || dialog.contains(element)) && !attempted.snapshot(item.id, 300_000);
     });
-    const item = node ? cards.get(node) : !dialog ? landing.values().next().value : undefined;
+    const item = node ? cards.get(node) : !limited && !dialog ? landing.values().next().value : undefined;
     if (!item) return;
     // Consume the candidate once, even if a very large grid outlives the
     // recent-attempt cache. Scrolling it back into view can queue it again.
     if (node) visible.delete(node);
     landing.delete(item.id);
     if (attempted.snapshot(item.id, 300_000)) { schedule(); return; }
+    if (!node || node !== requested) speculative.push(Date.now());
     attempted.seed(item.id, true);
     nextStart = Date.now() + 1800;
     const version = generation;
@@ -104,6 +111,7 @@ function createQueue(platform: PlatformAdapter) {
     generation++;
     landing.clear();
     attempted.clear();
+    speculative = [];
     priority = undefined;
     window.clearTimeout(timer);
     if (idle !== undefined) window.cancelIdleCallback(idle);
