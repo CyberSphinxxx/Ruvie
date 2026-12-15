@@ -72,8 +72,9 @@ it("gets pages while the index is pending and reads progress once for 1,000 chap
     { pageNumber: 1, imageUrl: "one" }, { pageNumber: 2, imageUrl: "two" },
   ]);
   vi.mocked(contentRange).mockResolvedValueOnce([
-    { chapterId: id(1), completed: true, pageIndex: 14, totalPages: 15 },
-    { chapterId: id(750), completed: false, pageIndex: 1, totalPages: 2 },
+    { chapterId: id(1), completed: false, pageIndex: 3, totalPages: 15, updatedAt: "2026-01-01" },
+    { chapterId: id(1).replaceAll("%2F", "/"), completed: true, pageIndex: 14, totalPages: 15, updatedAt: "2026-02-01" },
+    { chapterId: id(750).replaceAll("%2F", "/"), completed: false, pageIndex: 1, totalPages: 2 },
   ]);
 
   const pending = openOnlineManga(id(750));
@@ -83,7 +84,7 @@ it("gets pages while the index is pending and reads progress once for 1,000 chap
   const view = await pending;
   expect(contentGet).toHaveBeenCalledExactlyOnceWith("offline:" + id(750));
   const sorted = Array.from({ length: 1000 }, (_, i) => id(i)).sort();
-  expect(contentRange).toHaveBeenCalledExactlyOnceWith("progress:" + sorted[0], "progress:" + sorted.at(-1));
+  expect(contentRange).toHaveBeenCalledExactlyOnceWith("progress:" + sorted[0], "progress:" + sorted.at(-1)!.replaceAll("%2F", "/"));
   expect(view.chapters).toHaveLength(1000);
   expect(view.chapters?.[1]).toMatchObject({ completed: true, pageIndex: 14, totalPages: 15 });
   expect(view.chapters?.[749]).toMatchObject({ completed: false, pageIndex: 0, totalPages: null });
@@ -102,7 +103,7 @@ it("keeps offline chapters local and resumes even if the index no longer include
   vi.mocked(contentGet).mockResolvedValueOnce({ blobs: [new Blob(), new Blob()], details: series(2) });
   vi.mocked(contentRange).mockResolvedValueOnce([{ chapterId: id(9), pageIndex: 1 }]);
   const view = await openOnlineManga(id(9));
-  expect(contentRange).toHaveBeenCalledExactlyOnceWith("progress:" + id(0), "progress:" + id(9));
+  expect(contentRange).toHaveBeenCalledExactlyOnceWith("progress:" + id(0), "progress:" + id(9).replaceAll("%2F", "/"));
   expect(view).toMatchObject({ isOffline: true, resumePageIndex: 1, prevSourceId: null, nextSourceId: null });
   expect(view.pages[0].imageUrl).toBe("blob:local");
   expect(getDetails).not.toHaveBeenCalled();
