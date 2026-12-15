@@ -1,3 +1,4 @@
+import { titleRequestCount } from "../features/discovery/titleMetadata";
 import type { PlatformAdapter } from "../platform";
 import { resources } from "../lib/resources";
 
@@ -87,7 +88,7 @@ export async function measureStartup() {
     logo: Boolean(logo?.naturalWidth), embeddedLogo: logo?.src.startsWith("data:"),
     backdrop: Boolean(backdrop?.naturalWidth),
     cards: document.querySelectorAll(".home-dashboard .title-card").length,
-    titleRequests: performance.getEntriesByType("resource").filter(r => r.name.startsWith("https://ruvie-catalog.vercel.app/3/")).length,
+    titleRequests: titleRequestCount(),
   };
 }
 
