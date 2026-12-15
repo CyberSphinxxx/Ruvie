@@ -1,4 +1,4 @@
-import { getLocalHiAnimeStreams } from "../features/content/sources/hianime";
+import { getLocalHiAnimeStreams, type AnimeSource } from "../features/content/sources/hianime";
 import { mangaKatanaSource } from "../features/content/sources/mangakatana";
 import { novelBinSource } from "../features/content/sources/novelbin";
 import { createLocalMediaProxyUrl } from "../features/content/transport";
@@ -14,6 +14,17 @@ import type { NovelBook } from "../platform";
 import { invoke } from "@tauri-apps/api/core";
 
 // Explicit local smoke mode only; uses an isolated app data directory supplied by the harness.
+export function animeSmokeStreams(source: AnimeSource) {
+  return getLocalHiAnimeStreams(
+    "Frieren: Beyond Journey’s End",
+    1,
+    ["Sousou no Frieren"],
+    52991,
+    154587,
+    source,
+  );
+}
+
 export async function runContentSmoke(
   playHls: (url: string) => Promise<{ loaded: boolean; duration: number }>,
 ) {
@@ -36,13 +47,7 @@ export async function runContentSmoke(
     return result;
   });
   await run("anime", async () => {
-    const streams = await getLocalHiAnimeStreams(
-      "Frieren: Beyond Journey’s End",
-      1,
-      ["Sousou no Frieren"],
-      52991,
-      154587,
-    );
+    const streams = await animeSmokeStreams("auto");
     if (!streams.length) throw new Error("No streams returned");
     const playback = await playHls(streams[0].url);
     if (!playback.loaded || playback.duration < 120)

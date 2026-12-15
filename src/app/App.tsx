@@ -1,12 +1,11 @@
-import { ExplorePage } from "../features/discovery/ExplorePage";
-import { FollowingPage } from "../features/discovery/FollowingPage";
-import { AnimeSection } from "../features/discovery/AnimeSection";
-import { StatisticsPage } from "../features/statistics/StatisticsPage";
 import { setIncognito } from "../lib/privacy";
+import { restoreCatalogs } from "../lib/catalogCache";
+import { enableLaunchCache } from "../lib/launchCache";
+import { launching } from "./launch";
+import { useModalTransition } from "../lib/useModalTransition";
 import { NovelPage } from "../features/novels/NovelPage";
-import { NovelReader } from "../features/novels/NovelReader";
-import React, { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, type Location } from "react-router-dom";
 import { AppShell } from "./AppShell";
 import {
   type AppSettings,
@@ -17,20 +16,28 @@ import { applyTheme, resolveThemeId } from "../styles/themes";
 import { HomePage } from "../features/home/HomePage";
 import { DiscoverPage } from "../features/discover/DiscoverPage";
 import { DetailsPage } from "../features/details/DetailsPage";
-import { DownloadsPage } from "../features/downloads/DownloadsPage";
-import { LibraryPage } from "../features/library/LibraryPage";
-import { ReaderPage } from "../features/reader/ReaderPage";
-import { SettingsPage } from "../features/settings/SettingsPage";
-import { ReleasesPage } from "../features/updates/ReleasesPage";
-import { useAutoUpdater } from "../features/updates/useAutoUpdater";
+import { useAutoUpdater, type AutoUpdaterController } from "../features/updates/useAutoUpdater";
+
+const homeLocation: Location = { pathname: "/", search: "", hash: "", state: null, key: "settings-home" };
+const ExplorePage = lazy(() => import("../features/discovery/ExplorePage").then(module => ({ default: module.ExplorePage })));
+const FollowingPage = lazy(() => import("../features/discovery/FollowingPage").then(module => ({ default: module.FollowingPage })));
+const NovelReader = lazy(() => import("../features/novels/NovelReader").then(module => ({ default: module.NovelReader })));
+const ReaderPage = lazy(() => import("../features/reader/ReaderPage").then(module => ({ default: module.ReaderPage })));
+const DownloadsPage = lazy(() => import("../features/downloads/DownloadsPage").then(module => ({ default: module.DownloadsPage })));
+const LibraryPage = lazy(() => import("../features/library/LibraryPage").then(module => ({ default: module.LibraryPage })));
+const HistoryPage = lazy(() => import("../features/history/HistoryPage").then(module => ({ default: module.HistoryPage })));
+const SettingsOverlay = lazy(() => import("../features/settings/SettingsOverlay").then(module => ({ default: module.SettingsOverlay })));
+const isSettingsLocation = (pathname: string) => /^\/(settings(?:\/|$)|statistics\/?$)/.test(pathname);
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [preparing, setPreparing] = useState(launching);
   const updater = useAutoUpdater(settings, { enabled: settingsLoaded });
 
   useEffect(() => {
     let active = true;
+    const deadline = window.setTimeout(() => setPreparing(false), 600);
     getPlatform()
       .getSettings()
       .then((loaded) => {
@@ -41,14 +48,21 @@ export const App: React.FC = () => {
           theme: resolveThemeId(loaded.theme),
         };
         setIncognito(resolvedLoaded.incognitoMode ?? false);
+        enableLaunchCache();
         setSettings(resolvedLoaded);
+        if (launching() && !resolvedLoaded.incognitoMode) return restoreCatalogs(getPlatform());
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setSettingsLoaded(true);
+        if (active) {
+          window.clearTimeout(deadline);
+          setPreparing(false);
+          setSettingsLoaded(true);
+        }
       });
     return () => {
       active = false;
+      window.clearTimeout(deadline);
     };
   }, []);
 
@@ -60,10 +74,83 @@ export const App: React.FC = () => {
     );
   }, [settings]);
 
+  if (preparing) return null;
   return (
     <BrowserRouter>
-      <Routes>
-        <Route element={<AppShell updater={updater} settings={settings} />}>
+      <AppRoutes settings={settings} settingsLoaded={settingsLoaded} onSettingsChanged={setSettings} updater={updater} />
+    </BrowserRouter>
+  );
+};
+
+function AppRoutes({ settings, settingsLoaded, onSettingsChanged, updater }: {
+  settings: AppSettings;
+  settingsLoaded: boolean;
+  onSettingsChanged: (settings: AppSettings) => void;
+  updater: AutoUpdaterController;
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const [downloadedOnly, setDownloadedOnly] = useState(() => {
+    try { return localStorage.getItem("ruvie.library.downloadedOnly") === "true"; }
+    catch { return false; }
+  });
+  function filterLibrary(enabled: boolean) {
+    setDownloadedOnly(enabled);
+    try { localStorage.setItem("ruvie.library.downloadedOnly", String(enabled)); }
+    catch { /* Keep the filter available for this session. */ }
+  }
+  const open = isSettingsLocation(location.pathname);
+  const settingsTransition = useModalTransition<HTMLDivElement>(open);
+  // Preserve the active subpage while Back changes the URL underneath the sheet.
+  const [lastSettingsPath, setLastSettingsPath] = useState<string | null>(null);
+  useLayoutEffect(() => { if (open) setLastSettingsPath(location.pathname); }, [open, location.pathname]);
+  // Capture the trigger before the lazy sheet loads and the background loses focus.
+  const settingsTrigger = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (settingsTransition.visible) {
+      settingsTrigger.current = document.activeElement;
+      return;
+    }
+    const previous = settingsTrigger.current;
+    if (!previous) return;
+    settingsTrigger.current = null;
+    const target = previous instanceof HTMLElement && previous.isConnected && previous !== document.body
+      ? previous : document.getElementById("main-content");
+    target?.focus({ preventScroll: true });
+  }, [settingsTransition.visible]);
+  const lastPage = useRef<Location | null>(null);
+  const lastOverlay = useRef<{ background: Location | null } | null>(null);
+  const backgrounds = useRef(new Map<string, { background: Location | null }>());
+  const overlayEntry = useMemo(() => backgrounds.current.get(location.key)
+    ?? (navigationType === "REPLACE" ? lastOverlay.current : null)
+    ?? { background: navigationType === "PUSH" ? lastPage.current : null }, [location.key, navigationType]);
+  const page = open ? overlayEntry.background ?? homeLocation : location;
+
+  useLayoutEffect(() => {
+    if (open) {
+      lastOverlay.current = overlayEntry;
+      backgrounds.current.set(location.key, overlayEntry);
+      if (backgrounds.current.size > 50) {
+        const oldest = backgrounds.current.keys().next().value;
+        if (oldest !== undefined) backgrounds.current.delete(oldest);
+      }
+    } else {
+      lastPage.current = location;
+      lastOverlay.current = null;
+    }
+  }, [location, open, overlayEntry]);
+
+  useEffect(() => {
+    if (location.pathname === "/statistics") navigate("/settings/statistics", { replace: true });
+  }, [location.pathname, navigate]);
+
+  return (
+    <>
+      <Routes location={page}>
+        <Route path="*" element={<AppShell updater={updater} settings={settings} settingsLoaded={settingsLoaded}
+          onSettingsChanged={onSettingsChanged} downloadedOnly={downloadedOnly} onFilterLibrary={filterLibrary}
+          settingsOpen={settingsTransition.visible} navigationType={navigationType}>
           <Route path="/" element={<HomePage />} />
           <Route
             path="/movies"
@@ -87,7 +174,7 @@ export const App: React.FC = () => {
               />
             }
           />
-          <Route path="/anime" element={<AnimeSection />}>
+          <Route path="/anime">
             <Route
               index
               element={
@@ -99,7 +186,7 @@ export const App: React.FC = () => {
                 />
               }
             />
-            <Route path="updates" element={<FollowingPage />} />
+            <Route path="updates" element={<Navigate to="/following" replace />} />
           </Route>
           <Route
             path="/manga"
@@ -140,32 +227,25 @@ export const App: React.FC = () => {
           />
           <Route
             path="/following"
-            element={<Navigate to="/anime/updates" replace />}
+            element={<FollowingPage />}
           />
-          <Route
-            path="/statistics"
-            element={<Navigate to="/settings/statistics" replace />}
-          />
-          <Route path="/settings/statistics" element={<StatisticsPage />} />
-          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library" element={<LibraryPage downloadedOnly={downloadedOnly} onClearDownloadFilter={() => filterLibrary(false)} />} />
+          <Route path="/history" element={<HistoryPage />} />
           <Route path="/downloads" element={<DownloadsPage />} />
-          <Route
-            path="/settings/releases"
-            element={<ReleasesPage updater={updater} />}
-          />
-          <Route
-            path="/settings"
-            element={
-              <SettingsPage
-                settings={settings}
-                onSettingsChanged={setSettings}
-                updater={updater}
-              />
-            }
-          />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
+        </AppShell>} />
       </Routes>
-    </BrowserRouter>
+      {(open || lastSettingsPath) && <Suspense fallback={open ? <span className="sr-only" role="status">Loading settings…</span> : null}><SettingsOverlay
+        transition={settingsTransition}
+        pathname={open ? location.pathname : lastSettingsPath ?? location.pathname}
+        settings={settings}
+        updater={updater}
+        onSettingsChanged={onSettingsChanged}
+        onClose={() => {
+          if (overlayEntry.background) navigate(-1);
+          else navigate("/", { replace: true });
+        }}
+      /></Suspense>}
+    </>
   );
-};
+}

@@ -1,13 +1,19 @@
+import { SearchDialog, type SearchScope } from "../features/search/SearchDialog";
+import { RootScrollbar } from "./RootScrollbar";
+import { prefetchPage, schedulePagePrefetch } from "./pagePrefetch";
+import { detailPrefetch } from "../lib/detailPrefetch";
+import { resources } from "../lib/resources";
 import { DiscoveryServices } from "../features/discovery/DiscoveryServices";
 import { PresenceController } from "../features/discovery/presence";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Routes, useLocation, useNavigate, type NavigationType } from "react-router-dom";
 import {
   BookOpen,
   Bookmark,
   Download,
   Film,
   Home,
+  Menu,
   RefreshCw,
   Search,
   Settings,
@@ -19,17 +25,28 @@ import {
   Compass,
 } from "lucide-react";
 import { useIncognito } from "../lib/privacy";
+import { useModalTransition } from "../lib/useModalTransition";
 import { PersistentPlayback } from "../features/player/PersistentPlayback";
 import { DEFAULT_APP_SETTINGS, type AppSettings } from "../platform";
 import { AnimeCelIcon, ICON_STROKE, RuvieMark } from "../components/Icons";
-import { RuiCompanion } from "../components/Rui";
 import { Tooltips } from "../components/Tooltips";
+import { RuiToastProvider } from "../components/RuiToast";
 import type { AutoUpdaterController } from "../features/updates/useAutoUpdater";
 import { type DownloadState, getPlatform } from "../platform";
+import { WindowChrome, WindowDragRegion } from "./WindowChrome";
+import { QuickMenu } from "./QuickMenu";
+import { resolveSidebarDesign } from "../styles/sidebarDesigns";
 
 interface AppShellProps {
+  children?: React.ReactNode;
   updater?: AutoUpdaterController;
   settings?: AppSettings;
+  settingsLoaded?: boolean;
+  onSettingsChanged?: (settings: AppSettings) => void;
+  downloadedOnly?: boolean;
+  onFilterLibrary?: (enabled: boolean) => void;
+  settingsOpen?: boolean;
+  navigationType?: NavigationType;
 }
 
 const BROWSE_ITEMS = [
@@ -45,50 +62,98 @@ const BROWSE_ITEMS = [
 const COLLECTION_ITEMS = [
   { to: "/library", label: "Library", icon: Bookmark },
   { to: "/downloads", label: "Downloads", icon: Download },
-  { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 export const AppShell: React.FC<AppShellProps> = ({
+  children,
   updater,
   settings = DEFAULT_APP_SETTINGS,
+  settingsLoaded = false,
+  onSettingsChanged,
+  downloadedOnly = false,
+  onFilterLibrary,
+  settingsOpen = false,
+  navigationType = "POP",
 }) => {
   const incognito = useIncognito();
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const { pathname, search, key, state } = useLocation();
+  const [detailSection, setDetailSection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchTransition = useModalTransition<HTMLDialogElement>(searchOpen && !settingsOpen);
   const [activeDownloads, setActiveDownloads] = useState(0);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      const saved = localStorage.getItem("ruvie.sidebar.collapsed");
-      return saved === null
-        ? (window.matchMedia?.("(max-width: 920px)").matches ?? false)
-        : saved === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [pausedDownloads, setPausedDownloads] = useState(0);
+  const sidebarDesign = resolveSidebarDesign(settings.sidebarDesign);
+  // Keep the original Classic preference and remember each design's toggle independently.
+  const collapseKey = sidebarDesign === "classic" ? "ruvie.sidebar.collapsed" : `ruvie.sidebar.${sidebarDesign}.collapsed`;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  useLayoutEffect(() => {
+    const media = window.matchMedia?.(sidebarDesign === "rail" ? "(max-width: 640px)" : "(max-width: 920px)");
+    const sync = () => {
+      let collapsed = false;
+      try { collapsed = localStorage.getItem(collapseKey) === "true"; } catch { /* Storage unavailable. */ }
+      setSidebarCollapsed(Boolean(media?.matches) || collapsed);
+    };
+    sync();
+    media?.addEventListener("change", sync);
+    return () => media?.removeEventListener("change", sync);
+  }, [collapseKey, sidebarDesign]);
 
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const lastPath = useRef(pathname);
+  const scrollPositions = useRef(new Map<string, number>());
+  const focusPositions = useRef(new Map<string, { id: string; href?: string }>());
+  const previousEntry = useRef(key);
   const jobStatesRef = useRef<Map<string, DownloadState>>(new Map());
   const platform = getPlatform();
+  useEffect(() => {
+    const update = (event: Event) => setDetailSection((event as CustomEvent<string>).detail);
+    window.addEventListener("ruvie:detail-context", update);
+    return () => window.removeEventListener("ruvie:detail-context", update);
+  }, []);
+  const detailKind = state?.mediaKind ?? detailSection;
+  const detailPath = detailKind ? `/${detailKind === "movie" ? "movies" : detailKind === "novel" ? "novels" : detailKind}` : null;
+  const isNavActive = (to: string, end = false) =>
+    (end ? pathname === to : pathname === to || pathname.startsWith(to + "/")) ||
+    (pathname.startsWith("/details/") && detailPath === to) ||
+    (pathname === "/following" && to === "/library");
   const viewing =
     pathname.startsWith("/stream") ||
     pathname.startsWith("/player") ||
     pathname.startsWith("/anime/watch/") ||
     pathname.startsWith("/novels/read/") ||
     pathname.startsWith("/reader");
+  const RouteFeedback = viewing ? React.Fragment : RuiToastProvider;
+  const currentPath = useRef(pathname);
+  currentPath.current = pathname;
+  useEffect(() => {
+    if (viewing) return () => resources(platform).invalidate("home-result");
+  }, [platform, viewing]);
+  useEffect(() => {
+    if (!settingsLoaded || !platform.supportsNativeFeatures || incognito || isOffline || viewing || activeDownloads || settingsOpen) return;
+    return detailPrefetch(platform).start();
+  }, [platform, settingsLoaded, incognito, isOffline, viewing, activeDownloads, settingsOpen]);
+  useEffect(() => {
+    if (!settingsLoaded || incognito || isOffline || viewing) return;
+    return schedulePagePrefetch(platform, currentPath.current);
+  }, [platform, settingsLoaded, incognito, isOffline, viewing]);
+  const warmLink = (path: string) => {
+    if (settingsLoaded && path !== pathname) void prefetchPage(platform, path).catch(() => {});
+  };
   const currentSection =
     pathname === "/"
       ? "Home"
       : pathname === "/search"
         ? "Search"
-        : pathname.startsWith("/stream")
+        : pathname === "/following" ? "Title updates"
+        : pathname === "/history" ? "History"
+        : /^\/(stream|player|anime\/watch)(\/|$)/.test(pathname)
           ? "Now playing"
+          : pathname.startsWith("/reader") ? "Manga reader"
           : pathname.startsWith("/details")
             ? "Title details"
             : ([...BROWSE_ITEMS, ...COLLECTION_ITEMS].find(
@@ -101,10 +166,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       s === "queued" || s === "downloading" || s === "verifying";
     const recomputeActiveCount = () => {
       let count = 0;
+      let paused = 0;
       for (const st of jobStatesRef.current.values()) {
         if (isActiveState(st)) count++;
+        if (st === "paused") paused++;
       }
       setActiveDownloads(count);
+      setPausedDownloads(paused);
     };
 
     const liveUpdatedIds = new Set<string>();
@@ -112,6 +180,14 @@ export const AppShell: React.FC<AppShellProps> = ({
     platform
       .onDownloadProgress((evt) => {
         if (!active) return;
+        if (jobStatesRef.current.get(evt.jobId) !== evt.state) {
+          resources(platform).invalidate("downloads");
+          if (evt.state === "completed") {
+            resources(platform).invalidate("home-result");
+            resources(platform).invalidate("library");
+            window.dispatchEvent(new Event("ruvie:download-completed"));
+          }
+        }
         liveUpdatedIds.add(evt.jobId);
         jobStatesRef.current.set(evt.jobId, evt.state);
         recomputeActiveCount();
@@ -125,8 +201,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       })
       .catch(() => {});
 
-    platform
-      .listDownloads()
+    resources(platform).load("downloads", () => platform.listDownloads(), 3000)
       .then((jobs) => {
         if (!active) return;
         const map = new Map<string, DownloadState>();
@@ -155,13 +230,76 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   }, [pathname, search]);
 
-  // Reset before paint so the new page never flashes at the previous scroll position.
   useLayoutEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    if (lastPath.current !== pathname)
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => { window.history.scrollRestoration = previous; };
+  }, []);
+
+  useLayoutEffect(() => {
+    const positions = scrollPositions.current;
+    if (navigationType === "PUSH" && typeof state?.returnFocus === "string") {
+      focusPositions.current.set(previousEntry.current, { id: state.returnFocus, href: state.returnFocusHref });
+      if (focusPositions.current.size > 50) focusPositions.current.delete(focusPositions.current.keys().next().value!);
+    }
+    previousEntry.current = key;
+    const focusOrigin = navigationType === "POP" ? focusPositions.current.get(key) : undefined;
+    const focusId = focusOrigin?.id;
+    let focusPending = Boolean(focusId);
+    const restoreFocus = () => {
+      if (!focusPending || !focusId) return;
+      const card = [...document.querySelectorAll<HTMLElement>("[data-media-id]")].find(node => node.dataset.mediaId === focusId);
+      const link = focusOrigin?.href
+        ? [...(card?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])].find(node => node.getAttribute("href") === focusOrigin.href)
+        : card?.querySelector<HTMLAnchorElement>('a[href^="/details/"]');
+      if (link) { link.focus({ preventScroll: true }); focusPending = false; }
+    };
+    const target = positions.get(key) ?? 0;
+    const samePage = lastPath.current === pathname;
+    let restoring = target > 0 || focusPending;
+    let observer: ResizeObserver | undefined;
+    const stopRestoring = () => { restoring = false; observer?.disconnect(); };
+    const restore = () => {
+      if (!restoring) return;
+      restoreFocus();
+      window.scrollTo({ top: target, left: 0, behavior: "instant" });
+      if (window.scrollY >= target && !focusPending) stopRestoring();
+    };
+    if (!samePage || positions.has(key) || positions.size === 0) {
+      window.scrollTo({ top: target, left: 0, behavior: "instant" });
+    }
+    if (restoring && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(restore);
+      observer.observe(document.getElementById("main-content") ?? document.body);
+      restore();
+    }
+    const restoreTimeout = window.setTimeout(stopRestoring, 2000);
+    window.addEventListener("wheel", stopRestoring, { passive: true });
+    window.addEventListener("pointerdown", stopRestoring, { passive: true });
+    window.addEventListener("keydown", stopRestoring);
+    if (!samePage && target === 0 && !focusId)
       document.getElementById("main-content")?.focus({ preventScroll: true });
+    restoreFocus();
     lastPath.current = pathname;
-  }, [pathname]);
+    const remember = () => {
+      if (restoring) return;
+      positions.delete(key);
+      positions.set(key, window.scrollY);
+      if (positions.size > 50) {
+        const oldest = positions.keys().next().value;
+        if (oldest !== undefined) positions.delete(oldest);
+      }
+    };
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      observer?.disconnect();
+      clearTimeout(restoreTimeout);
+      window.removeEventListener("wheel", stopRestoring);
+      window.removeEventListener("pointerdown", stopRestoring);
+      window.removeEventListener("keydown", stopRestoring);
+      window.removeEventListener("scroll", remember);
+    };
+  }, [key, pathname, navigationType, state]);
   useEffect(() => {
     document.title = `${currentSection} · Ruvie`;
   }, [currentSection]);
@@ -173,13 +311,15 @@ export const AppShell: React.FC<AppShellProps> = ({
     window.addEventListener("offline", onOffline);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        if (document.fullscreenElement) return;
+      if (settingsOpen || e.defaultPrevented || document.fullscreenElement || document.querySelector("dialog[open]")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
-        if (viewing || document.querySelector('.spotlight.is-details-open')) {
-          navigate('/search');
-          requestAnimationFrame(() => searchInputRef.current?.focus());
-        } else searchInputRef.current?.focus();
+        navigate("/settings");
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
       }
     };
 
@@ -190,59 +330,81 @@ export const AppShell: React.FC<AppShellProps> = ({
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [viewing, navigate]);
+  }, [viewing, navigate, settingsOpen]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = searchQuery.trim();
-    navigate(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+  useEffect(() => { setSearchOpen(false); }, [key, settingsOpen]);
+  const searchScope: SearchScope = pathname.startsWith("/anime") || (pathname.startsWith("/details/") && detailKind === "anime") ? "anime"
+    : pathname.startsWith("/manga") || (pathname.startsWith("/details/") && detailKind === "manga") ? "manga" : pathname.startsWith("/novels") ? "novels"
+    : pathname.startsWith("/library") ? "local" : "tmdb";
+
+  const keepCurrentPage = (event: React.MouseEvent<HTMLAnchorElement>, to: string) => {
+    if (to === pathname && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+      event.preventDefault();
   };
+
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem(collapseKey, String(next));
+    } catch {
+      /* Preferences remain usable without storage. */
+    }
+  }
 
   return (
     <div
+      data-sidebar={sidebarDesign}
       className={`ruvie-shell${viewing ? " is-viewing" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
     >
-      <a href="#main-content" className="skip-link">
+      <a href="#main-content" className="skip-link" inert={settingsOpen}>
         Skip to content
       </a>
 
-      <aside className="ruvie-sidebar" aria-label="Primary navigation">
-        <div className="ruvie-brand">
-          <button
-            className="ruvie-brand-toggle"
-            type="button"
-            aria-label={
-              sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
-            }
-            aria-expanded={!sidebarCollapsed}
-            onClick={() => {
-              const next = !sidebarCollapsed;
-              setSidebarCollapsed(next);
-              try {
-                localStorage.setItem("ruvie.sidebar.collapsed", String(next));
-              } catch {
-                /* Preferences remain usable without storage. */
-              }
-            }}
-          >
-            <RuvieMark size={36} />
-          </button>
+      <DiscoveryServices settings={settings} />
+      <PresenceController settings={settings} />
+      <WindowDragRegion />
+      <WindowChrome menu={modal => (
+        <QuickMenu disabled={modal || settingsOpen || searchTransition.visible}
+          settings={settings} onSettingsChanged={settingsLoaded ? onSettingsChanged : undefined}
+          activeDownloads={activeDownloads + pausedDownloads} downloadedOnly={downloadedOnly} onFilterLibrary={onFilterLibrary} />
+      )} />
+
+      <aside className="ruvie-sidebar" aria-label="Primary navigation" inert={settingsOpen}>
+        <button
+          className="ruvie-brand"
+          type="button"
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!sidebarCollapsed}
+          onClick={toggleSidebar}
+        >
+          <span className="sidebar-brand-mark"><RuvieMark size={28} /></span>
           <span className="ruvie-brand-name">Ruvie</span>
+          <Menu className="sidebar-toggle-icon" size={17} aria-hidden="true" />
+        </button>
+        <div className="sidebar-tools">
+          <button className="sidebar-search" type="button" aria-label="Search Ruvie" aria-haspopup="dialog"
+            aria-expanded={searchOpen && !settingsOpen} aria-keyshortcuts="Control+k Meta+k"
+            data-tooltip="Search" onClick={() => setSearchOpen(true)}>
+            <Search size={17} strokeWidth={ICON_STROKE} aria-hidden="true" />
+            <span>Search</span>
+          </button>
         </div>
 
         <nav className="ruvie-nav">
           <div className="ruvie-nav-group">
-            <span className="ruvie-nav-heading">Explore</span>
+            <span className="ruvie-nav-heading">Browse</span>
             {BROWSE_ITEMS.map(({ to, label, icon: Icon, end }) => (
-              <NavLink
+              <Link
                 key={to}
                 to={to}
-                end={end}
+                onPointerEnter={() => warmLink(to)}
+                onFocus={() => warmLink(to)}
+                onClick={(event) => keepCurrentPage(event, to)}
                 data-tooltip={label}
                 aria-label={label}
-                className={({ isActive }) =>
-                  `ruvie-nav-link${isActive ? " active" : ""}`
-                }
+                aria-current={isNavActive(to, end) ? "page" : undefined}
+                className={`ruvie-nav-link${isNavActive(to, end) ? " active" : ""}`}
               >
                 <span className="ruvie-nav-icon">
                   <Icon
@@ -252,21 +414,23 @@ export const AppShell: React.FC<AppShellProps> = ({
                   />
                 </span>
                 <span className="ruvie-nav-label">{label}</span>
-              </NavLink>
+              </Link>
             ))}
           </div>
 
           <div className="ruvie-nav-group">
             <span className="ruvie-nav-heading">Collection</span>
             {COLLECTION_ITEMS.map(({ to, label, icon: Icon }) => (
-              <NavLink
+              <Link
                 key={to}
                 to={to}
+                onPointerEnter={() => warmLink(to)}
+                onFocus={() => warmLink(to)}
+                onClick={(event) => keepCurrentPage(event, to)}
                 data-tooltip={label}
                 aria-label={label}
-                className={({ isActive }) =>
-                  `ruvie-nav-link${isActive ? " active" : ""}`
-                }
+                aria-current={isNavActive(to) ? "page" : undefined}
+                className={`ruvie-nav-link${isNavActive(to) ? " active" : ""}`}
               >
                 <span className="ruvie-nav-icon">
                   <Icon
@@ -284,68 +448,27 @@ export const AppShell: React.FC<AppShellProps> = ({
                     {activeDownloads}
                   </span>
                 )}
-              </NavLink>
+              </Link>
             ))}
           </div>
         </nav>
 
         <div className="ruvie-sidebar-footer">
-          <RuiCompanion />
+          {incognito && <span className="sidebar-status" role="status" data-tooltip="Incognito"><EyeOff size={15} aria-hidden="true" /><span>Incognito</span></span>}
+          {isOffline && <span className="sidebar-status tone-warning" role="status" data-tooltip="Offline"><WifiOff size={15} aria-hidden="true" /><span>Offline</span></span>}
+          <Link to="/settings" className="ruvie-nav-link" aria-label="Settings"
+            data-tooltip="Settings · Ctrl ," aria-keyshortcuts="Control+, Meta+,"
+            onPointerEnter={() => warmLink("/settings")} onFocus={() => warmLink("/settings")}>
+            <span className="ruvie-nav-icon"><Settings size={17} strokeWidth={ICON_STROKE} aria-hidden="true" /></span>
+            <span className="ruvie-nav-label">Settings</span>
+          </Link>
         </div>
         <Tooltips />
       </aside>
 
+      {searchTransition.visible && <SearchDialog transition={searchTransition} query={searchQuery} onQueryChange={setSearchQuery} initialScope={searchScope} onDismiss={() => setSearchOpen(false)} />}
       <div className="ruvie-main-column">
-        <header className="ruvie-topbar" aria-label="Search and quick actions">
-          <form
-            className="ruvie-search-form"
-            onSubmit={handleSearchSubmit}
-            role="search"
-          >
-            <Search
-              size={15}
-              strokeWidth={ICON_STROKE}
-              className="ruvie-search-icon"
-              aria-hidden="true"
-            />
-            <input
-              ref={searchInputRef}
-              type="search"
-              maxLength={160}
-              className="ruvie-search-input"
-              aria-label="Search titles and genres"
-              placeholder="Find your next favorite"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <kbd className="kbd ruvie-search-kbd" aria-hidden="true">
-              Ctrl K
-            </kbd>
-          </form>
-
-          <div className="ruvie-topbar-actions">
-            <DiscoveryServices settings={settings} />
-            <PresenceController settings={settings} />
-            {incognito && (
-              <span className="incognito-badge" role="status">
-                <EyeOff size={14} />
-                Incognito
-              </span>
-            )}
-            {isOffline && (
-              <span className="status-label tone-warning" role="status">
-                <WifiOff
-                  size={14}
-                  strokeWidth={ICON_STROKE}
-                  aria-hidden="true"
-                />
-                Offline
-              </span>
-            )}
-          </div>
-        </header>
-
-        <main id="main-content" className="ruvie-content" tabIndex={-1}>
+        <main id="main-content" className="ruvie-content" tabIndex={-1} inert={settingsOpen} data-media-active={viewing || undefined}>
           {updater &&
             updater.state.availableVersion &&
             updater.state.dismissedVersion !== updater.state.availableVersion &&
@@ -440,10 +563,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               </div>
             )}
-          <div key={pathname} className="route-content">
-            <PersistentPlayback settings={settings} />
-            <Outlet />
-          </div>
+          <PersistentPlayback settings={settings} />
+          <RootScrollbar />
+          <React.Suspense key={pathname} fallback={<div className="route-content" role="status">Loading…</div>}>
+            <RouteFeedback>
+              <div className={viewing ? "route-content" : "route-content route-enter"}>
+                {children && <Routes>{children}</Routes>}
+              </div>
+            </RouteFeedback>
+          </React.Suspense>
         </main>
       </div>
     </div>

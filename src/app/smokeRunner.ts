@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getPlatform, isTauriRuntime } from "../platform";
+import { getPlatform } from "../platform";
 
-interface SmokeConfig {
+export interface SmokeConfig {
   active: boolean;
   phase: string;
   fixturesDir?: string;
@@ -130,7 +130,8 @@ async function testVideoElement(
 
 async function testHlsPlayback(
   hlsUrl: string,
-): Promise<{ loaded: boolean; duration: number; seekedTime: number }> {
+  play = false,
+): Promise<{ loaded: boolean; duration: number; seekedTime: number; playedSeconds?: number }> {
   const { default: Hls } = await import("hls.js");
   return new Promise((resolve, reject) => {
     if (!Hls.isSupported()) {
@@ -149,6 +150,7 @@ async function testHlsPlayback(
     const hls = new Hls({ enableWorker: false });
     const cleanup = () => {
       clearTimeout(timer);
+      video.ontimeupdate = null;
       hls.destroy();
       video.pause();
       video.removeAttribute("src");
@@ -157,7 +159,7 @@ async function testHlsPlayback(
     };
     const timer = window.setTimeout(() => {
       cleanup();
-      reject(new Error(`Timeout loading HLS: ${hlsUrl}`));
+      reject(new Error("Timeout loading HLS"));
     }, 15000);
 
     hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -172,6 +174,17 @@ async function testHlsPlayback(
       async () => {
         try {
           const duration = Number.isFinite(video.duration) ? video.duration : 0;
+          if (play) {
+            const start = video.currentTime;
+            video.ontimeupdate = () => {
+              const playedSeconds = video.currentTime - start;
+              if (video.paused || video.seeking || playedSeconds < 2) return;
+              cleanup();
+              resolve({ loaded: true, duration, seekedTime: 0, playedSeconds });
+            };
+            await video.play();
+            return;
+          }
           await new Promise<void>((resSeek, rejSeek) => {
             const onSeeked = () => {
               video.removeEventListener("error", onSeekErr);
@@ -201,16 +214,7 @@ async function testHlsPlayback(
   });
 }
 
-export async function maybeRunNativeSmokeChecks(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  let cfg: SmokeConfig;
-  try {
-    cfg = await invoke<SmokeConfig>("smoke_get_config");
-  } catch {
-    return;
-  }
-  if (!cfg.active) return;
-
+export async function runNativeSmokeChecks(cfg: SmokeConfig): Promise<void> {
   const platform = getPlatform();
   const report: SmokeReport = {
     phase: cfg.phase,
@@ -234,6 +238,150 @@ export async function maybeRunNativeSmokeChecks(): Promise<void> {
     restartPersistedOk: false,
     errors: [],
   };
+
+  if ((cfg.phase === "navigation-timing" || cfg.phase === "startup-timing") && cfg.fixturesDir) {
+    report.contentResults = {};
+    try {
+      const { measureNavigation, measureStartup } = await import("./navigationTiming");
+      report.contentResults.startup = await measureStartup();
+      if (cfg.phase === "navigation-timing") {
+        await measureNavigation(platform, cfg.fixturesDir, report.contentResults, report.errors);
+      }
+    } catch (err) {
+      report.errors.push(String(err).split("http")[0].slice(0, 130));
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+
+  if (cfg.phase === "providers-anime") {
+    const { animeSmokeStreams } = await import("./contentSmoke");
+    report.contentResults = {};
+    for (const source of ["zoko", "hianime"] as const) {
+      try {
+        const streams = await animeSmokeStreams(source);
+        if (!streams.length) {
+          report.errors.push(source + " no streams resolved");
+          continue;
+        }
+        const results: Record<string, unknown> = {};
+        report.contentResults[source] = results;
+        for (const stream of streams) {
+          try {
+            const { duration, playedSeconds } = await testHlsPlayback(stream.url, true);
+            results[stream.audio] = { duration, playedSeconds, subtitles: stream.subtitles?.length ?? 0 };
+          } catch {
+            report.errors.push(source + " " + stream.audio + " playback failed");
+          }
+        }
+      } catch {
+        report.errors.push(source + " stream check failed");
+      }
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+  if (cfg.phase.startsWith("providers-") || cfg.phase.startsWith("recovery-movie-")) {
+    try {
+      const { checkProviders, checkMovieRecovery } = await import("./providerSmoke");
+      const check = cfg.phase.startsWith("recovery-movie-") ? checkMovieRecovery : checkProviders;
+      report.contentResults = await check(cfg.phase, report.errors);
+    } catch {
+      report.errors.push("Unable to run the provider checks");
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
+
+  if (cfg.phase === "video-check" || cfg.phase === "movie-check" || cfg.phase === "series-check") {
+    const checks: Record<string, unknown> = {};
+    report.contentResults = checks;
+    const open = (path: string) => {
+      history.pushState({}, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    const titles = cfg.phase === "series-check"
+      ? [["Family Guy", "1434"], ["Law & Order", "549"]]
+      : cfg.phase === "movie-check"
+      ? [["Home Alone", "771"], ["Spider-Man: Brand New Day", "969681"]]
+      : [["Frieren", "154587"], ["The Matrix", "603"]];
+    for (const [title, externalId] of titles) {
+      const kind = cfg.phase === "series-check" ? "series" : title === "Frieren" ? "anime" : "movie";
+      try {
+        const page = await platform.searchCatalog(title, kind, kind === "anime" ? "anilist" : "tmdb", 1);
+        const details = await Promise.all(page.items.slice(0, 8).map(item => platform.getMediaDetails(item.id)));
+        const match = details.find(item => item.externalRefs.some(ref =>
+          ref.provider === (kind === "anime" ? "anilist" : "tmdb") && ref.externalId === externalId));
+        if (!match) throw Error("No matching title");
+        const episode = kind === "series" ? await platform.prepareStream(match.item.id, 1, 1) : null;
+        open((kind === "anime" ? "/anime/watch/" : "/stream/") + encodeURIComponent(match.item.id) +
+          (episode ? "?season=1&episode=1" : ""));
+        const deadline = Date.now() + 37000;
+        let position = 0;
+        while (Date.now() < deadline && position < 2) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+          const video = document.querySelector<HTMLVideoElement>(".anime-stage video");
+          if (kind === "anime" && video) {
+            video.muted = true;
+            if (video.paused && video.readyState >= 2) await video.play();
+            position = video.currentTime;
+          }
+          if (kind !== "anime") {
+            position = (await platform.getWatchProgress(match.item.id, episode?.episodeId ?? null))?.positionSeconds ?? 0;
+          }
+        }
+        const optionsOpen = document.querySelector(".watch-options-trigger")?.getAttribute("aria-expanded") === "true";
+        checks[cfg.phase === "video-check" ? kind : title] = {
+          position, optionsOpen,
+          status: document.querySelector(".watch-status")?.textContent,
+          server: document.querySelector(".stream-server-field [role=combobox]")?.textContent,
+        };
+        if (optionsOpen) throw Error("Player options opened automatically");
+        if (position < 2) throw Error("No playback progress");
+      } catch (err) { report.errors.push(title + " " + String(err).split("http")[0].slice(0,150)); }
+    }
+    await invoke("smoke_submit_report", {report});
+    return;
+  }
+  if (cfg.phase === "adblock") {
+    try {
+      const response = await fetch(`https://doubleclick.net/ruvie-filter-check-${Date.now()}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = await response.text();
+      if (response.status !== 204 || body !== "")
+        throw new Error("Native ad filter did not return an empty blocked response");
+      const frame = document.createElement("iframe");
+      frame.srcdoc = "<!doctype html><title>Ad filter fixture</title>";
+      frame.hidden = true;
+      let nestedStatus = 0;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Ad filter fixture frame timed out")), 5000);
+          frame.onload = () => { clearTimeout(timer); resolve(); };
+          document.body.appendChild(frame);
+        });
+        const nestedResponse = await frame.contentWindow!.fetch(`https://tagivi.com/ruvie-filter-check-${Date.now()}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        });
+        nestedStatus = nestedResponse.status;
+        if (nestedStatus !== 204 || await nestedResponse.text() !== "")
+          throw new Error("Native ad filter did not block the fixture frame request");
+      } finally {
+        frame.remove();
+      }
+      const playback = await testVideoElement(cfg.mp4Url!);
+      if (!playback.loaded || playback.duration <= 0)
+        throw new Error("Local playback failed with ad filtering enabled");
+      report.contentResults = { blockedStatus: response.status, nestedBlockedStatus: nestedStatus, ...playback };
+    } catch (error) {
+      report.errors.push(error instanceof Error ? error.message : JSON.stringify(error));
+    }
+    await invoke("smoke_submit_report", { report });
+    return;
+  }
 
   if (cfg.phase === "content-hls") {
     try {
