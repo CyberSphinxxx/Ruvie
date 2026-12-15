@@ -2346,17 +2346,6 @@ textarea {
   pointer-events: none;
 }
 
-.reader-scrubber {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-lg);
-}
-
 .reader-transition-card {
   display: flex;
   flex-wrap: wrap;
