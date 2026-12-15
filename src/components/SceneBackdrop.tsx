@@ -15,12 +15,18 @@ export function SceneBackdrop({ mediaKey, image, title, portrait = false, onDisp
   const startedFrozen = useRef(frozen).current;
   useEffect(() => {
     const request = ++version.current;
-    // A same-title detail entrance never upgrades/replaces its displayed bitmap.
-    if (visible.key === mediaKey && (visible.src || visible.src === src || visible.attemptedSrc === src || (frozen && (!startedFrozen || visible.attemptedSrc !== undefined)))) return;
+    // Public lists ship a portrait first. Upgrade once, after a wide image
+    // decodes, but keep the current bitmap pinned during a detail entrance.
+    const upgrade = visible.key === mediaKey && visible.portrait && !portrait && !!src && !frozen;
+    if (visible.key === mediaKey && ((visible.src && !upgrade) || visible.src === src || visible.attemptedSrc === src || (frozen && (!startedFrozen || visible.attemptedSrc !== undefined)))) return;
     let cancelled = false;
     const next = { key: mediaKey, src, attemptedSrc: src, title, portrait };
     const commit = (ready: boolean) => {
       if (cancelled || request !== version.current) return;
+      if (!ready && upgrade && visible.src) {
+        setVisible({ ...visible, attemptedSrc: src });
+        return;
+      }
       setOutgoing(frozen ? null : visible);
       setVisible(ready ? next : { ...next, src: null });
       onDisplay?.(mediaKey);
@@ -54,7 +60,7 @@ export function SceneBackdrop({ mediaKey, image, title, portrait = false, onDisp
       </div>
     </div>
     {visible.src && <div className="scene-light" aria-hidden="true">
-      {outgoing?.src && <img key={outgoing.key} src={outgoing.src} alt="" />}
+      {outgoing?.src && <img key={`old:${outgoing.key}`} src={outgoing.src} alt="" />}
       <img key={visible.key} src={visible.src} alt="" className={outgoing ? "is-incoming" : undefined} />
     </div>}
   </>;
