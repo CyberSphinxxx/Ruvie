@@ -189,8 +189,9 @@ describe('ReaderPage paged/vertical modes, RTL/LTR, zoom, and persisted page pro
     fireEvent.click(screen.getByRole('button', { name: 'Toggle reading direction' }));
     fireEvent.click(screen.getByRole('button', { name: /^Double$/i }));
     expect(screen.getByRole('button', { name: /^Double$/i })).toHaveAttribute('aria-pressed', 'true');
-    const slider = screen.getByLabelText('Chapter page scrubber');
-    fireEvent.change(slider, { target: { value: '0' } });
+    expect(screen.queryByLabelText('Chapter page scrubber')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save current page|Copy current page|Set page as series cover/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Previous page/i }));
     fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
     await waitFor(() =>
       expect(saveReadProgress).toHaveBeenLastCalledWith({
