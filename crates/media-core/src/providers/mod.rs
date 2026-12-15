@@ -1,6 +1,7 @@
 pub mod anilist;
 pub mod aniskip;
 pub mod moods;
+mod requests;
 pub mod source;
 pub mod tmdb;
 pub mod url_guard;
