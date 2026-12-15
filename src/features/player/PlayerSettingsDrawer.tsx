@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { BookmarkPlus, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { SubtitleTiming } from './SubtitleFinder';
 import { ICON_STROKE } from '../../components/Icons';
 import { Select } from '../../components/Select';
 import { formatDuration } from '../../lib/humanize';
@@ -13,12 +14,12 @@ import {
 } from './audioEngine';
 import {
   DEFAULT_SUBTITLE_STYLE,
+  type SubtitleCue,
   type SubtitleStyleSettings,
-  formatOffsetLabel,
 } from './subtitleEngine';
 
 export interface LoadedSubtitleTrack extends SubtitleTrack {
-  isDropped?: boolean;
+  isSessionTrack?: boolean;
 }
 
 export type FramingMode = 'contain' | 'cover' | '16_9' | '4_3' | '21_9';
@@ -50,6 +51,7 @@ interface PlayerSettingsDrawerProps {
   tracks: LoadedSubtitleTrack[];
   primaryTrackId: string;
   secondaryTrackId: string;
+  activeCues?: SubtitleCue[];
   subtitleOffsetMs: number;
   subtitleStyle: SubtitleStyleSettings;
   audioState: PlayerAudioProcessingState;
@@ -61,12 +63,11 @@ interface PlayerSettingsDrawerProps {
   showStats: boolean;
   bookmarks: VideoBookmark[];
   currentTime: number;
-  supportsNative: boolean;
+  subtitleFinder: React.ReactNode;
   audioProcessingSupported: boolean;
   onClose: () => void;
   onSelectPrimaryTrack: (id: string) => void;
   onSelectSecondaryTrack: (id: string) => void;
-  onAttachSubtitleFile: () => void;
   onChangeSubOffset: (offsetMs: number) => void;
   onChangeSubStyle: (next: SubtitleStyleSettings) => void;
   onChangeAudio: (next: PlayerAudioProcessingState) => void;
@@ -111,6 +112,7 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
   tracks,
   primaryTrackId,
   secondaryTrackId,
+  activeCues,
   subtitleOffsetMs,
   subtitleStyle,
   audioState,
@@ -122,12 +124,11 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
   showStats,
   bookmarks,
   currentTime,
-  supportsNative,
+  subtitleFinder,
   audioProcessingSupported,
   onClose,
   onSelectPrimaryTrack,
   onSelectSecondaryTrack,
-  onAttachSubtitleFile,
   onChangeSubOffset,
   onChangeSubStyle,
   onChangeAudio,
@@ -150,6 +151,10 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
   useEffect(() => {
     if (open) closeButton.current?.focus({ preventScroll: true });
   }, [open]);
+
+  useEffect(() => {
+    if (!open && !primaryTrackId && !secondaryTrackId) setTab('subtitles');
+  }, [open, primaryTrackId, secondaryTrackId]);
 
   useEffect(() => {
     if (!open) return;
@@ -233,79 +238,27 @@ export const PlayerSettingsDrawer: React.FC<PlayerSettingsDrawerProps> = ({
       <div className="reader-drawer-body">
         {tab === 'subtitles' && (
           <>
-            <div className="form-field">
-              <span>Primary track (bottom)</span>
-              <Select
-                size="sm"
-                ariaLabel="Primary subtitle track"
-                value={primaryTrackId}
-                options={trackOptions}
-                onChange={onSelectPrimaryTrack}
-              />
-            </div>
-
-            <div className="form-field">
-              <span>Secondary dual track (top)</span>
-              <Select
-                size="sm"
-                ariaLabel="Secondary subtitle track"
-                value={secondaryTrackId}
-                options={trackOptions}
-                onChange={onSelectSecondaryTrack}
-              />
-            </div>
-
-            {supportsNative && (
-              <button type="button" className="btn btn-sm" onClick={onAttachSubtitleFile}>
-                <Upload size={14} strokeWidth={ICON_STROKE} aria-hidden="true" />
-                Load subtitle file (.vtt, .srt, .ass)
-              </button>
+            {tracks.length === 0 ? (
+              <p className="subtitle-note">Add a track below to show captions on this video.</p>
+            ) : (
+              <>
+                <div className="form-field">
+                  <span>Primary track (bottom)</span>
+                  <Select size="sm" ariaLabel="Primary subtitle track" value={primaryTrackId}
+                    options={trackOptions} onChange={onSelectPrimaryTrack} />
+                </div>
+                <div className="form-field">
+                  <span>Secondary dual track (top)</span>
+                  <Select size="sm" ariaLabel="Secondary subtitle track" value={secondaryTrackId}
+                    options={trackOptions} onChange={onSelectSecondaryTrack} />
+                </div>
+              </>
             )}
 
-            <div className="reader-drawer-block">
-              <div className="reader-drawer-row">
-                <span className="caption-copy">
-                  Sync offset: <strong className="mono">{formatOffsetLabel(subtitleOffsetMs)}</strong>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onChangeSubOffset(0)}
-                >
-                  Reset
-                </button>
-              </div>
-              <div className="header-actions" style={{ marginTop: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onChangeSubOffset(subtitleOffsetMs - 500)}
-                >
-                  -0.5s
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onChangeSubOffset(subtitleOffsetMs - 100)}
-                >
-                  -100ms
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onChangeSubOffset(subtitleOffsetMs + 100)}
-                >
-                  +100ms
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onChangeSubOffset(subtitleOffsetMs + 500)}
-                >
-                  +0.5s
-                </button>
-              </div>
-            </div>
+            {subtitleFinder}
+
+            {tracks.length > 0 && <SubtitleTiming key={primaryTrackId || secondaryTrackId} offset={subtitleOffsetMs}
+              onChange={onChangeSubOffset} cues={activeCues} getTime={() => currentTime} />}
 
             <label className="form-field">
               <span>Text size ({subtitleStyle.fontSizePct}%)</span>
