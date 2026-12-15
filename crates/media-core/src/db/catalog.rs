@@ -299,6 +299,7 @@ impl Database {
             chapter_label: chapter_label.to_string(),
             title,
             page_count,
+            has_progress: false,
             sort_order,
             created_at: now.clone(),
             updated_at: now,
@@ -539,8 +540,10 @@ impl Database {
         let chapters = {
             let conn = self.conn();
             let mut stmt = conn.prepare(
-                "SELECT id, media_item_id, volume_label, chapter_label, title, page_count, sort_order, created_at, updated_at
-                 FROM chapters WHERE media_item_id = ?1 ORDER BY sort_order ASC",
+                "SELECT id, media_item_id, volume_label, chapter_label, title, page_count, sort_order, created_at, updated_at,
+                        EXISTS (SELECT 1 FROM read_progress rp
+                                WHERE rp.media_item_id = c.media_item_id AND rp.chapter_id = c.id)
+                 FROM chapters c WHERE media_item_id = ?1 ORDER BY sort_order ASC",
             )?;
             let rows = stmt
                 .query_map(params![media_item_id], |r| {
@@ -551,6 +554,7 @@ impl Database {
                         chapter_label: r.get(3)?,
                         title: r.get(4)?,
                         page_count: r.get(5)?,
+                        has_progress: r.get(9)?,
                         sort_order: r.get(6)?,
                         created_at: r.get(7)?,
                         updated_at: r.get(8)?,

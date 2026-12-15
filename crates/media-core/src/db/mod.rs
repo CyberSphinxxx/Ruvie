@@ -142,6 +142,19 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::SidebarDesign;
+
+    #[test]
+    fn old_or_unknown_sidebar_design_preserves_other_preferences() {
+        for raw in [
+            r#"{"theme":"paper"}"#,
+            r#"{"theme":"paper","sidebarDesign":"future"}"#,
+        ] {
+            let settings: AppSettings = serde_json::from_str(raw).unwrap();
+            assert_eq!(settings.sidebar_design, SidebarDesign::Classic);
+            assert_eq!(settings.theme, "paper");
+        }
+    }
 
     #[test]
     fn fresh_and_reopened_database_persists_settings_and_recovers_downloads() {
@@ -155,6 +168,7 @@ mod tests {
             let mut settings = db.get_settings().unwrap();
             assert_eq!(settings.theme, "dark");
             settings.theme = "light".to_string();
+            settings.sidebar_design = SidebarDesign::Rail;
             settings.max_concurrent_downloads = 3;
             db.update_settings(&settings).unwrap();
 
@@ -187,6 +201,7 @@ mod tests {
         assert_eq!(db2.schema_version(), 6);
         let loaded = db2.get_settings().unwrap();
         assert_eq!(loaded.theme, "light");
+        assert_eq!(loaded.sidebar_design, SidebarDesign::Rail);
         assert_eq!(loaded.max_concurrent_downloads, 3);
 
         let state: String = db2

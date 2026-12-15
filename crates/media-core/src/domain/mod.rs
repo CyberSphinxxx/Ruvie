@@ -113,6 +113,8 @@ pub struct Chapter {
     pub chapter_label: String,
     pub title: Option<String>,
     pub page_count: Option<i32>,
+    #[serde(default)]
+    pub has_progress: bool,
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
@@ -261,6 +263,8 @@ pub struct PlaylistItem {
     pub media_title: String,
     pub media_kind: MediaKind,
     pub poster_url: Option<String>,
+    #[serde(default)]
+    pub has_offline_copy: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -433,10 +437,20 @@ fn default_quick_skip() -> u32 {
     85
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarDesign {
+    Compact,
+    Rail,
+    #[serde(other)]
+    Classic,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
+    pub sidebar_design: SidebarDesign,
     pub title_notifications: bool,
     pub discord_presence_enabled: bool,
     pub discord_application_id: String,
@@ -490,6 +504,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "dark".to_string(),
+            sidebar_design: SidebarDesign::Classic,
             title_notifications: true,
             discord_presence_enabled: false,
             discord_application_id: "1579066098379399299".into(),

@@ -536,8 +536,13 @@ mod tests {
             updated_at: now,
         })
         .unwrap();
+        db2.add_chapter(&media_id, None, "Ch. 2", None, Some(10), 2)
+            .unwrap();
         db2.save_read_progress(&media_id, &ch.id, 3, 10, None)
             .unwrap();
+        let chapters = db2.get_media_details(&media_id).unwrap().chapters;
+        assert!(chapters[0].has_progress);
+        assert!(!chapters[1].has_progress);
         let cr = db2.list_continue_reading(10).unwrap();
         assert_eq!(cr.len(), 1);
         assert_eq!(cr[0].chapter_label, "Ch. 1");

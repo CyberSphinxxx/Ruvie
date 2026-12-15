@@ -97,7 +97,12 @@ impl Database {
         let mut stmt = conn.prepare(
             r#"
             SELECT pi.id, pi.playlist_id, pi.media_item_id, pi.episode_id, pi.chapter_id,
-                   pi.rank, pi.added_at, m.title, m.kind, m.poster_url
+                   pi.rank, pi.added_at, m.title, m.kind, m.poster_url,
+                   EXISTS(SELECT 1 FROM sources s
+                          WHERE s.media_item_id = pi.media_item_id AND s.file_missing = 0
+                            AND s.source_kind IN ('local_video','local_hls','local_cbz','local_manga_dir')
+                            AND (pi.episode_id IS NULL OR pi.episode_id = s.episode_id)
+                            AND (pi.chapter_id IS NULL OR pi.chapter_id = s.chapter_id))
             FROM playlist_items pi
             JOIN media_items m ON m.id = pi.media_item_id
             WHERE pi.playlist_id = ?1
@@ -118,6 +123,7 @@ impl Database {
                     media_title: r.get(7)?,
                     media_kind: MediaKind::parse(&kind_str).unwrap_or(MediaKind::Movie),
                     poster_url: r.get(9)?,
+                    has_offline_copy: r.get(10)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -375,6 +381,26 @@ mod tests {
             let pl = db.create_playlist("Weekend Watch", None).unwrap();
             pl_id = pl.id.clone();
             let i1 = db.add_playlist_item(&pl_id, &m1_id, None, None).unwrap();
+            assert!(!i1.has_offline_copy);
+            db.insert_source(&crate::domain::MediaSource {
+                id: "local-alpha".into(),
+                media_item_id: m1_id.clone(),
+                episode_id: None,
+                chapter_id: None,
+                source_kind: crate::domain::SourceKind::LocalVideo,
+                provider_id: "local_file".into(),
+                locator: "C:/media/alpha.mp4".into(),
+                mime_type: None,
+                subtitle_locator: None,
+                allow_play: true,
+                allow_download: false,
+                is_managed: false,
+                file_missing: false,
+                label: None,
+                created_at: now_utc_iso(),
+                updated_at: now_utc_iso(),
+            })
+            .unwrap();
             let i1_dup = db.add_playlist_item(&pl_id, &m1_id, None, None).unwrap();
             assert_eq!(i1.id, i1_dup.id, "duplicate add must stay idempotent");
             let i2 = db.add_playlist_item(&pl_id, &m2_id, None, None).unwrap();
@@ -406,6 +432,8 @@ mod tests {
         let items = db2.get_playlist_items(&pl_id).unwrap();
         assert_eq!(items[0].media_title, "Film Beta");
         assert_eq!(items[1].media_title, "Film Alpha");
+        assert!(!items[0].has_offline_copy);
+        assert!(items[1].has_offline_copy);
 
         // Deleting playlist MUST NOT delete media items
         assert!(db2.delete_playlist(&pl_id).unwrap());

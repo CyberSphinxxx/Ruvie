@@ -81,6 +81,7 @@ export type ReaderBackgroundMode =
 
 export interface AppSettings {
   theme: ThemeName;
+  sidebarDesign?: import("../styles/sidebarDesigns").SidebarDesign;
   titleNotifications?: boolean;
   discordPresenceEnabled?: boolean;
   discordApplicationId?: string;
@@ -114,6 +115,7 @@ export interface AppSettings {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: "obsidian",
+  sidebarDesign: "classic",
   titleNotifications: true,
   discordPresenceEnabled: false,
   discordApplicationId: "1579066098379399299",
@@ -215,6 +217,7 @@ export interface Chapter {
   chapterLabel: string;
   title: string | null;
   pageCount: number | null;
+  hasProgress?: boolean;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -512,6 +515,8 @@ export interface MangaBookmark {
 
 export interface MangaChapterView {
   sourceId: string;
+  /** Online edition to select when returning from this chapter to Details. */
+  readingSourceId?: string;
   mediaItemId: string;
   chapterId: string;
   mediaTitle: string;
@@ -589,6 +594,7 @@ export interface PlaylistItem {
   mediaTitle: string;
   mediaKind: MediaKind;
   posterUrl: string | null;
+  hasOfflineCopy: boolean;
 }
 
 export interface StorageSummary {
@@ -649,6 +655,7 @@ export interface NovelBook {
   importedAt: string | null;
 }
 export interface NovelChapter {
+  sourceChapterId?: string;
   title: string;
   paragraphs: string[];
 }
