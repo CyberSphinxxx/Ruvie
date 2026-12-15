@@ -93,6 +93,7 @@ export interface AppSettings {
   maxConcurrentDownloads: number;
   /** Legacy preference retained for backup compatibility; public browsing needs no opt-in. */
   anilistEnabled: boolean;
+  ambientLight: boolean;
   reducedMotionOverride: boolean;
   autoCheckUpdates: boolean;
   autoInstallUpdates: boolean;
@@ -126,6 +127,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   readerMode: "paged",
   maxConcurrentDownloads: 2,
   anilistEnabled: false,
+  ambientLight: true,
   reducedMotionOverride: false,
   autoCheckUpdates: true,
   autoInstallUpdates: true,
@@ -418,6 +420,7 @@ export interface DownloadJob {
   chapterId: string | null;
   sourceId: string | null;
   title: string;
+  posterUrl?: string | null;
   jobKind: DownloadJobKind;
   state: DownloadState;
   receivedBytes: number;
@@ -684,7 +687,18 @@ export interface NovelCatalogPage {
   totalResults: number;
 }
 
+export type HistoryKind = "watch" | "manga" | "novel";
+export type HistoryCursor = [updatedAt: string, id: string];
+export type HistoryCursors = Partial<Record<HistoryKind, HistoryCursor>>;
+export interface HistoryBatch {
+  watch: ContinueWatchingItem[];
+  manga: ContinueReadingItem[];
+  novel: [NovelBook, NovelProgress][];
+}
+
 export interface PlatformAdapter {
+  historyPage(filter: "all" | "watching" | "reading", before: HistoryCursors, limit: number): Promise<HistoryBatch>;
+  removeHistory(kind: HistoryKind, id: string, updatedAt: string): Promise<boolean>;
   readonly runtime: "tauri" | "browser";
   readonly supportsNativeFeatures: boolean;
 
@@ -758,6 +772,7 @@ export interface PlatformAdapter {
     mediaItemId: string,
     episodeId?: string | null,
   ): Promise<WatchProgress | null>;
+  watchedEpisodes(mediaItemId: string): Promise<[season: number, episode: number][]>;
   listContinueWatching(limit?: number): Promise<ContinueWatchingItem[]>;
   listVideoBookmarks(
     mediaItemId: string,
@@ -801,7 +816,7 @@ export interface PlatformAdapter {
     totalPages: number;
     completed?: boolean;
   }): Promise<ReadProgress>;
-  listContinueReading(limit?: number): Promise<ContinueReadingItem[]>;
+  listContinueReading(limit?: number, byTitle?: boolean): Promise<ContinueReadingItem[]>;
   getReaderSeriesPrefs(mediaItemId: string): Promise<ReaderSeriesPrefs | null>;
   setReaderSeriesPrefs(prefs: ReaderSeriesPrefs): Promise<ReaderSeriesPrefs>;
   resetReaderSeriesPrefs(mediaItemId: string): Promise<boolean>;
