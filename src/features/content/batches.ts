@@ -13,6 +13,7 @@ export type BatchPayload =
 export interface BatchTask {
   id: string;
   label: string;
+  coverUrl?: string | null;
   payload: BatchPayload;
   state: "pending" | "working" | "done" | "failed" | "cancelled";
   error?: string;
@@ -61,7 +62,7 @@ export function startBatches() {
   }));
 }
 export async function addBatch(
-  items: { label: string; payload: BatchPayload }[],
+  items: Pick<BatchTask, "label" | "payload" | "coverUrl">[],
 ) {
   await startBatches();
   const existing = new Set(
