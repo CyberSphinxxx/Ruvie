@@ -31,7 +31,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co https://img1.ak.crunchyroll.com ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; font-src 'self' data:; object-src 'none'; frame-src https://vidsrc.sh https://vidlink.pro https://player.vidfast.vc https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org https://s4.anilist.co https://img1.ak.crunchyroll.com https://static.tvmaze.com ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost; media-src 'self' blob: ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; connect-src 'self' ipc: http://ipc.localhost ruvie-media: http://ruvie-media.localhost ruvie-proxy: http://ruvie-proxy.localhost https:; font-src 'self' data:; object-src 'none'; frame-src https://vidsrc.sh https://vidlink.pro https://player.vidfast.vc https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
